@@ -1,6 +1,7 @@
 local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 
+local CatalogWrite = require 'CatalogWrite'
 local KeywordTree = require 'KeywordTree'
 local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
@@ -276,6 +277,7 @@ local function readPhotoMetadata(photo, sections)
 end
 
 local MAX_METADATA_PHOTO_IDS = 100
+local READ_CHUNK_SIZE = 20
 
 function MetadataHandler.getPhotoMetadata(args)
     if (args.photo_id ~= nil) == (args.photo_ids ~= nil) then
@@ -301,16 +303,23 @@ function MetadataHandler.getPhotoMetadata(args)
         error("Photo not found: " .. tostring(args.photo_id))
     end
 
+    -- Read in short gates with a yield between them: one gate over 100 raw
+    -- photos can outlast the server timeout while Lightroom is busy writing
+    -- XMP, and nothing else in the plug-in (pings included) runs meanwhile.
     local photos, missing = {}, {}
-    catalog:withReadAccessDo(function()
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                photos[#photos + 1] = readPhotoMetadata(entry.photo, sections)
-            else
-                missing[#missing + 1] = tostring(entry.id)
+    for start = 1, #resolved, READ_CHUNK_SIZE do
+        if start > 1 and LrTasks.yield then LrTasks.yield() end
+        catalog:withReadAccessDo(function()
+            for i = start, math.min(start + READ_CHUNK_SIZE - 1, #resolved) do
+                local entry = resolved[i]
+                if entry.photo then
+                    photos[#photos + 1] = readPhotoMetadata(entry.photo, sections)
+                else
+                    missing[#missing + 1] = tostring(entry.id)
+                end
             end
-        end
-    end)
+        end)
+    end
 
     if args.photo_id ~= nil then
         Log.info("Retrieved metadata for photo: " .. tostring(args.photo_id))
@@ -335,7 +344,7 @@ local MAX_ALTITUDE = 100000
 
 -- Writes a GPS position (decimal degrees) to photos, replacing any position
 -- they already have. Altitude is only touched when given or cleared.
-function MetadataHandler.setGps(args)
+function MetadataHandler.setGps(args, context)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
     end
@@ -361,25 +370,23 @@ function MetadataHandler.setGps(args)
 
     local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
 
-    catalog:withWriteAccessDo("Set GPS", function()
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                entry.photo:setRawMetadata('gps', {
-                    latitude = args.latitude,
-                    longitude = args.longitude,
-                })
-                if args.altitude ~= nil then
-                    entry.photo:setRawMetadata('gpsAltitude', args.altitude)
-                elseif clearAltitude then
-                    entry.photo:setRawMetadata('gpsAltitude', nil)
-                end
-                updatedCount = updatedCount + 1
-            else
-                missingCount = missingCount + 1
-                missingIds[missingCount] = tostring(entry.id)
+    local progress = CatalogWrite.chunked(catalog, "Set GPS", resolved, function(entry)
+        if entry.photo then
+            entry.photo:setRawMetadata('gps', {
+                latitude = args.latitude,
+                longitude = args.longitude,
+            })
+            if args.altitude ~= nil then
+                entry.photo:setRawMetadata('gpsAltitude', args.altitude)
+            elseif clearAltitude then
+                entry.photo:setRawMetadata('gpsAltitude', nil)
             end
+            updatedCount = updatedCount + 1
+        else
+            missingCount = missingCount + 1
+            missingIds[missingCount] = tostring(entry.id)
         end
-    end)
+    end, context)
 
     Log.info(string.format("Set GPS to %s, %s for %d photos",
         tostring(args.latitude), tostring(args.longitude), updatedCount))
@@ -388,6 +395,7 @@ function MetadataHandler.setGps(args)
         success = true,
         updated = updatedCount,
         missing = missingIds,
+        cancelled = progress.cancelled or nil,
     }
 end
 
@@ -403,7 +411,7 @@ local LOCATION_FIELDS = {
 
 -- Writes the IPTC location fields of photos. Fields left out are unchanged;
 -- an empty string clears a field. GPS is set_gps's job and is not touched.
-function MetadataHandler.setLocation(args)
+function MetadataHandler.setLocation(args, context)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
     end
@@ -431,19 +439,17 @@ function MetadataHandler.setLocation(args)
 
     local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
 
-    catalog:withWriteAccessDo("Set Location", function()
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                for _, change in ipairs(changes) do
-                    entry.photo:setRawMetadata(change.key, change.value)
-                end
-                updatedCount = updatedCount + 1
-            else
-                missingCount = missingCount + 1
-                missingIds[missingCount] = tostring(entry.id)
+    local progress = CatalogWrite.chunked(catalog, "Set Location", resolved, function(entry)
+        if entry.photo then
+            for _, change in ipairs(changes) do
+                entry.photo:setRawMetadata(change.key, change.value)
             end
+            updatedCount = updatedCount + 1
+        else
+            missingCount = missingCount + 1
+            missingIds[missingCount] = tostring(entry.id)
         end
-    end)
+    end, context)
 
     local fields = {}
     for i, change in ipairs(changes) do fields[i] = change.arg end
@@ -455,6 +461,7 @@ function MetadataHandler.setLocation(args)
         updated = updatedCount,
         fields = fields,
         missing = missingIds,
+        cancelled = progress.cancelled or nil,
     }
 end
 
@@ -476,7 +483,7 @@ local TEXT_FIELDS = {
 -- unchanged; an empty string clears a field. Copyright status is left out on
 -- purpose: Lightroom accepted "copyrighted" for copyrightState but rolled the
 -- whole write back for "unknown" and "public domain", after reporting success.
-function MetadataHandler.setMetadata(args)
+function MetadataHandler.setMetadata(args, context)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
     end
@@ -522,28 +529,26 @@ function MetadataHandler.setMetadata(args)
         end
     end
 
-    catalog:withWriteAccessDo("Set Metadata", function()
-        for _, entry in ipairs(resolved) do
-            if entry.photo then
-                for _, change in ipairs(changes) do
-                    if change.accessibility then
-                        local ok, err = LrTasks.pcall(function()
-                            entry.photo:setRawMetadata(change.key, change.value)
-                        end)
-                        if not ok then
-                            error("Accessibility text requires Lightroom Classic 13.2 or later: " .. tostring(err))
-                        end
-                    else
+    local progress = CatalogWrite.chunked(catalog, "Set Metadata", resolved, function(entry)
+        if entry.photo then
+            for _, change in ipairs(changes) do
+                if change.accessibility then
+                    local ok, err = LrTasks.pcall(function()
                         entry.photo:setRawMetadata(change.key, change.value)
+                    end)
+                    if not ok then
+                        error("Accessibility text requires Lightroom Classic 13.2 or later: " .. tostring(err))
                     end
+                else
+                    entry.photo:setRawMetadata(change.key, change.value)
                 end
-                updatedCount = updatedCount + 1
-            else
-                missingCount = missingCount + 1
-                missingIds[missingCount] = tostring(entry.id)
             end
+            updatedCount = updatedCount + 1
+        else
+            missingCount = missingCount + 1
+            missingIds[missingCount] = tostring(entry.id)
         end
-    end)
+    end, context)
 
     Log.info(string.format("Set metadata (%s) for %d photos", table.concat(fields, ", "), updatedCount))
 
@@ -552,6 +557,7 @@ function MetadataHandler.setMetadata(args)
         updated = updatedCount,
         fields = fields,
         missing = missingIds,
+        cancelled = progress.cancelled or nil,
     }
 end
 

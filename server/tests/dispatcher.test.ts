@@ -240,4 +240,109 @@ describe('Dispatcher', () => {
       expect(d.pendingCount()).toBe(0);
     });
   });
+  describe('timed-out requests', () => {
+    let clock: number;
+    let out: string[];
+    let messages: string[];
+    let d: Dispatcher;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      clock = 0;
+      out = [];
+      messages = [];
+      d = new Dispatcher({
+        send: (line) => {
+          out.push(line);
+          return true;
+        },
+        getToken: () => 'test-token',
+        timeoutMs: 1000,
+        isWriteAction: (action) => action.startsWith('set_'),
+        lingerMs: 60_000,
+        now: () => clock,
+        log: (msg) => messages.push(msg),
+      });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const expire = async (p: Promise<unknown>, ms = 1000) => {
+      const settled = p.catch((err: Error) => err);
+      clock += ms;
+      jest.advanceTimersByTime(ms);
+      return settled;
+    };
+
+    it('keeps the bare timeout prefix and explains that Lightroom is probably busy', async () => {
+      const err = (await expire(d.call('get_photo_metadata', {}))) as Error;
+      expect(err.message).toMatch(/^Plugin response timeout \(1s\): Lightroom did not answer get_photo_metadata in time\./);
+      expect(err.message).toContain('XMP');
+    });
+
+    it('asks the plug-in to cancel a request it gave up on', async () => {
+      const p = d.call('set_keywords', { photo_ids: [1] });
+      const id = parseSent(out[0]).id;
+      const err = (await expire(p)) as Error;
+      expect(err.message).toContain('some photos may already have been changed');
+      const cancel = JSON.parse(out[1]) as { action: string; params: { request_id: string }; hello: string };
+      expect(cancel).toEqual({ hello: 'test-token', action: 'cancel', params: { request_id: id } });
+    });
+
+    it('does not send cancel or remember a timed-out ping', async () => {
+      const err = (await expire(d.call('ping', {}))) as Error;
+      expect(err.message).toBe('Plugin response timeout (1s)');
+      expect(out).toHaveLength(1);
+      expect(d.lingeringCount()).toBe(0);
+    });
+
+    it('refuses a write while an earlier write that timed out is still running', async () => {
+      await expire(d.call('set_keywords', {}));
+      clock += 5000;
+      await expect(d.call('set_location', {})).rejects.toThrow(
+        /^Lightroom is busy: an earlier set_keywords call timed out 5s ago .* set_location was not sent/,
+      );
+      // Only the original request and its cancel went out.
+      expect(out).toHaveLength(2);
+    });
+
+    it('still sends reads while a write lingers, and names the backlog if they time out', async () => {
+      await expire(d.call('set_keywords', {}));
+      const read = d.call('search_photos', {});
+      expect(out).toHaveLength(3);
+      const err = (await expire(read)) as Error;
+      expect(err.message).toContain('An earlier set_keywords call that timed out 1s ago has not finished either.');
+    });
+
+    it('accepts writes again once the late reply arrives, and logs it', async () => {
+      const p = d.call('set_keywords', {});
+      const id = parseSent(out[0]).id;
+      await expire(p);
+      clock += 4000;
+      d.handleResponseLine(JSON.stringify({ id, result: { updated: 50, cancelled: true } }));
+      expect(messages.at(-1)).toBe(`Late response for set_keywords (${id}) 5s after it was sent, 4s after it timed out; dropped`);
+      expect(d.lingeringCount()).toBe(0);
+      const next = d.call('set_location', {});
+      const nextId = parseSent(out[2]).id;
+      d.handleResponseLine(JSON.stringify({ id: nextId, result: { updated: 1 } }));
+      expect((await next).result).toEqual({ updated: 1 });
+    });
+
+    it('forgets a timed-out request after lingerMs', async () => {
+      await expire(d.call('set_keywords', {}));
+      clock += 60_001;
+      expect(d.lingeringCount()).toBe(0);
+      const next = d.call('set_location', {});
+      expect(out).toHaveLength(3);
+      void expire(next);
+    });
+
+    it('forgets timed-out requests when the connection is reset', async () => {
+      await expire(d.call('set_keywords', {}));
+      d.rejectPending('connection lost');
+      expect(d.lingeringCount()).toBe(0);
+    });
+  });
 });

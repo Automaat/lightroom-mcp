@@ -886,3 +886,46 @@ describe("HandlerMetadata.setMetadata", function()
         assert.are.equal("Keep", p1:getRawMetadata("title"))
     end)
 end)
+
+describe("HandlerMetadata bulk calls", function()
+    local function photos(n)
+        local list = {}
+        for i = 1, n do list[i] = helper.fakePhoto({ id = tostring(i), path = "/" .. i .. ".jpg" }) end
+        return list
+    end
+    local function ids(n)
+        local list = {}
+        for i = 1, n do list[i] = tostring(i) end
+        return list
+    end
+
+    it("set_location writes 120 photos in three transactions", function()
+        local list = photos(120)
+        local catalog, Handler = setup(list)
+        local r = Handler.setLocation({ photo_ids = ids(120), country = "Greece", iso_country_code = "GR" })
+        assert.are.equal(120, r.updated)
+        assert.are.equal(3, catalog.getWriteAccessCount())
+        assert.are.equal("GR", list[120]:getRawMetadata("isoCountryCode"))
+    end)
+
+    it("set_gps and set_metadata are chunked too", function()
+        local list = photos(60)
+        local catalog, Handler = setup(list)
+        Handler.setGps({ photo_ids = ids(60), latitude = 37.1, longitude = 25.4 })
+        assert.are.equal(2, catalog.getWriteAccessCount())
+        Handler.setMetadata({ photo_ids = ids(60), title = "Naxos" })
+        assert.are.equal(4, catalog.getWriteAccessCount())
+        assert.are.equal("Naxos", list[60]:getRawMetadata("title"))
+    end)
+
+    it("get_photo_metadata reads 100 photos in short read gates, in request order", function()
+        local list = photos(100)
+        local catalog, Handler = setup(list)
+        local before = catalog.getReadAccessCount()
+        local r = Handler.getPhotoMetadata({ photo_ids = ids(100) })
+        assert.are.equal(100, #r.photos)
+        assert.are.equal("1", r.photos[1].id)
+        assert.are.equal("100", r.photos[100].id)
+        assert.are.equal(5, catalog.getReadAccessCount() - before)
+    end)
+end)
