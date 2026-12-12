@@ -736,6 +736,8 @@ describe("HandlerDevelop.setDevelopSettings values", function()
         reject({ LensProfileEnable = true }, "LensProfileEnable must be 0 or 1")
         reject({ LensProfileEnable = 2 }, "LensProfileEnable must be 0 or 1")
         reject({ CropTop = 5 }, "CropTop must be a number from 0 to 1")
+        reject({ IncrementalTemperature = 101 }, "IncrementalTemperature must be a number from -100 to 100")
+        reject({ IncrementalTint = -101 }, "IncrementalTint must be a number from -100 to 100")
         reject({ CropTop = 0.8, CropBottom = 0.2 }, "CropTop must be less than CropBottom")
     end)
 
@@ -747,6 +749,7 @@ describe("HandlerDevelop.setDevelopSettings values", function()
             settings = {
                 Exposure2012 = 5, Contrast2012 = -100, WhiteBalance = "As Shot", ConvertToGrayscale = true,
                 CropTop = 0, CropBottom = 1, ToneCurveName2012 = "Linear",
+                IncrementalTemperature = 100, IncrementalTint = -100,
             },
         })
         assert.is_true(r.success)

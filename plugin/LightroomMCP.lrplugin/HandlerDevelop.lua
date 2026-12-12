@@ -30,6 +30,8 @@ local ALLOWED_DEVELOP_SETTING_KEYS = {
     "WhiteBalance",
     "Temperature",
     "Tint",
+    "IncrementalTemperature",
+    "IncrementalTint",
     "Exposure2012",
     "Contrast2012",
     "Highlights2012",
@@ -138,6 +140,7 @@ local function addRange(low, high, keys)
 end
 addRange(-100, 50000, "Temperature")
 addRange(-150, 150, "Tint")
+addRange(-100, 100, "IncrementalTemperature IncrementalTint")
 addRange(-5, 5, "Exposure2012")
 addRange(-100, 100, [[
     Contrast2012 Highlights2012 Shadows2012 Whites2012 Blacks2012 Texture Clarity2012 Dehaze Vibrance Saturation
@@ -1047,6 +1050,7 @@ local function isStyleSetting(key)
         and not key:match('^Crop') and not key:match('^Perspective')
         and not key:match('^Lens')
         and key ~= 'WhiteBalance' and key ~= 'Temperature' and key ~= 'Tint'
+        and key ~= 'IncrementalTemperature' and key ~= 'IncrementalTint'
 end
 
 local function sameSetting(left, right)
