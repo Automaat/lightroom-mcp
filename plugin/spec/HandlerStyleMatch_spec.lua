@@ -14,6 +14,7 @@ describe('reference style matching', function()
             CropTop = 0.1, CropLeft = 0.2, CropBottom = 0.9, CropRight = 0.8, CropAngle = 10,
             PerspectiveVertical = 20, PerspectiveFuture = 99,
             WhiteBalance = 'Custom', Temperature = 6000, Tint = 10,
+            IncrementalTemperature = 12, IncrementalTint = -3,
             LensProfileEnable = 1, LensManualDistortionAmount = 10,
             MaskGroupBasedCorrections = { { unsafe = true } }, UnknownSetting = 1,
         } })
