@@ -9,6 +9,8 @@ import { readToken, tokenFilePath } from "./token.js";
 import { requestPort, responsePort } from "./ports.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { parseReadOnly } from "./read-only.js";
+import { parseRequestTimeout } from "./request-timeout.js";
+import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { createMcpServer } from "./create-server.js";
 import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tool-handler.js";
 import { Bridge, type Leader } from "./bridge.js";
@@ -30,10 +32,23 @@ import {
   lightroomModulesDir,
 } from "./install-plugin.js";
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = (() => {
+  try {
+    return parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(1);
+  }
+})();
 // Batch export/import render files and can run for minutes; the default
 // timeout would report a spurious failure mid-export. See issue #128.
-const LONG_RUNNING_TIMEOUT_MS = 300_000;
+const LONG_RUNNING_TIMEOUT_MS = Math.max(300_000, REQUEST_TIMEOUT_MS);
+// Bulk metadata writes run in chunks of 50 photos with a yield between them
+// (CatalogWrite.lua). Up to 1000 photos per call, each chunk also queuing XMP
+// sidecar writes when "Automatically write changes into XMP" is on, so give
+// them longer than a read before giving up and asking the plug-in to stop.
+const BULK_WRITE_TIMEOUT_MS = Math.max(120_000, REQUEST_TIMEOUT_MS);
+const WRITE_ACTIONS = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
 // Keep this interval in sync with HEARTBEAT_INTERVAL_SECONDS in
 // PluginInfoProvider.lua. See heartbeat.ts for what this drives.
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -56,6 +71,10 @@ const PLUGIN_CONNECTION_LOST_MESSAGE =
   "The connection to the Lightroom plug-in was lost during this call, so its result is unknown. Check the catalog before retrying.";
 const ACTION_TIMEOUTS_MS: Record<string, number> = {
   get_photo_previews: 30_000,
+  set_keywords: BULK_WRITE_TIMEOUT_MS,
+  set_location: BULK_WRITE_TIMEOUT_MS,
+  set_gps: BULK_WRITE_TIMEOUT_MS,
+  set_metadata: BULK_WRITE_TIMEOUT_MS,
   export_photos: LONG_RUNNING_TIMEOUT_MS,
   export_photo_metadata: LONG_RUNNING_TIMEOUT_MS,
   import_photos: LONG_RUNNING_TIMEOUT_MS,
@@ -173,6 +192,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number): Leader {
     getToken: () => readToken(),
     timeoutMs: REQUEST_TIMEOUT_MS,
     actionTimeoutsMs: ACTION_TIMEOUTS_MS,
+    isWriteAction: (action) => WRITE_ACTIONS.has(action),
   });
   const liveness = new PluginLiveness();
   let recoveryTimer: NodeJS.Timeout | null = null;

@@ -1,5 +1,6 @@
 local LrApplication = import 'LrApplication'
 
+local CatalogWrite = require 'CatalogWrite'
 local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
@@ -143,7 +144,7 @@ local function createMissingLevels(catalog, pathsToEnsure)
     end
 end
 
-function OrganizationHandler.setKeywords(args)
+function OrganizationHandler.setKeywords(args, context)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
     end
@@ -219,8 +220,11 @@ function OrganizationHandler.setKeywords(args)
         createMissingLevels(catalog, pathsToEnsure)
     end
 
-    catalog:withWriteAccessDo("Set Keywords", function()
-        local keywordObjs = {}
+    -- Keywords are resolved once, inside the first write transaction (as
+    -- before), and reused by later chunks.
+    local keywordObjs = nil
+    local function resolveKeywords()
+        keywordObjs = {}
         local seenKeywords = {}
         for _, entry in ipairs(addEntries) do
             local keyword
@@ -250,33 +254,37 @@ function OrganizationHandler.setKeywords(args)
                 table.insert(keywordObjs, keyword)
             end
         end
+    end
 
-        for _, entry in ipairs(resolved) do
-            local photo = entry.photo
-            if photo then
-                for _, kwObj in ipairs(keywordObjs) do
-                    photo:addKeyword(kwObj)
-                end
+    -- Short write transactions with a yield between them (CatalogWrite):
+    -- one transaction over hundreds of raw photos, plus the XMP writes it
+    -- queues, used to hold the catalog past the server timeout.
+    local progress = CatalogWrite.chunked(catalog, "Set Keywords", resolved, function(entry)
+        if not keywordObjs then resolveKeywords() end
+        local photo = entry.photo
+        if photo then
+            for _, kwObj in ipairs(keywordObjs) do
+                photo:addKeyword(kwObj)
+            end
 
-                if next(removeNames) or hasRemovePaths then
-                    local existingKeywords = photo:getRawMetadata('keywords')
-                    if existingKeywords then
-                        for _, kw in ipairs(existingKeywords) do
-                            -- A plain name removes every keyword so named; a
-                            -- path removes only the keyword at that place.
-                            local byPath = hasRemovePaths
-                                and removePaths[KeywordTree.fold(KeywordTree.pathOf(kw))]
-                            if removeNames[kw:getName()] or byPath then
-                                photo:removeKeyword(kw)
-                            end
+            if next(removeNames) or hasRemovePaths then
+                local existingKeywords = photo:getRawMetadata('keywords')
+                if existingKeywords then
+                    for _, kw in ipairs(existingKeywords) do
+                        -- A plain name removes every keyword so named; a
+                        -- path removes only the keyword at that place.
+                        local byPath = hasRemovePaths
+                            and removePaths[KeywordTree.fold(KeywordTree.pathOf(kw))]
+                        if removeNames[kw:getName()] or byPath then
+                            photo:removeKeyword(kw)
                         end
                     end
                 end
-
-                updatedCount = updatedCount + 1
             end
+
+            updatedCount = updatedCount + 1
         end
-    end)
+    end, context)
 
     keywordCallFailed = false
     Log.info(string.format("Updated keywords for %d photos", updatedCount))
@@ -285,6 +293,7 @@ function OrganizationHandler.setKeywords(args)
         success = true,
         updated = updatedCount,
         missing = missingIds,
+        cancelled = progress.cancelled or nil,
     }
 end
 

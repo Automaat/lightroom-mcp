@@ -851,3 +851,55 @@ describe("HandlerOrganization.removeKeywordSubtree", function()
         end)
     end
 end)
+
+describe("HandlerOrganization.setKeywords chunked writes", function()
+    local metas
+    local function photos(n)
+        local list = {}
+        metas = {}
+        for i = 1, n do
+            metas[i] = { id = tostring(i), path = "/" .. i .. ".jpg", keywords = {} }
+            list[i] = helper.fakePhoto(metas[i])
+        end
+        return list
+    end
+    local function ids(n)
+        local list = {}
+        for i = 1, n do list[i] = tostring(i) end
+        return list
+    end
+
+    it("splits a large call into several short write transactions", function()
+        local list = photos(120)
+        local catalog, Handler = setup({ photos = list, keywords = { helper.fakeKeyword("summer") } })
+
+        local r = Handler.setKeywords({ photo_ids = ids(120), add_keywords = { "summer" } })
+
+        assert.are.equal(120, r.updated)
+        assert.is_nil(r.cancelled)
+        -- 120 photos at 50 per transaction.
+        assert.are.equal(3, catalog.getWriteAccessCount())
+        for _, meta in ipairs(metas) do
+            assert.are.equal("summer", meta.__addedKeywords[1]:getName())
+        end
+    end)
+
+    it("stops between chunks when the request is cancelled", function()
+        local list = photos(120)
+        local _, Handler = setup({ photos = list, keywords = { helper.fakeKeyword("summer") } })
+        local context = { cancelled = false }
+        function context:isCanceled() return self.cancelled end
+        local addKeyword = list[1].addKeyword
+        list[1].addKeyword = function(...)
+            context.cancelled = true
+            return addKeyword(...)
+        end
+
+        local r = Handler.setKeywords({ photo_ids = ids(120), add_keywords = { "summer" } }, context)
+
+        assert.are.equal(50, r.updated)
+        assert.is_true(r.cancelled)
+        assert.is_not_nil(metas[50].__addedKeywords)
+        assert.is_nil(metas[51].__addedKeywords)
+    end)
+end)
