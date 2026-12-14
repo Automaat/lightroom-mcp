@@ -1404,7 +1404,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotos",
     description:
-      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings overrides any other listed export-dialog value. Skips the preset's collision prompt and after-export action. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns success, exported and skipped counts, failed, missing IDs, destination, preset, complete and remaining_ids to retry.",
+      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings. Skips the preset's collision prompt and after-export action. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns success, exported and skipped counts, failed, missing IDs, destination, preset, complete and remaining_ids to retry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1448,15 +1448,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "integer",
           minimum: 1,
           maximum: 50,
-          description: "Photos Lightroom renders together (default 1); more is faster but cancel waits for the group",
+          description: "Photos per export session (default 1); more is faster, but cancel waits for the session",
         },
+        // Published with key names only; validate-args checks each value.
         settings: {
           type: "object",
-          minProperties: 1,
           propertyNames: { enum: Object.keys(EXPORT_SETTINGS) },
-          additionalProperties: { type: ["string", "number", "boolean"] },
           description:
-            "Export-dialog values over the preset or defaults, keyed as in .lrtemplate files without LR_ (list_export_presets include_settings shows a preset's), e.g. {\"embeddedMetadataOption\": \"copyrightOnly\", \"renamingTokensOn\": true, \"tokens\": \"{{com.adobe.title}}\"}. jpeg_quality is 0-1. Not with format/quality/width/height for the same setting.",
+            "Export-dialog values over the preset or defaults, keyed as in .lrtemplate files without LR_ (as list_export_presets include_settings shows). jpeg_quality is 0-1. Not with format/quality/width/height for the same setting.",
         },
       },
       required: ["photo_ids"],
@@ -1483,7 +1482,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         include_settings: {
           type: "boolean",
-          description: "Add each usable preset's plain settings as written in its file, to read or pass back as export_photos settings",
+          description: "Add each usable preset's values that export_photos settings accepts",
         },
       },
     },
