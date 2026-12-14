@@ -99,7 +99,7 @@ command = "npx"
 args = ["-y", "@mskalski/lightroom-mcp", "--toolsets", "core,develop,masks"]
 ```
 
-Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); ...`, showing what it enabled and where each value came from.
+Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); writes in any catalog (default); ...`, showing what it enabled, whether `LIGHTROOM_MCP_ALLOWED_CATALOGS` limits writes, and where each value came from.
 
 </details>
 

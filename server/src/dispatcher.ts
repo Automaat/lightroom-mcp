@@ -86,6 +86,14 @@ const DIALOG_HINT_ACTIONS = new Set(
   TOOL_CONTRACTS.filter((tool) => tool.toolset === "develop" || tool.toolset === "masks").map((tool) => tool.name),
 );
 
+// Not cancelled on timeout: a stop between chunks skips the AI-mask
+// recompute for photos already written, and the late reply naming them is
+// dropped. Letting the batch finish keeps the photos consistent, but a retry
+// adds the masks a second time.
+export const STACKED_MASKS_HINT =
+  "Applying it again stacks AI masks on photos that already got them; check the photos before retrying.";
+const STACKED_MASKS_ACTIONS = new Set(["apply_develop_preset", "copy_develop_settings"]);
+
 export class Dispatcher {
   private pending = new Map<string, PendingResponse>();
   private lingering = new Map<string, LingeringRequest>();
@@ -244,8 +252,9 @@ export class Dispatcher {
       : this.cancelsOnTimeout(action)
         ? " The plug-in was asked to stop at the next chunk; some photos may already have been changed, so check before retrying, and retry with fewer photos."
         : " Lightroom may still finish it, and some photos may already have been changed, so check before retrying.";
+    const stacked = STACKED_MASKS_ACTIONS.has(action) ? ` ${STACKED_MASKS_HINT}` : "";
     const dialog = DIALOG_HINT_ACTIONS.has(action) ? ` ${DIALOG_HINT}` : "";
-    return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}${dialog}`;
+    return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}${stacked}${dialog}`;
   }
 
   /** Requests that timed out and have not been answered yet (for diagnostics). */

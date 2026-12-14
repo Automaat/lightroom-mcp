@@ -1,4 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
+import { parseAllowedCatalogs } from '../src/catalog-guard.js';
 import { describeStartupConfig, resolveStartupConfig } from '../src/startup-config.js';
 
 describe('resolveStartupConfig', () => {
@@ -76,6 +77,7 @@ describe('describeStartupConfig', () => {
     expect(describeStartupConfig(config)).toBe(
       'toolsets core,develop,masks (flag --toolsets); '
       + 'read-only true (env LIGHTROOM_MCP_READ_ONLY); '
+      + 'writes in any catalog (default); '
       + 'request port 58763 (default); '
       + 'response port 48764 (env LIGHTROOM_MCP_RESPONSE_PORT)',
     );
@@ -83,5 +85,13 @@ describe('describeStartupConfig', () => {
 
   it('names the read-only flag', () => {
     expect(describeStartupConfig(resolveStartupConfig({ readOnly: 'true' }, {}))).toContain('read-only true (flag --read-only)');
+  });
+
+  it.each([
+    ['/Lightroom/Main.lrcat', 'writes only in catalogs matching 1 entry (env LIGHTROOM_MCP_ALLOWED_CATALOGS)'],
+    ['/Lightroom/Main.lrcat;/Scratch', 'writes only in catalogs matching 2 entries (env LIGHTROOM_MCP_ALLOWED_CATALOGS)'],
+  ])('names the catalog write guard for %p', (raw, text) => {
+    const guard = parseAllowedCatalogs(raw, 'darwin');
+    expect(describeStartupConfig(resolveStartupConfig({}, {}), guard)).toContain(text);
   });
 });

@@ -19,7 +19,9 @@ The integration adds the missing feedback loop:
 - `copy_develop_settings`: apply an approved subset to a cluster.
 - `get_develop_preset`: read exact historical preset settings.
 - `compare_develop_presets`: diff an approved look and a versioned candidate.
-- `create_develop_preset`: capture explicit settings from a representative as a plugin-managed checkpoint.
+- `create_develop_preset`: capture explicit settings from a representative as a plugin-managed checkpoint, or pass `values` to build one from computed settings without a source photo.
+- `get_develop_range`: read a slider's real minimum and maximum on a photo before choosing values; ranges differ between raw and non-raw files.
+- `export_develop_settings`: write many photos' settings to one JSON file instead of reading them into context.
 - `export_develop_preset`: copy an exportable backing file without overwriting.
 - `apply_denoise`: apply AI Denoise on Lightroom Classic 15+.
 - `list_masks`, `create_mask`, `create_mask_batch`, `combine_mask`, `invert_mask`, and `delete_masks`: inspect and manage local masks. Call `delete_masks` with only `photo_ids` to remove empty masks in bulk without opening Develop; use `photo_id` and exactly one of `mask_ids`, `tool_ids` or `all` for targeted deletion.

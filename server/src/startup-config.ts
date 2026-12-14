@@ -1,3 +1,4 @@
+import { ALLOWED_CATALOGS_ENV, type CatalogGuard } from "./catalog-guard.js";
 import type { StdioFlags } from "./cli.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT, parsePort } from "./ports.js";
 import { parseReadOnly } from "./read-only.js";
@@ -55,10 +56,17 @@ function origin(source: SettingSource, flag: string | null, envName: string): st
   return "default";
 }
 
-export function describeStartupConfig(config: StartupConfig): string {
+function describeAllowedCatalogs(guard: CatalogGuard | null): string {
+  if (guard === null) return "writes in any catalog (default)";
+  const entries = guard.rules.length === 1 ? "1 entry" : `${guard.rules.length} entries`;
+  return `writes only in catalogs matching ${entries} (env ${ALLOWED_CATALOGS_ENV})`;
+}
+
+export function describeStartupConfig(config: StartupConfig, allowedCatalogs: CatalogGuard | null = null): string {
   return [
     `toolsets ${config.toolsets.value.join(",")} (${origin(config.toolsets.source, "--toolsets", TOOLSETS_ENV)})`,
     `read-only ${String(config.readOnly.value)} (${origin(config.readOnly.source, "--read-only", READ_ONLY_ENV)})`,
+    describeAllowedCatalogs(allowedCatalogs),
     `request port ${config.requestPort.value} (${origin(config.requestPort.source, null, REQUEST_PORT_ENV)})`,
     `response port ${config.responsePort.value} (${origin(config.responsePort.source, null, RESPONSE_PORT_ENV)})`,
   ].join("; ");

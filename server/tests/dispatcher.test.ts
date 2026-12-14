@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
-import { DIALOG_HINT, Dispatcher } from '../src/dispatcher.js';
+import { DIALOG_HINT, Dispatcher, STACKED_MASKS_HINT } from '../src/dispatcher.js';
 
 interface SentRequest {
   id: string;
@@ -318,6 +318,20 @@ describe('Dispatcher', () => {
         expect(err.message.endsWith(` ${DIALOG_HINT}`)).toBe(true);
       },
     );
+
+    it.each(['apply_develop_preset', 'copy_develop_settings'])(
+      'warns that retrying a timed-out %s stacks AI masks and lets it finish',
+      async (action) => {
+        const err = (await expire(d.call(action, {}))) as Error;
+        expect(err.message).toContain(` ${STACKED_MASKS_HINT} `);
+        expect(out).toHaveLength(1);
+      },
+    );
+
+    it.each(['set_develop_settings', 'set_keywords'])('leaves the stacked-masks hint off a %s timeout', async (action) => {
+      const err = (await expire(d.call(action, {}))) as Error;
+      expect(err.message).not.toContain(STACKED_MASKS_HINT);
+    });
 
     it.each(['get_photo_metadata', 'set_keywords'])('leaves the dialog hint off a core %s timeout', async (action) => {
       const err = (await expire(d.call(action, {}))) as Error;
