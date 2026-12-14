@@ -1,7 +1,7 @@
-const DEFAULT_REQUEST_PORT = 58763;
-const DEFAULT_RESPONSE_PORT = 58764;
+export const DEFAULT_REQUEST_PORT = 58763;
+export const DEFAULT_RESPONSE_PORT = 58764;
 
-function parsePort(raw: string | undefined, fallback: number, name: string): number {
+export function parsePort(raw: string | undefined, fallback: number, name: string): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const trimmed = raw.trim();
   if (!/^[0-9]+$/.test(trimmed)) {

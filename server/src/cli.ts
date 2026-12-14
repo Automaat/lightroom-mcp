@@ -1,13 +1,23 @@
+export interface StdioFlags {
+  toolsets?: string;
+  readOnly?: string;
+}
+
 export interface ParsedCli {
   command: "stdio" | "install-plugin" | "help" | "version";
+  flags: StdioFlags;
 }
 
 const HELP = `lightroom-mcp — MCP bridge to Adobe Lightroom Classic
 
 USAGE
-  lightroom-mcp [stdio]            Run MCP over stdio (default)
+  lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
   lightroom-mcp install-plugin     Install bundled .lrplugin into Lightroom Modules folder
   lightroom-mcp --help | --version
+
+OPTIONS (override the matching env var)
+  --toolsets <list>            core plus develop, masks, or all, comma-separated
+  --read-only[=<value>]        hide and refuse writes; value true/1 or false/0 (default true)
 
 ENV
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
@@ -16,20 +26,45 @@ ENV
   LIGHTROOM_MCP_READ_ONLY      hide and refuse writes: true/1 or false/0 (default false)
   LIGHTROOM_MCP_TIMEOUT_MS     tool call timeout, 5000-1800000 ms (default 30000)
   LIGHTROOM_MCP_TOKEN_PATH     auth token file      (default ~/.config/lightroom-mcp/token)
+
+The server logs the toolsets, read-only state and ports it uses to stderr at startup.
 `;
 
 export function parseCli(argv: string[]): ParsedCli {
   const args = argv.slice(2);
-  if (args.length === 0) return { command: "stdio" };
-
   const first = args[0];
-  if (first === "--help" || first === "-h") return { command: "help" };
-  if (first === "--version" || first === "-v") return { command: "version" };
+  if (first === "install-plugin") return { command: "install-plugin", flags: {} };
+  return parseStdio(first === "stdio" ? args.slice(1) : args);
+}
 
-  if (first === "stdio") return { command: "stdio" };
-  if (first === "install-plugin") return { command: "install-plugin" };
+function parseStdio(args: string[]): ParsedCli {
+  const flags: StdioFlags = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") return { command: "help", flags: {} };
+    if (arg === "--version" || arg === "-v") return { command: "version", flags: {} };
+    const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const inline = eq === -1 ? undefined : arg.slice(eq + 1);
+    if (name === "--toolsets") {
+      if (flags.toolsets !== undefined) throw usageError("--toolsets is given more than once.");
+      const value = inline ?? args[++i];
+      if (value === undefined || value.startsWith("-") || value.trim() === "") {
+        throw usageError("--toolsets needs a value, for example --toolsets core,develop,masks.");
+      }
+      flags.toolsets = value;
+    } else if (name === "--read-only") {
+      if (flags.readOnly !== undefined) throw usageError("--read-only is given more than once.");
+      flags.readOnly = inline ?? "true";
+    } else {
+      throw usageError(`Unknown ${arg.startsWith("-") ? "option" : "command"}: ${arg}`);
+    }
+  }
+  return { command: "stdio", flags };
+}
 
-  throw new Error(`Unknown command: ${first}\n\n${HELP}`);
+function usageError(message: string): Error {
+  return new Error(`${message}\n\n${HELP}`);
 }
 
 export function helpText(): string {

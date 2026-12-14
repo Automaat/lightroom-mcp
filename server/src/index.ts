@@ -6,9 +6,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { PluginSocket } from "./plugin-socket.js";
 import { Dispatcher } from "./dispatcher.js";
 import { readToken, tokenFilePath } from "./token.js";
-import { requestPort, responsePort } from "./ports.js";
-import { parseToolsets, type Toolset } from "./toolsets.js";
-import { parseReadOnly } from "./read-only.js";
+import { describeStartupConfig, resolveStartupConfig, type StartupConfig } from "./startup-config.js";
 import { parseRequestTimeout } from "./request-timeout.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { createMcpServer } from "./create-server.js";
@@ -117,21 +115,19 @@ async function main() {
     return;
   }
 
-  let toolsets: readonly Toolset[];
-  let readOnly: boolean;
-  let REQUEST_PORT: number;
-  let RESPONSE_PORT: number;
+  let config: StartupConfig;
   let requestTimeoutMs: number;
   try {
     requestTimeoutMs = parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
-    toolsets = parseToolsets(process.env.LIGHTROOM_MCP_TOOLSETS);
-    readOnly = parseReadOnly(process.env.LIGHTROOM_MCP_READ_ONLY);
-    REQUEST_PORT = requestPort();
-    RESPONSE_PORT = responsePort();
+    config = resolveStartupConfig(cli.flags);
   } catch (err) {
     console.error((err as Error).message);
     process.exit(1);
   }
+  const toolsets = config.toolsets.value;
+  const readOnly = config.readOnly.value;
+  const REQUEST_PORT = config.requestPort.value;
+  const RESPONSE_PORT = config.responsePort.value;
 
   ensurePluginInstalled(here, (m) => console.error(m));
 
@@ -170,6 +166,7 @@ async function main() {
   process.stdin.once("close", exitOnClientGone("stdin closed (client exited)"));
 
   console.error(`Lightroom MCP server v${VERSION} running on stdio`);
+  console.error(`Effective config: ${describeStartupConfig(config)}`);
   console.error(`Connecting to plugin: request :${REQUEST_PORT}, response :${RESPONSE_PORT}`);
   console.error(`Token file: ${tokenFilePath()}`);
 }
