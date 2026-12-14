@@ -174,6 +174,8 @@ By default, the server exposes only core catalog and metadata tools. Set `LIGHTR
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1` to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
+Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
+
 The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
 
 | Tool | What it does |
@@ -191,6 +193,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
 | `get_ai_metadata` | Read private AI scores and reasons for up to 1000 photos in one batch. |
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
+| `get_catalog_info` | Path and name of the open catalog and the Lightroom version (`major`, `minor`, `revision`, `build`). |
 | `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
 | `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
 | `list_collections` | All collections and collection sets. |
@@ -392,6 +395,7 @@ Env vars:
 | `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Plugin response port. |
 | `LIGHTROOM_MCP_TOOLSETS` | `core` | Comma-separated `core`, `develop`, `masks`, or `all`; core is always enabled. |
 | `LIGHTROOM_MCP_READ_ONLY` | `false` | `true` or `1` hides and refuses write tools; `false`, `0`, unset or empty disables the switch. Values are case-sensitive and surrounding whitespace is ignored. Invalid values fail startup. |
+| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | unset | Catalog files, folders or `*`/`?` patterns separated by `;` or new lines. When set, write tools, `save_to` and `render: "export"` are refused unless the open catalog matches an entry. Relative entries fail startup. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports and imports at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 

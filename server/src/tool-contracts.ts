@@ -878,6 +878,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_catalog_info",
+    toolset: "core",
+    title: "Get catalog info",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerCatalog.getCatalogInfo",
+    description: "Return the open catalog's path and name and the Lightroom version (major, minor, revision, build).",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
     name: "list_folders",
     toolset: "core",
     title: "List folders",

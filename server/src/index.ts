@@ -9,6 +9,7 @@ import { readToken, tokenFilePath } from "./token.js";
 import { requestPort, responsePort } from "./ports.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { parseReadOnly } from "./read-only.js";
+import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 import { parseRequestTimeout } from "./request-timeout.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { createMcpServer } from "./create-server.js";
@@ -119,6 +120,7 @@ async function main() {
 
   let toolsets: readonly Toolset[];
   let readOnly: boolean;
+  let allowedCatalogs: CatalogGuard | null;
   let REQUEST_PORT: number;
   let RESPONSE_PORT: number;
   let requestTimeoutMs: number;
@@ -126,6 +128,7 @@ async function main() {
     requestTimeoutMs = parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
     toolsets = parseToolsets(process.env.LIGHTROOM_MCP_TOOLSETS);
     readOnly = parseReadOnly(process.env.LIGHTROOM_MCP_READ_ONLY);
+    allowedCatalogs = parseAllowedCatalogs(process.env[ALLOWED_CATALOGS_ENV]);
     REQUEST_PORT = requestPort();
     RESPONSE_PORT = responsePort();
   } catch (err) {
@@ -144,7 +147,7 @@ async function main() {
     lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
   });
 
-  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly });
+  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly, allowedCatalogs });
   server.oninitialized = () => void bridge.start();
 
   const transport = new StdioServerTransport();
