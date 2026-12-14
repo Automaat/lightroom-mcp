@@ -1706,6 +1706,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_develop_range",
+    toolset: "develop",
+    title: "Get develop slider ranges",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelopRange.get",
+    description: "Read min/max/value of 1-50 Develop sliders on one photo; ranges differ raw vs non-raw. Returns ranges in request order, {name, error} for unknown names. Opens Develop.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        names: {
+          type: "array",
+          items: { type: "string", pattern: "^\\S+$" },
+          minItems: 1,
+          maxItems: 50,
+          uniqueItems: true,
+          description: "LrDevelopController names, e.g. Temperature, Tint, Exposure2012; a rejected *2012 name is retried without the suffix (parameter names the one read)",
+        },
+      },
+      required: ["photo_id", "names"],
+    },
+  },
+  {
     name: "set_process_version",
     toolset: "develop",
     title: "Set process version",
