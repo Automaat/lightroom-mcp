@@ -397,15 +397,16 @@ local function requireCapturedSettingValue(key, value)
     error("Unsupported value for develop setting key: " .. tostring(key))
 end
 
-local function requireDevelopSettingsObject(settings)
+local function requireDevelopSettingsObject(settings, name)
+    name = name or "settings"
     if type(settings) ~= "table" then
-        error("settings is required")
+        error(name .. " is required")
     end
 
     local count = 0
     for key, value in pairs(settings) do
         if type(key) ~= "string" then
-            error("settings keys must be strings")
+            error(name .. " keys must be strings")
         end
         requireAllowedDevelopSettingKey(key)
         requireDevelopSettingValue(key, value)
@@ -413,7 +414,7 @@ local function requireDevelopSettingsObject(settings)
     end
 
     if count == 0 then
-        error("settings is required")
+        error(name .. " is required")
     end
     requireOrdered(settings, "CropLeft", "CropRight")
     requireOrdered(settings, "CropTop", "CropBottom")
@@ -715,21 +716,7 @@ function DevelopHandler.compareDevelopPresets(args)
     }
 end
 
-function DevelopHandler.createDevelopPreset(args)
-    args.photo_id = requirePhotoId(args.photo_id, "photo_id")
-    requireString(args.preset_name, "preset_name")
-    requireStringArray(args.settings, "settings", #ALLOWED_DEVELOP_SETTING_KEYS)
-    requireDevelopSettingWhitelist(args.settings)
-
-    if not _PLUGIN or type(LrApplication.addDevelopPresetForPlugin) ~= "function" then
-        error("Plugin preset creation is unavailable")
-    end
-    for _, entry in ipairs(allDevelopPresetEntries()) do
-        if entry.scope == "plugin" and entry.name == args.preset_name then
-            error("Plugin preset already exists; use a versioned preset_name")
-        end
-    end
-
+local function capturedSettings(args)
     local catalog = LrApplication.activeCatalog()
     local sourceSettings
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
@@ -750,7 +737,33 @@ function DevelopHandler.createDevelopPreset(args)
         requireCapturedSettingValue(key, value)
         presetSettings[key] = value
     end
-    presetSettings = withIncrementalWhiteBalance(presetSettings)
+    return presetSettings
+end
+
+function DevelopHandler.createDevelopPreset(args)
+    local fromValues = args.values ~= nil
+    if fromValues then
+        if args.photo_id ~= nil or args.settings ~= nil then
+            error("Provide photo_id and settings, or values, not both")
+        end
+        requireDevelopSettingsObject(args.values, "values")
+    else
+        args.photo_id = requirePhotoId(args.photo_id, "photo_id")
+        requireStringArray(args.settings, "settings", #ALLOWED_DEVELOP_SETTING_KEYS)
+        requireDevelopSettingWhitelist(args.settings)
+    end
+    requireString(args.preset_name, "preset_name")
+
+    if not _PLUGIN or type(LrApplication.addDevelopPresetForPlugin) ~= "function" then
+        error("Plugin preset creation is unavailable")
+    end
+    for _, entry in ipairs(allDevelopPresetEntries()) do
+        if entry.scope == "plugin" and entry.name == args.preset_name then
+            error("Plugin preset already exists; use a versioned preset_name")
+        end
+    end
+
+    local presetSettings = withIncrementalWhiteBalance(fromValues and args.values or capturedSettings(args))
 
     local preset = LrApplication.addDevelopPresetForPlugin(_PLUGIN, args.preset_name, presetSettings)
     if not preset then error("Lightroom did not create the plugin preset") end
@@ -759,7 +772,8 @@ function DevelopHandler.createDevelopPreset(args)
     result.success = true
     result.visible_in_develop = false
     result.message = "Created plugin-managed Develop preset checkpoint"
-    Log.info(string.format("Created plugin preset %s from photo %s", args.preset_name, args.photo_id))
+    Log.info(string.format("Created plugin preset %s from %s", args.preset_name,
+        fromValues and "values" or ("photo " .. args.photo_id)))
     return result
 end
 
