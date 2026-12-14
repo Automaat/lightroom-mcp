@@ -21,6 +21,15 @@ describe('PluginLiveness', () => {
     expect(liveness.isUsable()).toBe(true);
   });
 
+  it('keeps a busy plugin usable, since it is still answering this bridge', () => {
+    const liveness = new PluginLiveness();
+
+    liveness.markBusy();
+
+    expect(liveness.current()).toBe('busy');
+    expect(liveness.isUsable()).toBe(true);
+  });
+
   it('makes callers wait for an in-flight probe instead of racing it', async () => {
     const liveness = new PluginLiveness();
     liveness.beginProbe();
@@ -49,7 +58,7 @@ describe('PluginLiveness', () => {
     expect(first).not.toBeNull();
     expect(second).toBeNull();
 
-    liveness.settleProbe(first as number, true);
+    liveness.settleProbe(first as number, 'responsive');
     expect(liveness.beginProbe()).not.toBeNull();
   });
 
@@ -58,7 +67,7 @@ describe('PluginLiveness', () => {
     const token = liveness.beginProbe() as number;
 
     expect(liveness.beginProbe()).toBeNull();
-    expect(liveness.settleProbe(token, true)).toBe(true);
+    expect(liveness.settleProbe(token, 'responsive')).toBe(true);
 
     expect(liveness.current()).toBe('responsive');
   });
@@ -68,7 +77,7 @@ describe('PluginLiveness', () => {
     const stale = liveness.beginProbe() as number;
 
     liveness.reset();
-    const applied = liveness.settleProbe(stale, false);
+    const applied = liveness.settleProbe(stale, 'unresponsive');
 
     expect(applied).toBe(false);
     expect(liveness.current()).toBe('unknown');
@@ -84,7 +93,7 @@ describe('PluginLiveness', () => {
     await Promise.resolve();
     expect(settled).toBe(false);
 
-    liveness.settleProbe(token, true);
+    liveness.settleProbe(token, 'responsive');
     await waiter;
     expect(settled).toBe(true);
   });
