@@ -542,9 +542,8 @@ end
 -- given photos -- or the current selection / filmstrip when photo_ids is
 -- omitted -- to disk, where a script can read it without it passing through
 -- the client.
-function ExportHandler.exportPhotoMetadata(args)
-    args = args or {}
-
+-- The absolute .json path of args.destination.
+local function jsonDestination(args)
     local destination = args.destination
     if type(destination) ~= "string" or destination:match("^%s*$") then
         error("destination is required")
@@ -557,26 +556,84 @@ function ExportHandler.exportPhotoMetadata(args)
     if not destination:lower():match("%.json$") then
         error("destination must be a .json file path")
     end
-    destination = absolutePath(destination)
-    if args.photo_ids ~= nil and (type(args.photo_ids) ~= "table" or #args.photo_ids == 0) then
-        error("photo_ids must be a non-empty array when given")
-    end
-    if args.overwrite ~= nil and type(args.overwrite) ~= "boolean" then
-        error("overwrite must be a boolean")
-    end
-    -- Refuse to replace a file unless asked, like export_photos: the path can
-    -- come from text an attacker controls (a caption), and any .json the
-    -- Lightroom process can write would otherwise be clobbered.
-    local function checkDestination()
+    return absolutePath(destination)
+end
+
+-- Refuse to replace a file unless asked, like export_photos: the path can
+-- come from text an attacker controls (a caption), and any .json the
+-- Lightroom process can write would otherwise be clobbered.
+local function destinationCheck(destination, overwrite)
+    return function()
         local existing = LrFileUtils.exists(destination)
         if existing == "directory" then
             error("destination is a directory: " .. destination)
         end
-        if existing and args.overwrite ~= true then
+        if existing and overwrite ~= true then
             error("destination already exists: " .. destination .. " (pass overwrite: true to replace it)")
         end
         return existing
     end
+end
+
+local function requireOverwrite(overwrite)
+    if overwrite ~= nil and type(overwrite) ~= "boolean" then
+        error("overwrite must be a boolean")
+    end
+end
+
+-- Writes text, encoded before the file is opened so an encoding error leaves
+-- nothing behind. The destination is checked again: a file may have appeared
+-- while photos were read.
+local function writeJsonFile(destination, text, checkDestination)
+    local parent = LrPathUtils.parent(destination)
+    if parent and not LrFileUtils.exists(parent) then
+        LrFileUtils.createAllDirectories(parent)
+    end
+    local existedBefore = checkDestination()
+
+    local file, openError = io.open(destination, "w")
+    if not file then
+        error("Could not write " .. destination .. ": " .. tostring(openError))
+    end
+    local written, writeError = file:write(text)
+    local closed, closeError = file:close()
+    if not written or not closed then
+        -- A partial file this call created would make every retry fail with
+        -- "already exists"; one it replaced was given up by overwrite: true.
+        if not existedBefore then
+            LrFileUtils.delete(destination)
+        end
+        error("Could not write " .. destination .. " (the file may be incomplete): "
+            .. tostring(writeError or closeError))
+    end
+end
+
+-- Resolves photo_ids outside any read gate (findPhotoByPath is a catalog
+-- query), once each: the same photo can be named twice, by id and by path.
+local function uniquePhotos(catalog, photoIds)
+    local photos, missingIds, seen = {}, {}, {}
+    for _, entry in ipairs(PhotoLookup.resolveMany(catalog, photoIds)) do
+        if entry.photo then
+            if not seen[entry.photo] then
+                seen[entry.photo] = true
+                table.insert(photos, entry.photo)
+            end
+        else
+            table.insert(missingIds, tostring(entry.id))
+        end
+    end
+    return photos, missingIds
+end
+
+function ExportHandler.exportPhotoMetadata(args)
+    args = args or {}
+
+    local destination = jsonDestination(args)
+    if args.photo_ids ~= nil and (type(args.photo_ids) ~= "table" or #args.photo_ids == 0) then
+        error("photo_ids must be a non-empty array when given")
+    end
+    requireOverwrite(args.overwrite)
+    local checkDestination = destinationCheck(destination, args.overwrite)
     checkDestination()
 
     local catalog = LrApplication.activeCatalog()
@@ -586,18 +643,7 @@ function ExportHandler.exportPhotoMetadata(args)
     local photos = {}
     local missingIds = {}
     if args.photo_ids then
-        -- The same photo can be named twice, by id and by path.
-        local seen = {}
-        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
-            if entry.photo then
-                if not seen[entry.photo] then
-                    seen[entry.photo] = true
-                    table.insert(photos, entry.photo)
-                end
-            else
-                table.insert(missingIds, tostring(entry.id))
-            end
-        end
+        photos, missingIds = uniquePhotos(catalog, args.photo_ids)
     else
         photos = catalog:getTargetPhotos() or {}
         if #photos > MAX_METADATA_PHOTOS then
@@ -672,33 +718,97 @@ function ExportHandler.exportPhotoMetadata(args)
         end
     end)
 
-    local parent = LrPathUtils.parent(destination)
-    if parent and not LrFileUtils.exists(parent) then
-        LrFileUtils.createAllDirectories(parent)
-    end
-
-    -- Encoded before the file is opened, so an encoding error leaves nothing
-    -- behind, and checked again: a file may have appeared while photos were read.
-    local text = JSON:encode({ version = 1, count = #records, photos = records })
-    local existedBefore = checkDestination()
-
-    local file, openError = io.open(destination, "w")
-    if not file then
-        error("Could not write " .. destination .. ": " .. tostring(openError))
-    end
-    local written, writeError = file:write(text)
-    local closed, closeError = file:close()
-    if not written or not closed then
-        -- A partial file this call created would make every retry fail with
-        -- "already exists"; one it replaced was given up by overwrite: true.
-        if not existedBefore then
-            LrFileUtils.delete(destination)
-        end
-        error("Could not write " .. destination .. " (the file may be incomplete): "
-            .. tostring(writeError or closeError))
-    end
+    writeJsonFile(destination, JSON:encode({ version = 1, count = #records, photos = records }),
+        checkDestination)
 
     Log.info(string.format("Exported metadata for %d photos to: %s", #records, destination))
+
+    return {
+        success = true,
+        exported = #records,
+        destination = destination,
+        missing = missingIds,
+    }
+end
+
+
+local MAX_DEVELOP_EXPORT_PHOTOS = 3000
+local MAX_DEVELOP_EXPORT_KEYS = 500
+
+-- tostring gives nan/inf, which no JSON reader accepts.
+local function jsonSafe(value)
+    if type(value) == "number" then
+        if value ~= value then return "NaN" end
+        if value == math.huge then return "Infinity" end
+        if value == -math.huge then return "-Infinity" end
+        return value
+    end
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for k, v in pairs(value) do copy[k] = jsonSafe(v) end
+    return copy
+end
+
+local function requireKeys(keys)
+    if keys == nil then return nil end
+    if type(keys) ~= "table" or #keys == 0 or #keys > MAX_DEVELOP_EXPORT_KEYS then
+        error(string.format("keys must be an array of 1 to %d setting names", MAX_DEVELOP_EXPORT_KEYS))
+    end
+    for _, key in ipairs(keys) do
+        if type(key) ~= "string" or key == "" then
+            error("keys must hold non-empty setting names")
+        end
+    end
+    return keys
+end
+
+-- Writes the develop settings of many photos to one JSON file, keyed as
+-- photo:getDevelopSettings() returns them (the names set_develop_settings
+-- takes), so a script reads hundreds of photos without them passing through
+-- the client. keys keeps only the named settings; a key a photo lacks is left
+-- out of that photo's settings.
+function ExportHandler.exportDevelopSettings(args)
+    args = args or {}
+
+    local destination = jsonDestination(args)
+    if type(args.photo_ids) ~= "table" or #args.photo_ids == 0
+        or #args.photo_ids > MAX_DEVELOP_EXPORT_PHOTOS then
+        error(string.format("photo_ids must be an array of 1 to %d photo IDs or paths", MAX_DEVELOP_EXPORT_PHOTOS))
+    end
+    local keys = requireKeys(args.keys)
+    requireOverwrite(args.overwrite)
+    local checkDestination = destinationCheck(destination, args.overwrite)
+    checkDestination()
+
+    local catalog = LrApplication.activeCatalog()
+    local photos, missingIds = uniquePhotos(catalog, args.photo_ids)
+    if #photos == 0 then
+        error("No photos found to export develop settings for (not found: "
+            .. table.concat(missingIds, ", ") .. ")")
+    end
+
+    local formatted = catalog:batchGetFormattedMetadata(photos, { 'fileName' }) or {}
+    -- Each record is encoded on its own so empty settings still read as an
+    -- object: JSON:encode writes an empty table as [].
+    local records = {}
+    catalog:withReadAccessDo(function()
+        for _, photo in ipairs(photos) do
+            local all = photo:getDevelopSettings() or {}
+            local settings = all
+            if keys then
+                settings = {}
+                for _, key in ipairs(keys) do settings[key] = all[key] end
+            end
+            local encoded = next(settings) == nil and "{}" or JSON:encode(jsonSafe(settings))
+            table.insert(records, string.format('{"id":%s,"filename":%s,"settings":%s}',
+                JSON:encode(photo.localIdentifier), JSON:encode((formatted[photo] or {}).fileName), encoded))
+        end
+    end)
+
+    writeJsonFile(destination, string.format('{"version":1,"count":%d,"photos":[%s]}',
+        #records, table.concat(records, ",")), checkDestination)
+
+    Log.info(string.format("Exported develop settings for %d photos to: %s", #records, destination))
 
     return {
         success = true,

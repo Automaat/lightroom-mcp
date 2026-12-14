@@ -56,6 +56,7 @@ const EXPECTED_TOOL_NAMES = [
   'compare_develop_presets',
   'create_develop_preset',
   'export_develop_preset',
+  'export_develop_settings',
   'apply_develop_preset',
   'copy_develop_settings',
   'match_photo_style',
@@ -111,8 +112,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 78 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(78);
+  it('contains exactly 79 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(79);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -343,6 +344,7 @@ describe('tool required fields', () => {
     ['compare_develop_presets', ['base', 'candidate']],
     ['create_develop_preset', ['preset_name']],
     ['export_develop_preset', ['destination_dir']],
+    ['export_develop_settings', ['photo_ids', 'destination']],
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
     ['match_photo_style', ['reference_id', 'target_ids']],

@@ -251,6 +251,7 @@ local DISPATCH = {
     import_photos = HandlerImport.importPhotos,
     export_photos = HandlerExport.exportPhotos,
     export_photo_metadata = HandlerExport.exportPhotoMetadata,
+    export_develop_settings = HandlerExport.exportDevelopSettings,
     list_export_presets = HandlerExport.listExportPresets,
     get_selected_photos = HandlerSelection.getSelectedPhotos,
     -- Test-only, no matching MCP tool contract: only the raw TCP probe

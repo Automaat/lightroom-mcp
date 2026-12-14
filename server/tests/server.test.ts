@@ -53,6 +53,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   compare_develop_presets: 'read-only',
   create_develop_preset: 'additive',
   export_develop_preset: 'additive',
+  export_develop_settings: 'destructive',
   apply_develop_preset: 'destructive',
   copy_develop_settings: 'destructive',
   match_photo_style: 'destructive',
@@ -313,10 +314,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 63, ['core', 'develop']],
+      ['develop', 64, ['core', 'develop']],
       ['masks', 51, ['core', 'masks']],
-      ['develop,masks', 78, ['core', 'develop', 'masks']],
-      ['all', 78, ['core', 'develop', 'masks']],
+      ['develop,masks', 79, ['core', 'develop', 'masks']],
+      ['all', 79, ['core', 'develop', 'masks']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -489,10 +490,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 78 tools', async () => {
+    it('returns all 79 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(78);
+      expect(tools).toHaveLength(79);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
