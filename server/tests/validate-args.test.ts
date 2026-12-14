@@ -162,6 +162,31 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('get_develop_range', args)).not.toBeNull();
   });
 
+  it('create_develop_preset accepts a source photo with keys, or values', () => {
+    expect(validateToolArgs('create_develop_preset',
+      { photo_id: 914, preset_name: 'Warm v1', settings: ['Exposure2012'] })).toBeNull();
+    expect(validateToolArgs('create_develop_preset', { preset_name: 'Warm v2', values: {
+      Exposure2012: 0.5, WhiteBalance: 'Custom', ConvertToGrayscale: false,
+      ToneCurvePV2012: [0, 0, 128, 140, 255, 255],
+    } })).toBeNull();
+  });
+
+  it.each([
+    [{ preset_name: 'P' }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', photo_id: 914 }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', settings: ['Exposure2012'] }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', values: { Exposure2012: 1 }, photo_id: 914 }, 'provide photo_id and settings, or values, not both'],
+    [{ preset_name: 'P', values: { Exposure2012: 1 }, settings: ['Exposure2012'] },
+      'provide photo_id and settings, or values, not both'],
+    [{ values: { Exposure2012: 1 } }, 'preset_name'],
+    [{ preset_name: 'P', values: { Bogus: 1 } }, 'values has unknown property "Bogus"'],
+    [{ preset_name: 'P', values: { Exposure2012: [0, 0, 255, 255] } }, 'values.Exposure2012'],
+    [{ preset_name: 'P', values: { ToneCurvePV2012: [0, 0, 128, 120, 255] } }, 'values.ToneCurvePV2012'],
+    [{ preset_name: 'P', values: {} }, 'values'],
+  ])('create_develop_preset rejects %p', (args, message) => {
+    expect(validateToolArgs('create_develop_preset', args)).toContain(message);
+  });
+
   it.each([
     ['copy_develop_settings', { source_id: 1, target_ids: [2] }],
     ['apply_develop_preset', { preset_name: 'Heavy', photo_ids: [2] }],

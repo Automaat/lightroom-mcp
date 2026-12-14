@@ -397,15 +397,16 @@ local function requireCapturedSettingValue(key, value)
     error("Unsupported value for develop setting key: " .. tostring(key))
 end
 
-local function requireDevelopSettingsObject(settings)
+local function requireDevelopSettingsObject(settings, name)
+    name = name or "settings"
     if type(settings) ~= "table" then
-        error("settings is required")
+        error(name .. " is required")
     end
 
     local count = 0
     for key, value in pairs(settings) do
         if type(key) ~= "string" then
-            error("settings keys must be strings")
+            error(name .. " keys must be strings")
         end
         requireAllowedDevelopSettingKey(key)
         requireDevelopSettingValue(key, value)
@@ -413,7 +414,7 @@ local function requireDevelopSettingsObject(settings)
     end
 
     if count == 0 then
-        error("settings is required")
+        error(name .. " is required")
     end
     requireOrdered(settings, "CropLeft", "CropRight")
     requireOrdered(settings, "CropTop", "CropBottom")
@@ -715,21 +716,7 @@ function DevelopHandler.compareDevelopPresets(args)
     }
 end
 
-function DevelopHandler.createDevelopPreset(args)
-    args.photo_id = requirePhotoId(args.photo_id, "photo_id")
-    requireString(args.preset_name, "preset_name")
-    requireStringArray(args.settings, "settings", #ALLOWED_DEVELOP_SETTING_KEYS)
-    requireDevelopSettingWhitelist(args.settings)
-
-    if not _PLUGIN or type(LrApplication.addDevelopPresetForPlugin) ~= "function" then
-        error("Plugin preset creation is unavailable")
-    end
-    for _, entry in ipairs(allDevelopPresetEntries()) do
-        if entry.scope == "plugin" and entry.name == args.preset_name then
-            error("Plugin preset already exists; use a versioned preset_name")
-        end
-    end
-
+local function capturedSettings(args)
     local catalog = LrApplication.activeCatalog()
     local sourceSettings
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
@@ -750,7 +737,33 @@ function DevelopHandler.createDevelopPreset(args)
         requireCapturedSettingValue(key, value)
         presetSettings[key] = value
     end
-    presetSettings = withIncrementalWhiteBalance(presetSettings)
+    return presetSettings
+end
+
+function DevelopHandler.createDevelopPreset(args)
+    local fromValues = args.values ~= nil
+    if fromValues then
+        if args.photo_id ~= nil or args.settings ~= nil then
+            error("Provide photo_id and settings, or values, not both")
+        end
+        requireDevelopSettingsObject(args.values, "values")
+    else
+        args.photo_id = requirePhotoId(args.photo_id, "photo_id")
+        requireStringArray(args.settings, "settings", #ALLOWED_DEVELOP_SETTING_KEYS)
+        requireDevelopSettingWhitelist(args.settings)
+    end
+    requireString(args.preset_name, "preset_name")
+
+    if not _PLUGIN or type(LrApplication.addDevelopPresetForPlugin) ~= "function" then
+        error("Plugin preset creation is unavailable")
+    end
+    for _, entry in ipairs(allDevelopPresetEntries()) do
+        if entry.scope == "plugin" and entry.name == args.preset_name then
+            error("Plugin preset already exists; use a versioned preset_name")
+        end
+    end
+
+    local presetSettings = withIncrementalWhiteBalance(fromValues and args.values or capturedSettings(args))
 
     local preset = LrApplication.addDevelopPresetForPlugin(_PLUGIN, args.preset_name, presetSettings)
     if not preset then error("Lightroom did not create the plugin preset") end
@@ -759,7 +772,8 @@ function DevelopHandler.createDevelopPreset(args)
     result.success = true
     result.visible_in_develop = false
     result.message = "Created plugin-managed Develop preset checkpoint"
-    Log.info(string.format("Created plugin preset %s from photo %s", args.preset_name, args.photo_id))
+    Log.info(string.format("Created plugin preset %s from %s", args.preset_name,
+        fromValues and "values" or ("photo " .. args.photo_id)))
     return result
 end
 
@@ -1837,6 +1851,81 @@ function DevelopHandler.applyAutoAdjustments(args)
     end)
 end
 
+local RESET_VERIFY_SECONDS = 3
+local RESET_CROP_DEFAULTS = { 0, 0, 1, 1, 0 } -- in CROP_KEYS order
+-- Settings a reset returns to the same value on every photo. Lens profile,
+-- Detail, white balance and camera profile depend on the camera or Raw
+-- Defaults, so they are not checked.
+local RESET_CHECKED_DEFAULTS = {
+    { "PerspectiveUpright", 0 }, { "PerspectiveVertical", 0 }, { "PerspectiveHorizontal", 0 },
+    { "PerspectiveRotate", 0 }, { "PerspectiveScale", 100 }, { "PerspectiveAspect", 0 },
+    { "PerspectiveX", 0 }, { "PerspectiveY", 0 },
+    { "Exposure2012", 0 }, { "Contrast2012", 0 }, { "Highlights2012", 0 }, { "Shadows2012", 0 },
+    { "Whites2012", 0 }, { "Blacks2012", 0 }, { "Texture", 0 }, { "Clarity2012", 0 }, { "Dehaze", 0 },
+    { "Vibrance", 0 }, { "Saturation", 0 }, { "ConvertToGrayscale", false },
+}
+local RESET_REPORT_ORDER = { "Crop" }
+for _, checked in ipairs(RESET_CHECKED_DEFAULTS) do RESET_REPORT_ORDER[#RESET_REPORT_ORDER + 1] = checked[1] end
+RESET_REPORT_ORDER[#RESET_REPORT_ORDER + 1] = "Masks"
+
+-- Name -> value of each checked setting that is not at its reset default.
+local function resetLeftovers(catalog, photo)
+    local leftovers = {}
+    catalog:withReadAccessDo(function()
+        local settings = photo:getDevelopSettings()
+        if type(settings) ~= "table" then return end
+        local cropped = settings.HasCrop == true
+        local crop = { tostring(settings.HasCrop) }
+        for i, key in ipairs(CROP_KEYS) do
+            local value = settings[key]
+            crop[#crop + 1] = tostring(value)
+            if value ~= nil and value ~= RESET_CROP_DEFAULTS[i] then cropped = true end
+        end
+        if cropped then leftovers.Crop = table.concat(crop, ",") end
+        for _, checked in ipairs(RESET_CHECKED_DEFAULTS) do
+            local value = settings[checked[1]]
+            if value ~= nil and value ~= checked[2] then leftovers[checked[1]] = value end
+        end
+        local masks = settings.MaskGroupBasedCorrections
+        if type(masks) == "table" and next(masks) ~= nil then leftovers.Masks = true end
+    end)
+    return leftovers
+end
+
+-- A setting the reset left at its previous value. One that moved to another
+-- non-default value took the user's Raw Defaults and counts as reset.
+local function keptSettings(before, after)
+    local kept = {}
+    for _, name in ipairs(RESET_REPORT_ORDER) do
+        if before[name] ~= nil and before[name] == after[name] then kept[#kept + 1] = name end
+    end
+    return kept
+end
+
+local function resetAndWait(catalog, photo, before)
+    LrDevelopController.resetAllDevelopAdjustments()
+    DevelopSession.flushPendingEdits()
+    local kept = {}
+    if next(before) == nil then return kept end
+    waitFor(function()
+        kept = keptSettings(before, resetLeftovers(catalog, photo))
+        return #kept == 0
+    end, RESET_VERIFY_SECONDS)
+    return kept
+end
+
+local function resetPhoto(catalog, photo, state)
+    local before = resetLeftovers(catalog, photo)
+    local kept = resetAndWait(catalog, photo, before)
+    if #kept > 0 then
+        -- a stale Develop target takes the call and changes nothing
+        DevelopSession.openPhoto(catalog, photo, state)
+        kept = resetAndWait(catalog, photo, before)
+    end
+    if #kept == 0 then return { status = "reset" } end
+    return { status = "unchanged", reason = "Lightroom kept " .. table.concat(kept, ", ") }
+end
+
 function DevelopHandler.resetDevelopAdjustments(args, context)
     args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", 100)
     if args.confirm ~= true then error("confirm must be true to reset all develop adjustments") end
@@ -1848,7 +1937,7 @@ function DevelopHandler.resetDevelopAdjustments(args, context)
     return DevelopSession.run("reset_develop_adjustments", catalog, true, function(state)
         local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
         local results, remaining, seen = {}, {}, {}
-        local counts = { reset = 0, skipped = 0, failed = 0 }
+        local counts = { reset = 0, unchanged = 0, skipped = 0, failed = 0 }
         for _, entry in ipairs(resolved) do
             local result
             if #remaining > 0 or (context and context:isCanceled())
@@ -1861,19 +1950,17 @@ function DevelopHandler.resetDevelopAdjustments(args, context)
             else
                 seen[entry.photo] = true
                 if context then context:report(#results, #resolved, tostring(entry.id)) end
-                local ok, err = LrTasks.pcall(function()
+                local ok, outcome = LrTasks.pcall(function()
                     DevelopSession.openPhoto(catalog, entry.photo, state)
                     if LrDate.currentTime() - startedAt >= 240 or (context and context:isCanceled()) then
                         return false
                     end
-                    LrDevelopController.resetAllDevelopAdjustments()
-                    DevelopSession.flushPendingEdits()
-                    return true
+                    return resetPhoto(catalog, entry.photo, state)
                 end)
-                if ok and err == false then
+                if ok and outcome == false then
                     remaining[#remaining + 1] = tostring(entry.id)
                 else
-                    result = ok and { status = "reset" } or { status = "failed", reason = tostring(err) }
+                    result = ok and outcome or { status = "failed", reason = tostring(outcome) }
                     result.id = tostring(entry.photo.localIdentifier)
                 end
             end
@@ -1886,9 +1973,10 @@ function DevelopHandler.resetDevelopAdjustments(args, context)
         if context and #results > 0 then context:report(#results, #resolved, results[#results].id) end
         local complete = #remaining == 0
         return {
-            success = counts.failed == 0 and complete,
+            success = counts.failed == 0 and counts.unchanged == 0 and complete,
             complete = complete,
             reset = counts.reset,
+            unchanged = counts.unchanged,
             skipped = counts.skipped,
             failed = counts.failed,
             results = results,

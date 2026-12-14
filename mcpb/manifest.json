@@ -33,6 +33,7 @@
         "LIGHTROOM_MCP_RESPONSE_PORT": "${user_config.response_port}",
         "LIGHTROOM_MCP_TOOLSETS": "${user_config.toolsets}",
         "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}",
+        "LIGHTROOM_MCP_ALLOWED_CATALOGS": "${user_config.allowed_catalogs}",
         "LIGHTROOM_MCP_TIMEOUT_MS": "${user_config.timeout_ms}"
       }
     }
@@ -85,6 +86,10 @@
     {
       "name": "set_metadata",
       "description": "Set title, caption, headline, creator and copyright fields of photos."
+    },
+    {
+      "name": "get_catalog_info",
+      "description": "Path and name of the open catalog and the Lightroom version."
     },
     {
       "name": "list_folders",
@@ -192,7 +197,7 @@
     },
     {
       "name": "create_develop_preset",
-      "description": "Create a versioned plugin-managed Develop preset checkpoint from selected settings on one photo."
+      "description": "Create a versioned plugin-managed Develop preset checkpoint from selected settings on one photo, or from setting values."
     },
     {
       "name": "export_develop_preset",
@@ -360,6 +365,13 @@
       "title": "Read-only mode",
       "description": "List and accept only read tools from the enabled toolsets. File exports are blocked. Restart the server after changing this setting.",
       "default": false,
+      "required": false
+    },
+    "allowed_catalogs": {
+      "type": "string",
+      "title": "Allowed catalogs for writes",
+      "description": "Leave empty to allow writes to any catalog. Otherwise, catalog files, folders or * and ? patterns separated by ; and writes are refused unless the open catalog matches one. A folder allows every catalog inside it. Read tools are unaffected. Restart the server after changing this setting.",
+      "default": "",
       "required": false
     },
     "toolsets": {
