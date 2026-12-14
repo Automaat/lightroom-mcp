@@ -202,6 +202,8 @@ export const DEVELOP_SETTING_KEYS = [
   "WhiteBalance",
   "Temperature",
   "Tint",
+  "IncrementalTemperature",
+  "IncrementalTint",
   "Exposure2012",
   "Contrast2012",
   "Highlights2012",
@@ -1006,6 +1008,28 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "delete_collection_set",
+    toolset: "core",
+    title: "Delete collection set",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.deleteCollectionSet",
+    description:
+      "Delete a collection set; photos stay. Fails if it holds collections or sets unless delete_contents is true. Returns path, deleted_collections, deleted_sets.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_set: {
+          type: "string",
+          minLength: 1,
+          description: "Set path, parents first, separated by ' / ' as in list_collections ('Trips / 2026')",
+        },
+        delete_contents: { type: "boolean", description: "Also delete everything inside it (default false)" },
+      },
+      required: ["collection_set"],
+    },
+  },
+  {
     name: "set_keywords",
     toolset: "core",
     title: "Set keywords",
@@ -1509,7 +1533,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.matchPhotoStyle",
     description:
-      "Apply allowlisted reference global tone/color/curves/detail/noise/grain/vignette after confirming a Develop snapshot per target. Excludes crop, perspective, WhiteBalance/Temperature/Tint, lens corrections and local adjustments/AI masks. Reference cannot be a target, including path aliases. No pixel adaptation. Results: photo_id, snapshot id/name, settings_changed (differing keys); failures have reasons; missing IDs listed. Restore with apply_develop_snapshot.",
+      "Apply allowlisted reference global tone/color/curves/detail/noise/grain/vignette after confirming a Develop snapshot per target. Excludes crop, perspective, white balance, lens corrections and local adjustments/AI masks. Reference cannot be a target, including path aliases. No pixel adaptation. Results: photo_id, snapshot id/name, settings_changed (differing keys); failures have reasons; missing IDs listed. Restore with apply_develop_snapshot.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1527,7 +1551,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. items returns success, applied, missing.",
+      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. Non-raw WB: IncrementalTemperature/Tint. items returns success, applied, missing.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
