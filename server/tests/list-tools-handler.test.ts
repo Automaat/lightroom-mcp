@@ -6,6 +6,7 @@ import { validateToolArgs } from '../src/validate-args.js';
 import { TOOL_DEFINITIONS, listToolsHandler, publishedInputSchema } from '../src/list-tools-handler.js';
 import {
   DEVELOP_SETTING_KEYS,
+  EXPORT_SETTINGS,
   LOCAL_ADJUSTMENT_KEYS,
   MASK_CURVE_CHANNELS,
   POINT_CURVE_SETTING_KEYS,
@@ -26,6 +27,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_metadata',
   'set_ai_metadata',
   'get_ai_metadata',
+  'get_catalog_info',
   'list_folders',
   'get_folder_photos',
   'list_collections',
@@ -61,6 +63,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_develop_settings',
   'get_lens_blur',
   'set_lens_blur',
+  'get_develop_range',
   'set_process_version',
   'list_develop_snapshots',
   'create_virtual_copies',
@@ -109,8 +112,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 77 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(77);
+  it('contains exactly 79 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(79);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -339,7 +342,7 @@ describe('tool required fields', () => {
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
     ['compare_develop_presets', ['base', 'candidate']],
-    ['create_develop_preset', ['photo_id', 'preset_name', 'settings']],
+    ['create_develop_preset', ['preset_name']],
     ['export_develop_preset', ['destination_dir']],
     ['export_develop_settings', ['photo_ids', 'destination']],
     ['apply_develop_preset', ['photo_ids']],
@@ -347,6 +350,7 @@ describe('tool required fields', () => {
     ['match_photo_style', ['reference_id', 'target_ids']],
     ['get_lens_blur', ['photo_id']],
     ['set_lens_blur', ['photo_id']],
+    ['get_develop_range', ['photo_id', 'names']],
     ['set_process_version', ['photo_ids', 'version', 'confirm']],
     ['list_develop_snapshots', ['photo_id']],
     ['create_develop_snapshot', ['photo_id', 'name']],
@@ -807,5 +811,38 @@ describe('Remove spot contracts', () => {
     expect(validate({ photo_id: '1', index: 1, params: { opacity: 0.6 } })).toBe(false);
     expect(validate({ photo_id: '1', index: 1, params: { Opacity: 2 } })).toBe(false);
     expect(validate({ photo_id: '1', index: 1.5, params: { Opacity: 0.6 } })).toBe(false);
+  });
+});
+
+describe('export settings schema', () => {
+  it('matches the settings table the Lua handler validates against', () => {
+    const luaPath = path.resolve(process.cwd(), '..', 'plugin', 'LightroomMCP.lrplugin', 'ExportSettings.lua');
+    const luaNames = [...fs.readFileSync(luaPath, 'utf8').matchAll(/^ {4}(\w+) = \{ kind =/gm)].map((m) => m[1]);
+
+    expect(luaNames).toEqual(Object.keys(EXPORT_SETTINGS));
+  });
+
+  it('accepts export-dialog values over a preset', () => {
+    expect(validateToolArgs('export_photos', {
+      photo_ids: ['1'],
+      export_preset: 'PicDrop-Live',
+      settings: { embeddedMetadataOption: 'copyrightOnly', renamingTokensOn: true, tokens: '{{com.adobe.title}}', jpeg_quality: 0.7 },
+    })).toBeNull();
+  });
+
+  it('names an unknown, mistyped or out-of-range setting', () => {
+    const base = { photo_ids: ['1'], destination: '/out' };
+    expect(validateToolArgs('export_photos', { ...base, settings: { LR_format: 'JPEG' } })).toContain('LR_format');
+    expect(validateToolArgs('export_photos', { ...base, settings: { export_postProcessing: 'doNothing' } })).toContain('export_postProcessing');
+    expect(validateToolArgs('export_photos', { ...base, settings: { size_doConstrain: 'yes' } })).toContain('settings.size_doConstrain');
+    expect(validateToolArgs('export_photos', { ...base, settings: { jpeg_quality: 70 } })).toContain('settings.jpeg_quality');
+    expect(validateToolArgs('export_photos', { ...base, settings: { format: 'jpeg' } })).toContain('settings.format');
+    expect(validateToolArgs('export_photos', { ...base, settings: { tokens: 'a\nb' } })).toContain('settings.tokens');
+    expect(validateToolArgs('export_photos', { ...base, settings: {} })).not.toBeNull();
+  });
+
+  it('accepts include_settings on list_export_presets', () => {
+    expect(validateToolArgs('list_export_presets', { include_settings: true })).toBeNull();
+    expect(validateToolArgs('list_export_presets', { include_settings: 'yes' })).not.toBeNull();
   });
 });

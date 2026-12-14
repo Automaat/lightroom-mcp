@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
-import { Dispatcher } from '../src/dispatcher.js';
+import { DIALOG_HINT, Dispatcher } from '../src/dispatcher.js';
 
 interface SentRequest {
   id: string;
@@ -277,10 +277,51 @@ describe('Dispatcher', () => {
       return settled;
     };
 
+    it('lists in-flight actions without pings', () => {
+      void d.call('apply_develop_preset', {}).catch(() => {});
+      void d.call('ping', {}).catch(() => {});
+      void d.call('export_photos', {}).catch(() => {});
+
+      expect(d.pendingActions()).toEqual(['apply_develop_preset', 'export_photos']);
+    });
+
+    it('remembers the newest unanswered timeout until its late reply arrives', async () => {
+      const first = d.call('get_photo_metadata', {});
+      await expire(first);
+      const second = d.call('set_rating_and_flag', {});
+      const secondId = parseSent(out[1]).id;
+      await expire(second, 2000);
+
+      expect(d.pendingActions()).toEqual([]);
+      expect(d.latestTimedOut()).toEqual({ action: 'set_rating_and_flag', timedOutAt: 3000 });
+
+      d.handleResponseLine(JSON.stringify({ id: secondId, result: {} }));
+      expect(d.latestTimedOut()).toEqual({ action: 'get_photo_metadata', timedOutAt: 1000 });
+    });
+
+    it('does not remember a timed-out ping', async () => {
+      await expire(d.call('ping', {}));
+
+      expect(d.latestTimedOut()).toBeUndefined();
+    });
+
     it('keeps the bare timeout prefix and explains that Lightroom is probably busy', async () => {
       const err = (await expire(d.call('get_photo_metadata', {}))) as Error;
       expect(err.message).toMatch(/^Plugin response timeout \(1s\): Lightroom did not answer get_photo_metadata in time\./);
       expect(err.message).toContain('XMP');
+    });
+
+    it.each(['create_mask', 'combine_mask', 'apply_denoise', 'set_develop_settings'])(
+      'ends a %s timeout with the dialog hint',
+      async (action) => {
+        const err = (await expire(d.call(action, {}))) as Error;
+        expect(err.message.endsWith(` ${DIALOG_HINT}`)).toBe(true);
+      },
+    );
+
+    it.each(['get_photo_metadata', 'set_keywords'])('leaves the dialog hint off a core %s timeout', async (action) => {
+      const err = (await expire(d.call(action, {}))) as Error;
+      expect(err.message).not.toContain('showing a dialog');
     });
 
     it('asks the plug-in to cancel a request it gave up on', async () => {

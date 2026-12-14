@@ -11,10 +11,18 @@
  *                probe rather than racing it, so no call is ever dispatched
  *                into a connection nobody is reading.
  *   responsive   a ping came back.
- *   unresponsive a ping timed out. Tool calls fail immediately with an
- *                explanation instead of burning the full request timeout each.
+ *   busy         a ping timed out while the plugin was still working on a
+ *                request of this bridge. Lightroom runs handlers on one task,
+ *                so a long write or export delays the ping; calls still go
+ *                through (issue 500).
+ *   unresponsive a ping timed out with nothing of this bridge in flight. Tool
+ *                calls fail immediately with an explanation instead of
+ *                burning the full request timeout each.
  */
-export type PluginLivenessState = "unknown" | "responsive" | "unresponsive";
+export type PluginLivenessState = "unknown" | "responsive" | "busy" | "unresponsive";
+
+/** What a settled ping says about the plugin. */
+export type PingVerdict = Exclude<PluginLivenessState, "unknown">;
 
 export const SHADOW_BRIDGE_MESSAGE =
   "Plugin ports connected but unresponsive; another bridge may hold the client slot. Restart the plug-in in Lightroom's Plug-in Manager.";
@@ -34,6 +42,11 @@ export class PluginLiveness {
 
   markResponsive(): void {
     this.state = "responsive";
+    this.release();
+  }
+
+  markBusy(): void {
+    this.state = "busy";
     this.release();
   }
 
@@ -66,13 +79,10 @@ export class PluginLiveness {
    * Records a probe verdict, ignoring one that belongs to a connection already
    * torn down (reset bumps the generation). Returns whether it was applied.
    */
-  settleProbe(token: number, responsive: boolean): boolean {
+  settleProbe(token: number, verdict: PingVerdict): boolean {
     if (token !== this.generation) return false;
-    if (responsive) {
-      this.markResponsive();
-    } else {
-      this.markUnresponsive();
-    }
+    this.state = verdict;
+    this.release();
     return true;
   }
 

@@ -5,7 +5,7 @@ local helper = require 'spec_helper'
 -- module body + resetForReload + PluginInit wiring; none of it binds a
 -- socket at load time (binding happens only inside startServer).
 local HANDLER_MODULES = {
-    'JSON', 'HandlerLensBlur', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerKeywords', 'HandlerMetadata', 'HandlerStyleSummary', 'HandlerAiMetadata',
+    'JSON', 'HandlerLensBlur', 'HandlerDevelopRange', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerCatalog', 'HandlerKeywords', 'HandlerMetadata', 'HandlerStyleSummary', 'HandlerAiMetadata',
     'HandlerOrganization', 'HandlerUndo', 'HandlerImport', 'HandlerRemoveFromCatalog', 'HandlerExport', 'HandlerVirtualCopies', 'HandlerUpright',
     'HandlerSelection', 'HandlerDevelop', 'HandlerSnapshots', 'HandlerMasks', 'HandlerSpots', 'HandlerMaskDelete', 'HandlerMaskAdjustments', 'HandlerMaskRead', 'HandlerMaskCurves', 'HandlerMaskPointColors', 'HandlerMaskInvert', 'HandlerMaskCreate', 'HandlerMaskCombine', 'HandlerGradientMasks', 'HandlerBrushMasks', 'HandlerRangeMasks', 'HandlerAiMasks', 'HandlerMaskBatch', 'HandlerPreview',
 }
@@ -644,6 +644,44 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
         end
         assert.is_true(progress)
     end)
+
+    for _, case in ipairs({
+        { action = "apply_develop_preset", handler = "applyDevelopPreset" },
+        { action = "copy_develop_settings", handler = "copyDevelopSettings" },
+    }) do
+        it("gives " .. case.action .. " a progress scope and a cancel context", function()
+            local binds, sent, seen = {}, {}, {}
+            installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
+            package.loaded.JSON = nil
+            package.loaded.HandlerDevelop = {
+                [case.handler] = function(_, context)
+                    seen.scoped = context ~= nil and context.scope ~= nil
+                    context:report(10, 30, "10 of 30")
+                    binds[1].onMessage(nil, '{"action":"cancel","hello":"' .. _G.LightroomMCP_State.token
+                        .. '","params":{"request_id":"d1"}}')
+                    seen.cancelled = context:isCanceled()
+                    return { complete = false }
+                end,
+            }
+            local mod = loadInfoProvider()
+
+            mod.startServer()
+            local state = _G.LightroomMCP_State
+            state.sendConnected = true
+            state.responseSocket = { send = function(_, line) sent[#sent + 1] = line end }
+
+            binds[1].onMessage(nil, '{"id":"d1","action":"' .. case.action
+                .. '","reportProgress":true,"params":{},"hello":"' .. state.token .. '"}')
+
+            assert.is_true(seen.scoped)
+            assert.is_true(seen.cancelled)
+            local progress = false
+            for _, line in ipairs(sent) do
+                if line:find('"progressFor":"d1"', 1, true) then progress = true end
+            end
+            assert.is_true(progress)
+        end)
+    end
 end)
 
 describe("superseded instance after Reload Plug-in (issue #225)", function()
@@ -763,6 +801,28 @@ describe("heartbeat / stale-connection blast radius (PR #151 review)", function(
             assert.is_false(mod.logBindFailure("RESPONSE", 58764, "failed to open", 2000 + interval - 1))
             assert.is_true(mod.logBindFailure("REQUEST", 58763, "failed to open", 2000 + interval - 1))
             assert.is_true(mod.logBindFailure("RESPONSE", 58764, "failed to open", 2000 + interval))
+        end)
+
+        it("keeps the non-Windows hint free of the Windows port reservation", function()
+            local mod = loadInfoProvider()
+            mod.logBindFailure("REQUEST", 58763, "failed to open localhost:58763", 3000)
+            assert.truthy(lastLog():find("another process or a leftover pre-reload instance holds it", 1, true))
+            assert.is_nil(lastLog():find("excludedportrange", 1, true))
+        end)
+
+        it("names the Windows excluded port range and the env vars on Windows", function()
+            _G.WIN_ENV = true
+            local ok, err = pcall(function()
+                local mod = loadInfoProvider()
+                mod.logBindFailure("REQUEST", 58763, "failed to open localhost:58763", 4000)
+                local line = lastLog()
+                assert.truthy(line:find("leftover pre-reload instance holds it", 1, true))
+                assert.truthy(line:find("netsh int ipv4 show excludedportrange protocol=tcp", 1, true))
+                assert.truthy(line:find("Plug-in Manager", 1, true))
+                assert.truthy(line:find("LIGHTROOM_MCP_REQUEST_PORT / LIGHTROOM_MCP_RESPONSE_PORT", 1, true))
+            end)
+            _G.WIN_ENV = nil
+            assert(ok, err)
         end)
     end)
 
@@ -1130,4 +1190,85 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         assert.is_not_nil(_G.LightroomMCP_State.token)
     end)
 
+end)
+
+describe("Plug-in Manager section (issue 531)", function()
+    local prefs
+
+    -- Minimal property table: stores values and fires observers on assignment,
+    -- like LrBinding.makePropertyTable.
+    local function makePropertyTable()
+        local values, observers = {}, {}
+        local mt = {}
+        local tbl = setmetatable({}, mt)
+        mt.__index = function(_, key)
+            if key == "addObserver" then
+                return function(_, name, fn)
+                    observers[name] = observers[name] or {}
+                    table.insert(observers[name], fn)
+                end
+            end
+            return values[key]
+        end
+        mt.__newindex = function(_, key, value)
+            values[key] = value
+            for _, fn in ipairs(observers[key] or {}) do fn(tbl, key, value) end
+        end
+        return tbl
+    end
+
+    local viewFactory = setmetatable({}, {
+        __index = function(_, kind)
+            return function(_, args)
+                args = args or {}
+                args.kind = kind
+                return args
+            end
+        end,
+    })
+
+    before_each(function()
+        _G.LightroomMCP_State = nil
+        prefs = {}
+        installStubs(prefs)
+    end)
+
+    it("binds the section to the property table so its fields resolve", function()
+        local mod = loadInfoProvider()
+        local props = makePropertyTable()
+        local sections = mod.sectionsForTopOfDialog(viewFactory, props)
+        assert.are.equal(props, sections[1].bind_to_object)
+    end)
+
+    it("shows the saved ports and auto-start value", function()
+        prefs.requestPort = 48763
+        prefs.responsePort = 48764
+        prefs.autoStartServer = false
+        local mod = loadInfoProvider()
+        local props = makePropertyTable()
+        mod.sectionsForTopOfDialog(viewFactory, props)
+        assert.are.equal(48763, props.requestPort)
+        assert.are.equal(48764, props.responsePort)
+        assert.is_false(props.autoStartServer)
+    end)
+
+    it("saves edited ports and auto-start to the plug-in prefs", function()
+        local mod = loadInfoProvider()
+        local props = makePropertyTable()
+        mod.sectionsForTopOfDialog(viewFactory, props)
+        props.requestPort = 48763
+        props.responsePort = "48764"
+        props.autoStartServer = false
+        assert.are.equal(48763, prefs.requestPort)
+        assert.are.equal(48764, prefs.responsePort)
+        assert.is_false(prefs.autoStartServer)
+    end)
+
+    it("ignores an invalid port", function()
+        local mod = loadInfoProvider()
+        local props = makePropertyTable()
+        mod.sectionsForTopOfDialog(viewFactory, props)
+        props.requestPort = 70000
+        assert.is_nil(prefs.requestPort)
+    end)
 end)

@@ -10,6 +10,7 @@ local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
 local ExportPresets = require 'ExportPresets'
+local ExportSettings = require 'ExportSettings'
 
 local ExportHandler = {}
 
@@ -27,6 +28,9 @@ local DEFAULT_COLLISION_HANDLING = 'rename'
 local DEFAULT_JPEG_QUALITY = 90
 -- Lightroom's largest exported edge; leaves an edge nobody limited unconstrained.
 local MAX_EXPORT_EDGE = 65000
+-- Upper bound for photos_per_session; a group must finish well inside the
+-- server timeout because a running session cannot be cancelled.
+local MAX_PHOTOS_PER_SESSION = 50
 
 local EXPORT_FORMATS = {
     jpeg = 'JPEG',
@@ -166,6 +170,25 @@ local function settingsForPhoto(baseSettings, photo, index, total)
     return settings
 end
 
+-- Parallel export sessions wrote no file at all (6 calls, empty folder, LrC 15.6).
+local currentRun = nil
+-- An export session can hang without an error and never return. Without a limit
+-- that one call would refuse every later export until the plug-in reloads.
+local STALE_PHOTO_SECONDS = 300
+-- A group renders in one session that returns only when all of it is done, so
+-- the lock waits longer for it: about 1 s a photo was measured for 2560 px
+-- JPEGs from raw files, and this allows 30 s for each photo past the first.
+local STALE_GROUP_PHOTO_SECONDS = 30
+
+local function staleAfter(groupSize)
+    return STALE_PHOTO_SECONDS + STALE_GROUP_PHOTO_SECONDS * (groupSize - 1)
+end
+
+local function exportRunning(now)
+    return currentRun ~= nil
+        and now - currentRun.lastPhotoAt < (currentRun.staleAfter or STALE_PHOTO_SECONDS)
+end
+
 local function runExport(args, context, run)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
@@ -205,10 +228,36 @@ local function runExport(args, context, run)
         error("on_existing must be one of: rename, overwrite, skip")
     end
 
+    local perSession = 1
+    if args.photos_per_session ~= nil then
+        local n = args.photos_per_session
+        if type(n) ~= "number" or n ~= math.floor(n) or n < 1 or n > MAX_PHOTOS_PER_SESSION then
+            error("photos_per_session must be a whole number from 1 to " .. MAX_PHOTOS_PER_SESSION)
+        end
+        perSession = n
+    end
+
+    ExportSettings.requireNoConflict(args)
+    local extraSettings = ExportSettings.validate(args.settings)
+
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
+    if extraSettings then
+        for key, value in pairs(extraSettings) do exportSettings[key] = value end
+        -- Lightroom ignores the quality while a file size limit is on.
+        if extraSettings.LR_jpeg_quality ~= nil and extraSettings.LR_jpeg_useLimitSize == nil then
+            exportSettings.LR_jpeg_useLimitSize = false
+        end
+    end
     exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
 
     applySizeLimit(exportSettings, args)
+    -- settings can complete a preset's size or leave it incomplete (a
+    -- percentage resize with no percentage), so the merged values get the
+    -- preset check too.
+    if extraSettings then
+        local invalid = ExportPresets.invalidSetting(ExportSettings.unprefixed(exportSettings))
+        if invalid then error("settings: " .. invalid, 0) end
+    end
 
     local catalog = LrApplication.activeCatalog()
 
@@ -266,55 +315,90 @@ local function runExport(args, context, run)
         destination = presetFolder or exportSettings.LR_export_destinationType
     end
 
+    -- One session per photo by default, so a batch can be cancelled between
+    -- photos. photos_per_session > 1 hands Lightroom several photos at once,
+    -- which it renders in parallel; cancelling then waits for the running
+    -- group. A size Lightroom cannot apply to a whole session (percentage,
+    -- fractional megapixels) keeps one photo per session.
+    if needsProportionalSize(exportSettings) then perSession = 1 end
+    local renumber = preset ~= nil or extraSettings ~= nil
+
     local exportedCount = 0
     local skippedCount = 0
     local failed = {}
     local remainingIds = {}
     local lastName
-    for index, photo in ipairs(photosToExport) do
+    local index = 1
+    while index <= #photosToExport do
         if context and context:isCanceled() then
             for nextIndex = index, #photosToExport do
                 remainingIds[#remainingIds + 1] = tostring(photosToExport[nextIndex].localIdentifier)
             end
             break
         end
+        local photo = photosToExport[index]
+        local group = {}
+        for i = index, math.min(index + perSession - 1, #photosToExport) do
+            group[#group + 1] = photosToExport[i]
+        end
         run.lastPhotoAt = LrDate.currentTime()
+        run.staleAfter = staleAfter(#group)
         local name = photo:getFormattedMetadata("fileName") or tostring(photo.localIdentifier)
         if context then context:report(exportedCount, #photosToExport, name) end
-        local photoSettings, settingsError = exportSettings, nil
-        if preset then
-            photoSettings, settingsError = settingsForPhoto(exportSettings, photo, index, #photosToExport)
+        local groupSettings, settingsError = exportSettings, nil
+        if renumber then
+            groupSettings, settingsError = settingsForPhoto(exportSettings, photo, index, #photosToExport)
         end
-        if photoSettings then
+        if groupSettings then
             local exportSession = LrExportSession {
-                photosToExport = { photo },
-                exportSettings = photoSettings,
+                photosToExport = group,
+                exportSettings = groupSettings,
             }
             exportSession:doExportOnCurrentTask()
-            local renditionCount = 0
+            local inGroup = {}
+            for _, groupPhoto in ipairs(group) do inGroup[tostring(groupPhoto.localIdentifier)] = true end
+            local rendered = {}
             for _, rendition in exportSession:renditions() do
-                renditionCount = renditionCount + 1
-                local rendered, pathOrMessage = rendition:waitForRender()
-                if rendered and LrFileUtils.exists(pathOrMessage) then
+                -- Matched by id, not object identity: a skipped photo has no
+                -- rendition, so the session's order does not name the photo.
+                local key = rendition.photo and tostring(rendition.photo.localIdentifier)
+                if not key or not inGroup[key] or rendered[key] then
+                    key = nil
+                    for _, groupPhoto in ipairs(group) do
+                        local id = tostring(groupPhoto.localIdentifier)
+                        if not rendered[id] then key = id break end
+                    end
+                end
+                key = key or tostring(group[1].localIdentifier)
+                rendered[key] = true
+                local ok, pathOrMessage = rendition:waitForRender()
+                if ok and LrFileUtils.exists(pathOrMessage) then
                     exportedCount = exportedCount + 1
+                    if context and #group > 1 then context:report(exportedCount, #photosToExport, name) end
                 else
                     failed[#failed + 1] = {
-                        id = tostring(photo.localIdentifier),
-                        reason = rendered and "Lightroom wrote no file" or tostring(pathOrMessage),
+                        id = key,
+                        reason = ok and "Lightroom wrote no file" or tostring(pathOrMessage),
                     }
                 end
             end
-            if renditionCount == 0 then
-                if collisionHandling == 'skip' then
-                    skippedCount = skippedCount + 1
-                else
-                    failed[#failed + 1] = { id = tostring(photo.localIdentifier), reason = "Lightroom rendered no file" }
+            for _, groupPhoto in ipairs(group) do
+                local key = tostring(groupPhoto.localIdentifier)
+                if not rendered[key] then
+                    if collisionHandling == 'skip' then
+                        skippedCount = skippedCount + 1
+                    else
+                        failed[#failed + 1] = { id = key, reason = "Lightroom rendered no file" }
+                    end
                 end
             end
         else
-            failed[#failed + 1] = { id = tostring(photo.localIdentifier), reason = settingsError }
+            for _, groupPhoto in ipairs(group) do
+                failed[#failed + 1] = { id = tostring(groupPhoto.localIdentifier), reason = settingsError }
+            end
         end
         lastName = name
+        index = index + #group
     end
     if context and lastName then context:report(exportedCount, #photosToExport, lastName) end
 
@@ -336,15 +420,9 @@ local function runExport(args, context, run)
     }
 end
 
--- Parallel export sessions wrote no file at all (6 calls, empty folder, LrC 15.6).
-local currentRun = nil
--- An export session can hang without an error and never return. Without a limit
--- that one call would refuse every later export until the plug-in reloads.
-local STALE_PHOTO_SECONDS = 300
-
 function ExportHandler.exportPhotos(args, context)
     local now = LrDate.currentTime()
-    if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
+    if exportRunning(now) then
         error("export_photos is already running; wait for it to finish, then call again")
     end
     local run = { lastPhotoAt = now }
@@ -364,7 +442,7 @@ end
 -- export_photos' lock, since parallel export sessions write nothing.
 function ExportHandler.renderJpeg(photo, edge)
     local now = LrDate.currentTime()
-    if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
+    if exportRunning(now) then
         error("export_photos is running, so the photo cannot be rendered now", 0)
     end
     local run = { lastPhotoAt = now }
@@ -419,7 +497,10 @@ function ExportHandler.listExportPresets(args)
     if args.folder ~= nil and (type(args.folder) ~= "string" or args.folder:match("^%s*$")) then
         error("folder must be a non-empty string")
     end
-    local presets = ExportPresets.list(args.folder)
+    if args.include_settings ~= nil and type(args.include_settings) ~= "boolean" then
+        error("include_settings must be true or false")
+    end
+    local presets = ExportPresets.list(args.folder, args.include_settings == true)
     return {
         presets = presets,
         count = #presets,

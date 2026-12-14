@@ -6,6 +6,9 @@ import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
 import { publishedInputSchema } from '../src/list-tools-handler.js';
 import type { CallOptions, PluginResponse } from '../src/dispatcher.js';
 import type { ToolCaller } from '../src/broker.js';
+import type { ToolResponse } from '../src/tool-handler.js';
+import { parseAllowedCatalogs } from '../src/catalog-guard.js';
+import path from 'node:path';
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   search_photos: 'read-only',
@@ -21,6 +24,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_metadata: 'destructive',
   set_ai_metadata: 'destructive',
   get_ai_metadata: 'read-only',
+  get_catalog_info: 'read-only',
   list_folders: 'read-only',
   get_folder_photos: 'read-only',
   list_collections: 'read-only',
@@ -56,6 +60,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_develop_settings: 'destructive',
   get_lens_blur: 'read-only',
   set_lens_blur: 'destructive',
+  get_develop_range: 'read-only',
   set_process_version: 'destructive',
   set_upright_guides: 'destructive',
   set_crop: 'destructive',
@@ -293,7 +298,7 @@ describe('createMcpServer', () => {
     const coreNames = [
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
       'get_photo_previews', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
-      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'list_folders',
+      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'list_folders',
       'get_folder_photos', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'delete_collection_set',
@@ -309,10 +314,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 62, ['core', 'develop']],
-      ['masks', 50, ['core', 'masks']],
-      ['develop,masks', 77, ['core', 'develop', 'masks']],
-      ['all', 77, ['core', 'develop', 'masks']],
+      ['develop', 64, ['core', 'develop']],
+      ['masks', 51, ['core', 'masks']],
+      ['develop,masks', 79, ['core', 'develop', 'masks']],
+      ['all', 79, ['core', 'develop', 'masks']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -485,10 +490,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 77 tools', async () => {
+    it('returns all 79 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(77);
+      expect(tools).toHaveLength(79);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -651,5 +656,136 @@ describe('createMcpServer', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toBe('raw string error');
     });
+  });
+});
+
+describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
+  const guard = parseAllowedCatalogs('/Cats/Scratch', 'darwin');
+  let pair: Pair | undefined;
+  afterEach(async () => {
+    await pair?.client.close();
+    await pair?.server.close();
+    pair = undefined;
+  });
+
+  function infoReply(catalogPath: string): ToolResponse {
+    return { content: [{ type: 'text', text: JSON.stringify({ path: catalogPath, name: 'x', lightroom_version: { major: 15 } }) }] };
+  }
+
+  async function follower(open: () => Promise<ToolResponse>, allowedCatalogs = guard, toolsets = 'all') {
+    const callTool = jest.fn<ToolCaller>(async (name) => name === 'get_catalog_info'
+      ? open()
+      : { content: [{ type: 'text', text: 'forwarded' }] });
+    const server = createMcpServer({ callTool }, { toolsets: parseToolsets(toolsets), readOnly: false, allowedCatalogs });
+    const client = new Client({ name: 'catalog-guard-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    pair = { server, client };
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    return { client, callTool };
+  }
+
+  const rating = { name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } };
+
+  it('refuses every write tool when the open catalog does not match', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Users/me/Pictures/Real.lrcat'));
+    const writes = TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint);
+    for (const tool of writes) {
+      const result = asToolResult(await client.callTool({ name: tool.name, arguments: {} }));
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(`Tool "${tool.name}" was not run: the open catalog /Users/me/Pictures/Real.lrcat is not allowed by LIGHTROOM_MCP_ALLOWED_CATALOGS. Open an allowed catalog in Lightroom, or change the setting and restart the server.`);
+    }
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(writes.map(() => 'get_catalog_info'));
+  });
+
+  it('forwards a write once the open catalog matches, reading the catalog on every call', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/cats/scratch/Scratch.lrcat'));
+    for (let i = 0; i < 2; i++) {
+      expect(asToolResult(await client.callTool(rating)).content[0].text).toBe('forwarded');
+    }
+    expect(callTool.mock.calls.map(([name, args]) => [name, args])).toEqual([
+      ['get_catalog_info', {}], ['set_rating_and_flag', rating.arguments],
+      ['get_catalog_info', {}], ['set_rating_and_flag', rating.arguments],
+    ]);
+  });
+
+  it('follows a catalog switch between calls', async () => {
+    const open = jest.fn<() => Promise<ToolResponse>>()
+      .mockResolvedValueOnce(infoReply('/Cats/Scratch/S.lrcat'))
+      .mockResolvedValueOnce(infoReply('/Users/me/Real.lrcat'));
+    const { client } = await follower(open);
+    expect(asToolResult(await client.callTool(rating)).isError).toBeFalsy();
+    expect(asToolResult(await client.callTool(rating)).isError).toBe(true);
+  });
+
+  it('leaves read tools alone', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Users/me/Real.lrcat'));
+    for (const name of ['list_collections', 'get_catalog_info', 'list_masks']) {
+      expect(asToolResult(await client.callTool({ name, arguments: {} })).isError).toBeFalsy();
+    }
+    expect(asToolResult(await client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 1 } })).isError).toBeFalsy();
+    expect(callTool.mock.calls.map(([name]) => name))
+      .toEqual(['list_collections', 'get_catalog_info', 'list_masks', 'get_photo_preview']);
+  });
+
+  it.each([
+    ['get_photo_preview', { photo_id: 1, save_to: '/tmp/x' }],
+    ['get_photo_preview', { photo_id: 1, render: 'export' }],
+    ['get_photo_previews', { photo_ids: [1], save_to: '/tmp/x' }],
+  ])('treats %s with %p as a write', async (name, args) => {
+    const { client, callTool } = await follower(async () => infoReply('/Users/me/Real.lrcat'));
+    const result = asToolResult(await client.callTool({ name, arguments: args }));
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('is not allowed by LIGHTROOM_MCP_ALLOWED_CATALOGS');
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a plugin error', async (): Promise<ToolResponse> => ({ isError: true, content: [{ type: 'text', text: 'Lightroom plugin not connected.' }] }), 'Lightroom plugin not connected.'],
+    ['a reply that is not JSON', async (): Promise<ToolResponse> => ({ content: [{ type: 'text', text: 'pong' }] }), 'pong'],
+    ['a reply without a path', async (): Promise<ToolResponse> => ({ content: [{ type: 'text', text: '{"path":""}' }] }), '{"path":""}'],
+    ['a thrown error', async (): Promise<ToolResponse> => { throw new Error('broker gone'); }, 'broker gone'],
+  ])('refuses the write when the catalog cannot be read: %s', async (_name, open, detail) => {
+    const { client, callTool } = await follower(open);
+    const result = asToolResult(await client.callTool(rating));
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(`Tool "set_rating_and_flag" was not run: LIGHTROOM_MCP_ALLOWED_CATALOGS is set and the open catalog could not be read (${detail}).`);
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the check when unset', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Users/me/Real.lrcat'), null);
+    expect(asToolResult(await client.callTool(rating)).content[0].text).toBe('forwarded');
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['set_rating_and_flag']);
+  });
+
+  it('reads the setting from the environment by default', async () => {
+    const previous = process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS;
+    process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS = path.join(path.parse(process.cwd()).root, 'lrmcp-allowed-nowhere');
+    try {
+      const callTool = jest.fn<ToolCaller>().mockResolvedValue(infoReply(path.join(process.cwd(), 'Real.lrcat')));
+      const server = createMcpServer({ callTool }, { toolsets: parseToolsets('core'), readOnly: false });
+      const client = new Client({ name: 'catalog-guard-env', version: '1.0.0' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      pair = { server, client };
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      expect(asToolResult(await client.callTool(rating)).content[0].text).toContain('is not allowed by');
+    } finally {
+      if (previous === undefined) delete process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS;
+      else process.env.LIGHTROOM_MCP_ALLOWED_CATALOGS = previous;
+    }
+  });
+
+  it('asks the leader dispatcher for the catalog before the write', async () => {
+    const call = jest.fn<CallFn>(async (action) => action === 'get_catalog_info'
+      ? { id: 'x', result: { path: '/Cats/Scratch/S.lrcat', name: 'S', lightroom_version: { major: 15 } } }
+      : { id: 'x', result: { success: true } });
+    const server = createMcpServer({ isReady: () => true, dispatcher: { call } },
+      { toolsets: parseToolsets('core'), readOnly: false, allowedCatalogs: guard });
+    const client = new Client({ name: 'catalog-guard-leader', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    pair = { server, client };
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    expect(asToolResult(await client.callTool(rating)).isError).toBeFalsy();
+    expect(call.mock.calls.map(([action]) => action)).toEqual(['get_catalog_info', 'set_rating_and_flag']);
   });
 });

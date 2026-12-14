@@ -6,20 +6,21 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { PluginSocket } from "./plugin-socket.js";
 import { Dispatcher } from "./dispatcher.js";
 import { readToken, tokenFilePath } from "./token.js";
-import { requestPort, responsePort } from "./ports.js";
-import { parseToolsets, type Toolset } from "./toolsets.js";
-import { parseReadOnly } from "./read-only.js";
+import { describeStartupConfig, resolveStartupConfig, type StartupConfig } from "./startup-config.js";
+import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 import { parseRequestTimeout } from "./request-timeout.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { actionTimeoutsMs } from "./action-timeouts.js";
 import { createMcpServer } from "./create-server.js";
 import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tool-handler.js";
 import { Bridge, type Leader } from "./bridge.js";
 import { brokerPath } from "./broker.js";
 import { parseCli, helpText } from "./cli.js";
 import { VERSION } from "./version.js";
-import { startHeartbeat, probePlugin } from "./heartbeat.js";
+import { startHeartbeat } from "./heartbeat.js";
 import { ConnectionLossDeadline } from "./connection-loss.js";
 import { PluginLiveness } from "./plugin-liveness.js";
+import { LivenessMonitor } from "./liveness-monitor.js";
 import { waitUntil } from "./wait-until.js";
 import { diagnoseUnresponsive, UnresponsiveReporter } from "./port-owner.js";
 import { acquireInstanceLock, lockHolder, lockHolderUnresponsive } from "./instance-lock.js";
@@ -32,14 +33,6 @@ import {
   lightroomModulesDir,
 } from "./install-plugin.js";
 
-// Batch export/import render files and can run for minutes; the default
-// timeout would report a spurious failure mid-export. See issue #128.
-const LONG_RUNNING_FLOOR_MS = 300_000;
-// Bulk metadata writes run in chunks of 50 photos with a yield between them
-// (CatalogWrite.lua). Up to 1000 photos per call, each chunk also queuing XMP
-// sidecar writes when "Automatically write changes into XMP" is on, so give
-// them longer than a read before giving up and asking the plug-in to stop.
-const BULK_WRITE_FLOOR_MS = 120_000;
 // The plug-in stops these at a chunk boundary on cancel (CatalogWrite.lua),
 // so a timed-out call is cancelled. Others are left to finish: an export
 // cancelled on timeout would drop the remaining_ids its late reply carries.
@@ -55,6 +48,7 @@ const RESPONSE_CONNECT_SETTLE_MS = 200;
 // that answered in single-digit milliseconds even mid-export.
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_RECOVERY_INTERVAL_MS = 5_000;
+const BUSY_AFTER_TIMEOUT_GRACE_MS = 60_000;
 // A client that calls a tool immediately after initialize would otherwise be
 // told "plugin not connected" while the sockets are still coming up, which is
 // a lie about a perfectly healthy Lightroom. Wait out the connect instead.
@@ -65,33 +59,6 @@ const PLUGIN_RESTARTED_MESSAGE =
   "The Lightroom plug-in restarted during this call, so its result is unknown. Check the catalog before retrying.";
 const PLUGIN_CONNECTION_LOST_MESSAGE =
   "The connection to the Lightroom plug-in was lost during this call, so its result is unknown. Check the catalog before retrying.";
-function actionTimeoutsMs(requestTimeoutMs: number): Record<string, number> {
-  const longRunning = Math.max(LONG_RUNNING_FLOOR_MS, requestTimeoutMs);
-  const bulkWrite = Math.max(BULK_WRITE_FLOOR_MS, requestTimeoutMs);
-  return {
-    get_photo_previews: 30_000,
-    set_keywords: bulkWrite,
-    set_location: bulkWrite,
-    set_gps: bulkWrite,
-    set_metadata: bulkWrite,
-    export_photos: longRunning,
-    export_photo_metadata: longRunning,
-    export_develop_settings: longRunning,
-    import_photos: longRunning,
-    set_process_version: longRunning,
-    set_upright_guides: longRunning,
-    set_lens_blur: longRunning,
-    apply_denoise: longRunning,
-    reset_develop_adjustments: longRunning,
-    create_virtual_copies: longRunning,
-    apply_auto_adjustments: longRunning,
-    create_mask: longRunning,
-    create_mask_batch: longRunning,
-    combine_mask: longRunning,
-    remove_photos_from_catalog: longRunning,
-    ping: PING_TIMEOUT_MS,
-  };
-}
 const SHUTDOWN_EXIT_MARGIN_MS = 1_000;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -118,21 +85,21 @@ async function main() {
     return;
   }
 
-  let toolsets: readonly Toolset[];
-  let readOnly: boolean;
-  let REQUEST_PORT: number;
-  let RESPONSE_PORT: number;
+  let config: StartupConfig;
+  let allowedCatalogs: CatalogGuard | null;
   let requestTimeoutMs: number;
   try {
     requestTimeoutMs = parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
-    toolsets = parseToolsets(process.env.LIGHTROOM_MCP_TOOLSETS);
-    readOnly = parseReadOnly(process.env.LIGHTROOM_MCP_READ_ONLY);
-    REQUEST_PORT = requestPort();
-    RESPONSE_PORT = responsePort();
+    config = resolveStartupConfig(cli.flags);
+    allowedCatalogs = parseAllowedCatalogs(process.env[ALLOWED_CATALOGS_ENV]);
   } catch (err) {
     console.error((err as Error).message);
     process.exit(1);
   }
+  const toolsets = config.toolsets.value;
+  const readOnly = config.readOnly.value;
+  const REQUEST_PORT = config.requestPort.value;
+  const RESPONSE_PORT = config.responsePort.value;
 
   ensurePluginInstalled(here, (m) => console.error(m));
 
@@ -145,7 +112,7 @@ async function main() {
     lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
   });
 
-  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly });
+  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly, allowedCatalogs });
   server.oninitialized = () => void bridge.start();
 
   const transport = new StdioServerTransport();
@@ -158,7 +125,7 @@ async function main() {
   // the instance lock, so every future bridge instance fails with "Another
   // Lightroom MCP bridge is already running". Stdin EOF is the one reliable
   // cross-platform signal that the client is gone.
-  const shutdownGraceMs = Math.max(requestTimeoutMs, ...Object.values(actionTimeoutsMs(requestTimeoutMs))) + 5_000;
+  const shutdownGraceMs = Math.max(requestTimeoutMs, ...Object.values(actionTimeoutsMs(requestTimeoutMs, PING_TIMEOUT_MS))) + 5_000;
   let shuttingDown = false;
   const exitOnClientGone = (reason: string) => () => {
     if (shuttingDown) return;
@@ -171,6 +138,7 @@ async function main() {
   process.stdin.once("close", exitOnClientGone("stdin closed (client exited)"));
 
   console.error(`Lightroom MCP server v${VERSION} running on stdio`);
+  console.error(`Effective config: ${describeStartupConfig(config)}`);
   console.error(`Connecting to plugin: request :${REQUEST_PORT}, response :${RESPONSE_PORT}`);
   console.error(`Token file: ${tokenFilePath()}`);
 }
@@ -195,37 +163,24 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
     send: (line) => requestSocket.send(line),
     getToken: () => readToken(),
     timeoutMs: requestTimeoutMs,
-    actionTimeoutsMs: actionTimeoutsMs(requestTimeoutMs),
+    actionTimeoutsMs: actionTimeoutsMs(requestTimeoutMs, PING_TIMEOUT_MS),
     isWriteAction: (action) => WRITE_ACTIONS.has(action),
     cancelsOnTimeout: (action) => CHUNKED_WRITE_ACTIONS.has(action),
   });
   const liveness = new PluginLiveness();
-  let recoveryTimer: NodeJS.Timeout | null = null;
   const unresponsive = new UnresponsiveReporter({
     diagnose: () => diagnoseUnresponsive([REQUEST_PORT, RESPONSE_PORT]),
     log: (message) => console.error(`[plugin] ${message}`),
   });
-  const probeOnConnect = () => {
-    const token = liveness.beginProbe();
-    if (token === null) return;
-    void probePlugin(dispatcher, PROBE_TIMEOUT_MS).then((answered) => {
-      if (!liveness.settleProbe(token, answered)) return;
-      if (answered) {
-        unresponsive.clear();
-        if (recoveryTimer) {
-          clearInterval(recoveryTimer);
-          recoveryTimer = null;
-        }
-        return;
-      }
-      unresponsive.report();
-      // Re-probe faster than the 30s heartbeat so the bridge recovers promptly
-      // once the process holding the plugin goes away.
-      if (!recoveryTimer) {
-        recoveryTimer = setInterval(() => probeOnConnect(), PROBE_RECOVERY_INTERVAL_MS);
-      }
-    });
-  };
+  const monitor = new LivenessMonitor({
+    dispatcher,
+    liveness,
+    reporter: unresponsive,
+    socketsConnected: () => socketsConnected(),
+    probeTimeoutMs: PROBE_TIMEOUT_MS,
+    recoveryIntervalMs: PROBE_RECOVERY_INTERVAL_MS,
+    busyGraceMs: BUSY_AFTER_TIMEOUT_GRACE_MS,
+  });
   const startResponseSocket = () => {
     if (responseSocket || !requestSocket.isConnected()) return;
     responseSocket = new PluginSocket({
@@ -234,7 +189,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
       onLine: (line) => dispatcher.handleResponseLine(line),
       onConnect: () => {
         connectionLoss.clear();
-        probeOnConnect();
+        monitor.probe();
       },
       onDisconnect: () => {
         liveness.reset();
@@ -282,23 +237,8 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
   const heartbeat = startHeartbeat(
     dispatcher,
     HEARTBEAT_INTERVAL_MS,
-    (err) => {
-      console.error(`[heartbeat] ping failed: ${err.message}`);
-      // A ping that fails because the socket is down is an ordinary disconnect,
-      // not a second bridge holding the plugin. Only diagnose the latter while
-      // the connection is actually up, or a stopped plugin gets blamed on a
-      // process that does not exist.
-      if (!socketsConnected()) {
-        liveness.reset();
-        return;
-      }
-      liveness.markUnresponsive();
-      unresponsive.report();
-    },
-    () => {
-      liveness.markResponsive();
-      unresponsive.clear();
-    },
+    (err) => monitor.heartbeatFailed(err),
+    () => monitor.heartbeatAnswered(),
     () => liveness.connectionGeneration(),
   );
 
@@ -322,7 +262,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
     stop: () => {
       clearInterval(heartbeat);
       connectionLoss.clear();
-      if (recoveryTimer) clearInterval(recoveryTimer);
+      monitor.stop();
       stopResponseSocket();
       requestSocket.stop();
     },
