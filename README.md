@@ -341,7 +341,7 @@ This server works with the catalog open in Lightroom Classic on your computer th
 ### Safeguards when changing photos
 
 - Deleting a collection with `delete_collection` keeps its photos in the catalog ([collection handler](plugin/LightroomMCP.lrplugin/HandlerCollections.lua)).
-- `delete_collection_set` refuses a set with collections or sets inside unless `delete_contents` is true; then it deletes each of them explicitly before the set, and photos stay in the catalog.
+- `delete_collection_set` refuses a set with collections or sets inside unless `delete_contents` is true; then it deletes each of them explicitly before the set, and photos stay in the catalog. `deleted_sets` counts the sets inside it, not the set itself.
 - Mask tools that write Lightroom's undocumented mask format check the Lightroom version, the photo's process version and the format of existing masks before writing. They read the result back and attempt to restore the previous masks if it differs; an unconfirmed restoration is reported as an error. These checks live in [GuardedMaskWrite.lua](plugin/LightroomMCP.lrplugin/GuardedMaskWrite.lua). They apply to those mask writes, not to every edit.
 - Connections require the local token described in [Security](#security), checked by [PluginInfoProvider.lua](plugin/LightroomMCP.lrplugin/PluginInfoProvider.lua).
 
