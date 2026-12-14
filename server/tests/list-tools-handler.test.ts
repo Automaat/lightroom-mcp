@@ -111,8 +111,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 77 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(77);
+  it('contains exactly 78 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(78);
   });
 
   it('replaces the separate rating and flag tools', () => {
