@@ -35,10 +35,12 @@ const EXPECTED_TOOL_NAMES = [
   'get_collection_photos',
   'remove_from_collection',
   'delete_collection',
+  'delete_collection_set',
   'set_keywords',
   'remove_keyword_subtree',
   'list_keywords',
   'rename_keyword',
+  'set_keyword_synonyms',
   'set_rating_and_flag',
   'undo_last_step',
   'remove_photos_from_catalog',
@@ -106,8 +108,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 72 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(72);
+  it('contains exactly 74 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(74);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -301,11 +303,13 @@ describe('tool required fields', () => {
     ['get_collection_photos', ['collection_name']],
     ['remove_from_collection', ['collection_name', 'photo_ids']],
     ['delete_collection', ['collection_name']],
+    ['delete_collection_set', ['collection_set']],
     ['set_keywords', ['photo_ids']],
     ['set_rating_and_flag', ['photo_ids']],
     ['undo_last_step', ['confirm']],
     ['set_color_label', ['photo_ids', 'label']],
     ['rename_keyword', ['keyword', 'new_name']],
+    ['set_keyword_synonyms', ['keyword']],
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
@@ -453,7 +457,7 @@ describe('develop setting schema', () => {
   it('accepts mixed valid settings and copy keys', () => {
     expect(validateToolArgs('set_develop_settings', {
       photo_id: 914,
-      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot',
+      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot', IncrementalTemperature: -20,
         ToneCurvePV2012: [0, 0, 64, 48, 192, 210, 255, 255] },
     })).toBeNull();
     expect(validateToolArgs('copy_develop_settings', {

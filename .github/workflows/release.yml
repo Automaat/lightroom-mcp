@@ -34,9 +34,9 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           cache: npm
           cache-dependency-path: server/package-lock.json
 
@@ -102,9 +102,9 @@ jobs:
           ref: v${{ needs.prepare.outputs.version }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           cache: npm
           cache-dependency-path: server/package-lock.json
 
@@ -162,9 +162,9 @@ jobs:
           ref: v${{ needs.prepare.outputs.version }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           cache: npm
           cache-dependency-path: server/package-lock.json
 
@@ -198,9 +198,9 @@ jobs:
           ref: v${{ needs.prepare.outputs.version }}
 
       - name: Setup Node.js (npm registry)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           registry-url: 'https://registry.npmjs.org'
           cache: npm
           cache-dependency-path: server/package-lock.json

@@ -16,6 +16,8 @@ export interface PluginResponse {
 }
 
 interface PendingResponse {
+  action: string;
+  startedAt: number;
   resolve: (resp: PluginResponse) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
@@ -36,14 +38,54 @@ export interface DispatcherOptions {
    * absent here -- or mapped to a non-positive value -- use `timeoutMs`.
    */
   actionTimeoutsMs?: Record<string, number>;
+  /**
+   * Whether an action writes to the catalog. While a write that already
+   * timed out is still running in Lightroom, further writes are refused at
+   * once with a "Lightroom is busy" error instead of being queued behind it.
+   * Absent: no action counts as a write and nothing is refused.
+   */
+  isWriteAction?: (action: string) => boolean;
+  /**
+   * Whether the plug-in stops an action on cancel without losing its result,
+   * so a timed-out request is worth cancelling. Others (an export that
+   * returns remaining ids, a single transaction) are left to finish.
+   * Absent: nothing is cancelled on timeout.
+   */
+  cancelsOnTimeout?: (action: string) => boolean;
+  /**
+   * How long a timed-out request is remembered while waiting for its late
+   * reply. After this the plug-in is assumed to have dropped it.
+   */
+  lingerMs?: number;
+  now?: () => number;
   log?: (msg: string) => void;
 }
 
+/** A request the server gave up on that Lightroom has not answered yet. */
+interface LingeringRequest {
+  action: string;
+  startedAt: number;
+  timedOutAt: number;
+}
+
+const DEFAULT_LINGER_MS = 5 * 60_000;
+
+const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000));
+
+export const BUSY_HINT =
+  "Lightroom is probably busy: a catalog write is in progress, or Lightroom is saving metadata (XMP) to files. " +
+  "With \"Automatically write changes into XMP\" on, every write queues sidecar writes that can hold the catalog for minutes.";
+
 export class Dispatcher {
   private pending = new Map<string, PendingResponse>();
+  private lingering = new Map<string, LingeringRequest>();
   private idCounter = 0;
   private readonly timeoutMs: number;
   private readonly actionTimeoutsMs: Record<string, number>;
+  private readonly isWriteAction: (action: string) => boolean;
+  private readonly cancelsOnTimeout: (action: string) => boolean;
+  private readonly lingerMs: number;
+  private readonly now: () => number;
   private readonly send: (line: string) => boolean;
   private readonly getToken: () => string;
   private readonly log: (msg: string) => void;
@@ -53,6 +95,10 @@ export class Dispatcher {
     this.getToken = opts.getToken;
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.actionTimeoutsMs = opts.actionTimeoutsMs ?? {};
+    this.isWriteAction = opts.isWriteAction ?? (() => false);
+    this.cancelsOnTimeout = opts.cancelsOnTimeout ?? (() => false);
+    this.lingerMs = opts.lingerMs ?? DEFAULT_LINGER_MS;
+    this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((msg: string) => console.error(msg));
   }
 
@@ -76,6 +122,13 @@ export class Dispatcher {
     }
     const p = this.pending.get(resp.id);
     if (!p) {
+      const late = this.lingering.get(resp.id);
+      if (late) {
+        this.lingering.delete(resp.id);
+        this.log(`Late response for ${late.action} (${resp.id}) ${seconds(this.now() - late.startedAt)}s after it was sent, ` +
+          `${seconds(this.now() - late.timedOutAt)}s after it timed out; dropped${resp.error ? `: ${resp.error}` : ""}`);
+        return;
+      }
       this.log(`Response for unknown id: ${resp.id}`);
       return;
     }
@@ -93,18 +146,34 @@ export class Dispatcher {
     const timeoutMs = override !== undefined && override > 0 ? override : this.timeoutMs;
 
     if (options?.signal?.aborted) throw new Error("Request cancelled");
-    const cancel = () => {
-      if (this.pending.has(id)) {
-        this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
+    if (this.isWriteAction(action)) {
+      const blocking = this.oldestLingering((entry) => this.isWriteAction(entry.action));
+      if (blocking) {
+        throw new Error(
+          `Lightroom is busy: an earlier ${blocking.action} call timed out ${seconds(this.now() - blocking.timedOutAt)}s ago ` +
+          `and Lightroom has not finished it yet, so ${action} was not sent (it would queue behind it). ` +
+          `${BUSY_HINT} Retry after Lightroom answers that call or ${seconds(this.lingerMs)}s after it timed out; ` +
+          `a prompt answer to a read does not mean the write has finished.`,
+        );
       }
+    }
+    const cancel = () => {
+      if (this.pending.has(id)) this.sendCancel(id);
     };
     const responsePromise = new Promise<PluginResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         options?.signal?.removeEventListener("abort", cancel);
+        const entry = this.pending.get(id);
         this.pending.delete(id);
-        reject(new Error(`Plugin response timeout (${timeoutMs / 1000}s)`));
+        reject(new Error(this.timeoutMessage(action, timeoutMs)));
+        if (action === "ping") return;
+        const now = this.now();
+        this.lingering.set(id, { action, startedAt: entry?.startedAt ?? now, timedOutAt: now });
+        // Chunked writes stop at the next chunk instead of holding the catalog
+        // for the rest of a batch nobody is waiting for.
+        if (this.cancelsOnTimeout(action)) this.sendCancel(id);
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer, onProgress: options?.onProgress,
+      this.pending.set(id, { action, startedAt: this.now(), resolve, reject, timer, onProgress: options?.onProgress,
         cleanup: () => options?.signal?.removeEventListener("abort", cancel) });
       options?.signal?.addEventListener("abort", cancel, { once: true });
     });
@@ -131,7 +200,53 @@ export class Dispatcher {
     return responsePromise;
   }
 
+  /** Best effort: runs from timers and abort listeners, where a throw would kill the process. */
+  private sendCancel(id: string): void {
+    try {
+      this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
+    } catch (err) {
+      this.log(`Could not send cancel for ${id}: ${(err as Error).message}`);
+    }
+  }
+
+  private oldestLingering(match: (entry: LingeringRequest) => boolean): LingeringRequest | undefined {
+    const now = this.now();
+    let oldest: LingeringRequest | undefined;
+    for (const [id, entry] of this.lingering) {
+      if (now - entry.timedOutAt > this.lingerMs) {
+        this.lingering.delete(id);
+        continue;
+      }
+      if (match(entry) && (!oldest || entry.startedAt < oldest.startedAt)) oldest = entry;
+    }
+    return oldest;
+  }
+
+  private timeoutMessage(action: string, timeoutMs: number): string {
+    const head = `Plugin response timeout (${timeoutMs / 1000}s)`;
+    if (action === "ping") return head;
+    const earlier = this.oldestLingering(() => true);
+    const backlog = earlier
+      ? ` An earlier ${earlier.action} call that timed out ${seconds(this.now() - earlier.timedOutAt)}s ago has not finished either.`
+      : "";
+    const write = !this.isWriteAction(action)
+      ? ""
+      : this.cancelsOnTimeout(action)
+        ? " The plug-in was asked to stop at the next chunk; some photos may already have been changed, so check before retrying, and retry with fewer photos."
+        : " Lightroom may still finish it, and some photos may already have been changed, so check before retrying.";
+    return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}`;
+  }
+
+  /** Requests that timed out and have not been answered yet (for diagnostics). */
+  lingeringCount(): number {
+    this.oldestLingering(() => false);
+    return this.lingering.size;
+  }
+
   rejectPending(reason: string): void {
+    // Called when the plug-in restarted or the connection dropped: nothing it
+    // was still working on will answer now.
+    this.lingering.clear();
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
       p.cleanup();

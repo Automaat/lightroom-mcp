@@ -851,3 +851,72 @@ describe("HandlerOrganization.removeKeywordSubtree", function()
         end)
     end
 end)
+
+describe("HandlerOrganization.setKeywords chunked writes", function()
+    local metas
+    local function photos(n)
+        local list = {}
+        metas = {}
+        for i = 1, n do
+            metas[i] = { id = tostring(i), path = "/" .. i .. ".jpg", keywords = {} }
+            list[i] = helper.fakePhoto(metas[i])
+        end
+        return list
+    end
+    local function ids(n)
+        local list = {}
+        for i = 1, n do list[i] = tostring(i) end
+        return list
+    end
+
+    it("splits a large call into several short write transactions", function()
+        local list = photos(120)
+        local catalog, Handler = setup({ photos = list, keywords = { helper.fakeKeyword("summer") } })
+
+        local r = Handler.setKeywords({ photo_ids = ids(120), add_keywords = { "summer" } })
+
+        assert.are.equal(120, r.updated)
+        assert.is_nil(r.cancelled)
+        -- 120 photos at 50 per transaction.
+        assert.are.equal(3, catalog.getWriteAccessCount())
+        for _, meta in ipairs(metas) do
+            assert.are.equal("summer", meta.__addedKeywords[1]:getName())
+        end
+    end)
+
+    it("stops between chunks when the request is cancelled", function()
+        local list = photos(120)
+        local _, Handler = setup({ photos = list, keywords = { helper.fakeKeyword("summer") } })
+        local context = { cancelled = false }
+        function context:isCanceled() return self.cancelled end
+        local addKeyword = list[1].addKeyword
+        list[1].addKeyword = function(...)
+            context.cancelled = true
+            return addKeyword(...)
+        end
+
+        local r = Handler.setKeywords({ photo_ids = ids(120), add_keywords = { "summer" } }, context)
+
+        assert.are.equal(50, r.updated)
+        assert.is_true(r.cancelled)
+        assert.is_not_nil(metas[50].__addedKeywords)
+        assert.is_nil(metas[51].__addedKeywords)
+    end)
+
+    it("reports a busy catalog when creating a missing keyword is blocked", function()
+        local CatalogWrite = require 'CatalogWrite'
+        local catalog, Handler = setup({ photos = photos(2) })
+        local names = {}
+        catalog.withWriteAccessDo = function(_, name, _, timeoutParams)
+            names[#names + 1] = name
+            assert.is_table(timeoutParams)
+            error("LrCatalog:withWriteAccessDo: could not execute action '" .. name .. "'. "
+                .. "It was blocked by another write access call, and no timeout parameters were provided.")
+        end
+
+        assert.has_error(function()
+            Handler.setKeywords({ photo_ids = ids(2), add_keywords = { "brand-new" } })
+        end, CatalogWrite.BUSY_MESSAGE)
+        assert.are.same({ "Create Keywords" }, names)
+    end)
+end)
