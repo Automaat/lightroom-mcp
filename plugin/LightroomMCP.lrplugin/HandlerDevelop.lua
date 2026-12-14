@@ -124,14 +124,10 @@ local ALLOWED_DEVELOP_SETTING_KEYS = {
     "ColorGradeGlobalHue",
     "ColorGradeGlobalSat",
     "ColorGradeGlobalLum",
-    "ColorGradeShadowHue",
-    "ColorGradeShadowSat",
     "ColorGradeShadowLum",
     "ColorGradeMidtoneHue",
     "ColorGradeMidtoneSat",
     "ColorGradeMidtoneLum",
-    "ColorGradeHighlightHue",
-    "ColorGradeHighlightSat",
     "ColorGradeHighlightLum",
     "SplitToningShadowHue",
     "SplitToningShadowSaturation",
@@ -160,7 +156,7 @@ local DEVELOP_SETTING_STRINGS = {
     },
     ToneCurveName2012 = true,
     CameraProfile = true,
-    LensProfileSetup = true,
+    LensProfileSetup = { LensDefaults = true, Auto = true, Custom = true },
 }
 
 local DEVELOP_SETTING_BOOLEANS = { ConvertToGrayscale = true, OverrideLookVignette = true }
@@ -199,16 +195,17 @@ addRange(0, 5, "PerspectiveUpright")
 addRange(1, 3, "PostCropVignetteStyle")
 addRange(0, 1, "CropTop CropLeft CropBottom CropRight")
 addRange(-45, 45, "CropAngle")
--- Ranges are the Lightroom slider ranges; CurveRefineSaturation is wide because its range was not confirmed.
+-- Ranges are the Lightroom slider ranges. Lightroom ignores an out-of-range or inverted value without an error.
 addRange(-100, 100, "PerspectiveX PerspectiveY ColorGradeGlobalLum ColorGradeShadowLum ColorGradeMidtoneLum ColorGradeHighlightLum SplitToningBalance")
 addRange(0, 20, "DefringePurpleAmount DefringeGreenAmount")
 addRange(0, 100, [[
     DefringePurpleHueLo DefringePurpleHueHi DefringeGreenHueLo DefringeGreenHueHi ColorGradeBlending
-    ColorGradeGlobalSat ColorGradeShadowSat ColorGradeMidtoneSat ColorGradeHighlightSat
+    ColorGradeGlobalSat ColorGradeMidtoneSat CurveRefineSaturation
     SplitToningShadowSaturation SplitToningHighlightSaturation
 ]])
-addRange(0, 360, "ColorGradeGlobalHue ColorGradeShadowHue ColorGradeMidtoneHue ColorGradeHighlightHue SplitToningShadowHue SplitToningHighlightHue")
-addRange(-200, 200, "CurveRefineSaturation")
+-- The photo-wide shadow and highlight wheels are SplitToning*; ColorGradeShadow/HighlightHue and Sat
+-- exist only as local mask settings.
+addRange(0, 360, "ColorGradeGlobalHue ColorGradeMidtoneHue SplitToningShadowHue SplitToningHighlightHue")
 
 local function requireString(value, name)
     if type(value) ~= "string" or value == "" then
@@ -365,7 +362,7 @@ local function requireDevelopSettingValue(key, value)
     end
 end
 
-local function requireOrderedCrop(settings, lowKey, highKey)
+local function requireOrdered(settings, lowKey, highKey)
     local low, high = settings[lowKey], settings[highKey]
     if low and high and low >= high then
         error(string.format("%s must be less than %s", lowKey, highKey))
@@ -414,8 +411,10 @@ local function requireDevelopSettingsObject(settings)
     if count == 0 then
         error("settings is required")
     end
-    requireOrderedCrop(settings, "CropLeft", "CropRight")
-    requireOrderedCrop(settings, "CropTop", "CropBottom")
+    requireOrdered(settings, "CropLeft", "CropRight")
+    requireOrdered(settings, "CropTop", "CropBottom")
+    requireOrdered(settings, "DefringePurpleHueLo", "DefringePurpleHueHi")
+    requireOrdered(settings, "DefringeGreenHueLo", "DefringeGreenHueHi")
 end
 
 local function requireDevelopSettingWhitelist(settings)
@@ -1089,7 +1088,8 @@ local styleMatchSerial = 0
 local function isStyleSetting(key)
     return ALLOWED_DEVELOP_SETTING_LOOKUP[key]
         and not key:match('^Crop') and not key:match('^Perspective')
-        and not key:match('^Lens')
+        and not key:match('^Lens') and not key:match('^Defringe')
+        and key ~= 'AutoLateralCA' and key ~= 'CameraProfile'
         and key ~= 'WhiteBalance' and key ~= 'Temperature' and key ~= 'Tint'
 end
 

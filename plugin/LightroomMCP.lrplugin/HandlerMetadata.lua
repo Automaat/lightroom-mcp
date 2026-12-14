@@ -115,14 +115,10 @@ local SDK_DEVELOP_GROUPS = {
             "ColorGradeGlobalHue",
             "ColorGradeGlobalSat",
             "ColorGradeGlobalLum",
-            "ColorGradeShadowHue",
-            "ColorGradeShadowSat",
             "ColorGradeShadowLum",
             "ColorGradeMidtoneHue",
             "ColorGradeMidtoneSat",
             "ColorGradeMidtoneLum",
-            "ColorGradeHighlightHue",
-            "ColorGradeHighlightSat",
             "ColorGradeHighlightLum",
             "SplitToningShadowHue",
             "SplitToningShadowSaturation",
@@ -136,8 +132,9 @@ local SDK_DEVELOP_GROUPS = {
     },
 }
 
--- Lens Corrections values Lightroom saves that set_develop_settings does not
--- write: the profile in use, its scales and automatic chromatic aberration.
+-- Lens Corrections values Lightroom saves: the profile in use, its scales and
+-- automatic chromatic aberration. set_develop_settings writes only
+-- LensProfileSetup and AutoLateralCA of these.
 local READ_ONLY_DEVELOP_GROUPS = {
     {
         field = "lensProfile",
