@@ -1575,12 +1575,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerDevelop.createDevelopPreset",
     description:
-      "Capture selected settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Returns success, preset identity/file, visible_in_develop:false and a checkpoint note.",
+      "Capture listed settings from photo_id, or values, as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Returns success, preset identity/file, visible_in_develop:false and a checkpoint note.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_id: photoIdSchema("Source photo ID or file path"),
+        photo_id: photoIdSchema("Source photo ID or file path; requires settings"),
         preset_name: {
           type: "string",
           minLength: 1,
@@ -1594,8 +1594,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           uniqueItems: true,
           description: "Explicit SDK setting keys from set_develop_settings to capture from the source photo",
         },
+        values: {
+          type: "object",
+          minProperties: 1,
+          description: "Instead of photo_id/settings: key/value pairs validated like set_develop_settings settings",
+        },
       },
-      required: ["photo_id", "preset_name", "settings"],
+      required: ["preset_name"],
     },
   },
   {

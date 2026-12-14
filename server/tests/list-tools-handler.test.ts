@@ -340,7 +340,7 @@ describe('tool required fields', () => {
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
     ['compare_develop_presets', ['base', 'candidate']],
-    ['create_develop_preset', ['photo_id', 'preset_name', 'settings']],
+    ['create_develop_preset', ['preset_name']],
     ['export_develop_preset', ['destination_dir']],
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],

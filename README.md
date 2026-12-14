@@ -230,7 +230,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `list_develop_presets` | Discover presets and plugin checkpoints by name (`query`) or exact `folder`, with `limit` (default 100) and `offset`. Returns `name`, `folder`, `scope`, `uuid`, total `count` and `has_more`; use `get_develop_preset` for `file`. |
 | `get_develop_preset` | Read settings and backing-file metadata for one exact preset. |
 | `compare_develop_presets` | Diff an approved historical preset against a candidate. |
-| `create_develop_preset` | Capture explicit settings from a photo as a versioned plugin checkpoint. |
+| `create_develop_preset` | Capture explicit settings from a photo, or build them from a `values` object checked like `set_develop_settings`, as a versioned plugin checkpoint. |
 | `export_develop_preset` | Copy a custom/checkpoint preset backing file without overwriting. |
 | `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). |
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). |
@@ -326,6 +326,8 @@ Use a representative photo or virtual copy rather than a master edit:
 3. Create a uniquely named checkpoint such as `John Warm v4` with `create_develop_preset`.
 4. Compare it with the approved preset using `compare_develop_presets`.
 5. Repeat the render/inspect cycle; export the accepted checkpoint with `export_develop_preset`.
+
+To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
 
 `create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
 

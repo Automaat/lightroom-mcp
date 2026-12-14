@@ -197,7 +197,7 @@
     },
     {
       "name": "create_develop_preset",
-      "description": "Create a versioned plugin-managed Develop preset checkpoint from selected settings on one photo."
+      "description": "Create a versioned plugin-managed Develop preset checkpoint from selected settings on one photo, or from setting values."
     },
     {
       "name": "export_develop_preset",

@@ -33,6 +33,7 @@ const validators = new Map<string, ValidateFunction>(
           ? exportSettingsValidationSchema
           : null;
     const properties: Record<string, object> = { ...contract.inputSchema.properties, ...(settings ? { settings } : {}) };
+    if (contract.name === "create_develop_preset") properties.values = developSettingsValidationSchema;
     if (contract.name === "set_develop_settings") {
       const items = properties.items as { items: { properties: object } };
       properties.items = {
@@ -144,6 +145,14 @@ export function validateToolArgs(name: string, args: unknown): string | null {
     if (name === "set_develop_settings" && params.items === undefined
       && (params.photo_id === undefined || params.settings === undefined)) {
       return `Invalid arguments for ${name}: photo_id and settings are both required without items`;
+    }
+    if (name === "create_develop_preset") {
+      if (params.values !== undefined && (params.photo_id !== undefined || params.settings !== undefined)) {
+        return `Invalid arguments for ${name}: provide photo_id and settings, or values, not both`;
+      }
+      if (params.values === undefined && (params.photo_id === undefined || params.settings === undefined)) {
+        return `Invalid arguments for ${name}: photo_id and settings are both required without values`;
+      }
     }
     if (name === "set_upright_guides") {
       const single = params.photo_id !== undefined || params.guides !== undefined;

@@ -72,7 +72,7 @@ style_status, lighting_cluster, confidence, notes
 |---|---|
 | `get_develop_preset` | 讀取一個精確 preset 的 UUID、來源檔與完整可序列化設定 |
 | `compare_develop_presets` | 產生 base／candidate 的逐設定差異 |
-| `create_develop_preset` | 從代表照片選定欄位建立版本化 checkpoint |
+| `create_develop_preset` | 從代表照片選定欄位，或從 `values` 物件（鍵與範圍檢查同 `set_develop_settings`）建立版本化 checkpoint |
 | `export_develop_preset` | 複製 Lightroom preset backing file，永不覆寫既有檔案 |
 
 既有的 `list_develop_presets` 與 `apply_develop_preset` 也支援 UUID、folder、scope；`set_develop_settings`、`copy_develop_settings` 與 checkpoint 建立支援主曲線及 RGB point-curve arrays。

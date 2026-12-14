@@ -456,6 +456,79 @@ describe("HandlerDevelop.createDevelopPreset", function()
             })
         end, "Source photo has no develop setting: Contrast2012")
     end)
+
+    it("creates a checkpoint from values without reading a photo", function()
+        local catalog, Handler, state = setup({ photos = {} })
+        catalog.withReadAccessDo = function() error("values must not open the read gate") end
+
+        local r = Handler.createDevelopPreset({
+            preset_name = "Computed v1",
+            values = {
+                Temperature = 5200, Exposure2012 = -0.35, WhiteBalance = "Custom",
+                ToneCurvePV2012 = { 0, 0, 128, 140, 255, 255 },
+            },
+        })
+
+        assert.is_true(r.success)
+        assert.is_false(r.visible_in_develop)
+        assert.are.equal("plugin", r.scope)
+        assert.are.same({
+            Temperature = 5200, Exposure2012 = -0.35, WhiteBalance = "Custom",
+            ToneCurvePV2012 = { 0, 0, 128, 140, 255, 255 },
+        }, state.pluginPresets[1]:getSetting())
+    end)
+
+    it("adds Custom white balance to incremental values, as set_develop_settings does", function()
+        local _, Handler, state = setup({ photos = {} })
+
+        Handler.createDevelopPreset({ preset_name = "Warm v2", values = { IncrementalTemperature = 9 } })
+
+        assert.are.same({ IncrementalTemperature = 9, WhiteBalance = "Custom" },
+            state.pluginPresets[1]:getSetting())
+    end)
+
+    it("validates values with the set_develop_settings rules before creating anything", function()
+        local _, Handler, state = setup({ photos = {} })
+        local cases = {
+            { values = { Bogus = 1 }, err = "Unsupported develop setting key: Bogus" },
+            { values = { Exposure2012 = 6 }, err = "Develop setting Exposure2012 must be a number from -5 to 5, got 6" },
+            { values = { WhiteBalance = "Moonlight" }, err = "Invalid value for develop setting WhiteBalance: Moonlight" },
+            { values = { CropLeft = 0.6, CropRight = 0.4 }, err = "CropLeft must be less than CropRight" },
+            { values = { ToneCurvePV2012 = { 0, 0, 255 } },
+                err = "ToneCurvePV2012 must contain 2 to 32 input/output pairs" },
+            { values = {}, err = "values is required" },
+            { values = "Exposure2012", err = "values is required" },
+        }
+        for _, case in ipairs(cases) do
+            assert.has_error(function()
+                Handler.createDevelopPreset({ preset_name = "Bad v1", values = case.values })
+            end, case.err)
+        end
+        assert.are.equal(0, #state.pluginPresets)
+    end)
+
+    it("refuses values combined with a source photo or key list", function()
+        local photo = helper.fakePhoto({ id = "7", path = "/raw/source.nef", developSettings = { Contrast2012 = 12 } })
+        local _, Handler, state = setup({ photos = { photo } })
+
+        for _, args in ipairs({
+            { photo_id = "7", preset_name = "Mixed v1", values = { Contrast2012 = 5 } },
+            { settings = { "Contrast2012" }, preset_name = "Mixed v1", values = { Contrast2012 = 5 } },
+        }) do
+            assert.has_error(function() Handler.createDevelopPreset(args) end,
+                "Provide photo_id and settings, or values, not both")
+        end
+        assert.are.equal(0, #state.pluginPresets)
+    end)
+
+    it("refuses a duplicate name built from values", function()
+        local _, Handler, state = setup({ photos = {}, pluginPresets = { fakePreset("Existing") } })
+
+        assert.has_error(function()
+            Handler.createDevelopPreset({ preset_name = "Existing", values = { Contrast2012 = 5 } })
+        end, "Plugin preset already exists; use a versioned preset_name")
+        assert.are.equal(1, #state.pluginPresets)
+    end)
 end)
 
 describe("HandlerDevelop.exportDevelopPreset", function()
