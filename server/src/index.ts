@@ -7,6 +7,7 @@ import { PluginSocket } from "./plugin-socket.js";
 import { Dispatcher } from "./dispatcher.js";
 import { readToken, tokenFilePath } from "./token.js";
 import { describeStartupConfig, resolveStartupConfig, type StartupConfig } from "./startup-config.js";
+import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 import { parseRequestTimeout } from "./request-timeout.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { createMcpServer } from "./create-server.js";
@@ -118,10 +119,12 @@ async function main() {
   }
 
   let config: StartupConfig;
+  let allowedCatalogs: CatalogGuard | null;
   let requestTimeoutMs: number;
   try {
     requestTimeoutMs = parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
     config = resolveStartupConfig(cli.flags);
+    allowedCatalogs = parseAllowedCatalogs(process.env[ALLOWED_CATALOGS_ENV]);
   } catch (err) {
     console.error((err as Error).message);
     process.exit(1);
@@ -142,7 +145,7 @@ async function main() {
     lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
   });
 
-  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly });
+  const server = createMcpServer({ callTool: (name, args, options) => bridge.callTool(name, args, options) }, { toolsets, readOnly, allowedCatalogs });
   server.oninitialized = () => void bridge.start();
 
   const transport = new StdioServerTransport();

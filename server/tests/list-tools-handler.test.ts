@@ -27,6 +27,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_metadata',
   'set_ai_metadata',
   'get_ai_metadata',
+  'get_catalog_info',
   'list_folders',
   'get_folder_photos',
   'list_collections',
@@ -109,8 +110,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 76 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(76);
+  it('contains exactly 77 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(77);
   });
 
   it('replaces the separate rating and flag tools', () => {

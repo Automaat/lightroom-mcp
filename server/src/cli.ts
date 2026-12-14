@@ -24,6 +24,10 @@ ENV
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)
   LIGHTROOM_MCP_TOOLSETS       core plus develop, masks, or all (default core)
   LIGHTROOM_MCP_READ_ONLY      hide and refuse writes: true/1 or false/0 (default false)
+  LIGHTROOM_MCP_ALLOWED_CATALOGS
+                               refuse writes unless the open catalog matches a
+                               file, folder or */? pattern; list split by ; or
+                               newline (default unset: any catalog)
   LIGHTROOM_MCP_TIMEOUT_MS     tool call timeout, 5000-1800000 ms (default 30000)
   LIGHTROOM_MCP_TOKEN_PATH     auth token file      (default ~/.config/lightroom-mcp/token)
 
