@@ -13,10 +13,12 @@ local JSON = require 'JSON'
 local HandlerSearch = require 'HandlerSearch'
 local HandlerCollections = require 'HandlerCollections'
 local HandlerFolders = require 'HandlerFolders'
+local HandlerCatalog = require 'HandlerCatalog'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
 local HandlerLensBlur = require 'HandlerLensBlur'
+local HandlerDevelopRange = require 'HandlerDevelopRange'
 local HandlerAiMetadata = require 'HandlerAiMetadata'
 local HandlerOrganization = require 'HandlerOrganization'
 local HandlerUndo = require 'HandlerUndo'
@@ -141,9 +143,15 @@ local function logBindFailure(side, port, errStr, now)
     local last = lastBindFailureLog[side]
     if last and now - last < BIND_FAILURE_LOG_INTERVAL_SECONDS then return false end
     lastBindFailureLog[side] = now
+    local hint = "; if this repeats, another process or a leftover pre-reload instance holds it"
+    if WIN_ENV then
+        -- Hyper-V/WinNAT reserve port ranges that refuse a bind with no owner.
+        hint = hint .. ", or Windows reserves it (netsh int ipv4 show excludedportrange"
+            .. " protocol=tcp): pick other ports in Plug-in Manager and set"
+            .. " LIGHTROOM_MCP_REQUEST_PORT / LIGHTROOM_MCP_RESPONSE_PORT to match"
+    end
     addLog(side .. " port " .. tostring(port) .. " failed to open (" .. errStr
-        .. ", instance loaded " .. LOADED_AT .. "); if this repeats, another process"
-        .. " or a leftover pre-reload instance holds it")
+        .. ", instance loaded " .. LOADED_AT .. ")" .. hint)
     return true
 end
 
@@ -206,6 +214,7 @@ local DISPATCH = {
     -- separate heartbeat bookkeeping needed. See STALE_RECONNECT_SECONDS.
     ping = function(_params) return { pong = true } end,
     search_photos = HandlerSearch.searchPhotos,
+    get_catalog_info = HandlerCatalog.getCatalogInfo,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
     list_collections = HandlerCollections.listCollections,
@@ -218,6 +227,7 @@ local DISPATCH = {
     delete_collection_set = HandlerCollections.deleteCollectionSet,
     get_lens_blur = HandlerLensBlur.get,
     set_lens_blur = HandlerLensBlur.set,
+    get_develop_range = HandlerDevelopRange.get,
     get_photo_metadata = HandlerMetadata.getPhotoMetadata,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
@@ -1004,6 +1014,9 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
     return {
         {
             title = "Lightroom MCP Server Status",
+            -- Without it, LrC 16.1 resolves the bindings to nothing: the fields
+            -- render empty and edits never reach the observers.
+            bind_to_object = propertyTable,
             f:static_text {
                 title = statusText,
                 fill_horizontal = 1,
