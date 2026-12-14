@@ -141,9 +141,15 @@ local function logBindFailure(side, port, errStr, now)
     local last = lastBindFailureLog[side]
     if last and now - last < BIND_FAILURE_LOG_INTERVAL_SECONDS then return false end
     lastBindFailureLog[side] = now
+    local hint = "; if this repeats, another process or a leftover pre-reload instance holds it"
+    if WIN_ENV then
+        -- Hyper-V/WinNAT reserve port ranges that refuse a bind with no owner.
+        hint = hint .. ", or Windows reserves it (netsh int ipv4 show excludedportrange"
+            .. " protocol=tcp): pick other ports in Plug-in Manager and set"
+            .. " LIGHTROOM_MCP_REQUEST_PORT / LIGHTROOM_MCP_RESPONSE_PORT to match"
+    end
     addLog(side .. " port " .. tostring(port) .. " failed to open (" .. errStr
-        .. ", instance loaded " .. LOADED_AT .. "); if this repeats, another process"
-        .. " or a leftover pre-reload instance holds it")
+        .. ", instance loaded " .. LOADED_AT .. ")" .. hint)
     return true
 end
 
@@ -1003,6 +1009,9 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
     return {
         {
             title = "Lightroom MCP Server Status",
+            -- Without it, LrC 16.1 resolves the bindings to nothing: the fields
+            -- render empty and edits never reach the observers.
+            bind_to_object = propertyTable,
             f:static_text {
                 title = statusText,
                 fill_horizontal = 1,
