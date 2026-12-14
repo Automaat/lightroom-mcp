@@ -380,6 +380,7 @@ local activeRequests = {}
 local LONG_ACTIONS = {
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     create_mask_batch = true, reset_develop_adjustments = true,
+    apply_develop_preset = true, copy_develop_settings = true,
 }
 -- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
 -- context so a call the server gave up on stops at the next chunk instead of

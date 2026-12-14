@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createCallToolHandler } from '../src/tool-handler.js';
+import { actionTimeoutsMs } from '../src/action-timeouts.js';
 
 import type { PluginResponse } from '../src/dispatcher.js';
 
@@ -351,8 +352,7 @@ describe('createCallToolHandler', () => {
   });
 
   it('batch preview timeout entry allows the plugin deadline to return a partial batch', () => {
-    const source = readFileSync('src/index.ts', 'utf8');
-    expect(source).toMatch(/get_photo_previews: 30_000/);
+    expect(actionTimeoutsMs(600_000, 10_000).get_photo_previews).toBe(30_000);
   });
 
   it('batch preview timeout preserves partial results and remaining ids', async () => {
