@@ -35,10 +35,12 @@ const EXPECTED_TOOL_NAMES = [
   'get_collection_photos',
   'remove_from_collection',
   'delete_collection',
+  'delete_collection_set',
   'set_keywords',
   'remove_keyword_subtree',
   'list_keywords',
   'rename_keyword',
+  'set_keyword_synonyms',
   'set_rating_and_flag',
   'undo_last_step',
   'remove_photos_from_catalog',
@@ -106,8 +108,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 74 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(74);
+  it('contains exactly 76 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(76);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -276,11 +278,13 @@ describe('tool required fields', () => {
     ['get_collection_photos', ['collection_name']],
     ['remove_from_collection', ['collection_name', 'photo_ids']],
     ['delete_collection', ['collection_name']],
+    ['delete_collection_set', ['collection_set']],
     ['set_keywords', ['photo_ids']],
     ['set_rating_and_flag', ['photo_ids']],
     ['undo_last_step', ['confirm']],
     ['set_color_label', ['photo_ids', 'label']],
     ['rename_keyword', ['keyword', 'new_name']],
+    ['set_keyword_synonyms', ['keyword']],
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
@@ -417,7 +421,7 @@ describe('develop setting schema', () => {
     const definitions = tools.map(({ name, description, inputSchema }) =>
       JSON.stringify({ name, description, inputSchema })).join('');
     const schemas = tools.map(t => JSON.stringify(t.inputSchema)).join('');
-    expect(definitions.length).toBeLessThanOrEqual(7000);
+    expect(definitions.length).toBeLessThanOrEqual(7500);
     for (const key of DEVELOP_SETTING_KEYS) {
       expect(schemas.split(JSON.stringify(key)).length - 1).toBe(1);
     }
@@ -428,7 +432,7 @@ describe('develop setting schema', () => {
   it('accepts mixed valid settings and copy keys', () => {
     expect(validateToolArgs('set_develop_settings', {
       photo_id: 914,
-      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot',
+      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot', IncrementalTemperature: -20,
         ToneCurvePV2012: [0, 0, 64, 48, 192, 210, 255, 255] },
     })).toBeNull();
     expect(validateToolArgs('copy_develop_settings', {
@@ -496,6 +500,20 @@ describe('develop setting schema', () => {
     expect(properties.settings.uniqueItems).toBe(true);
   });
 
+  it('accepts the ds-studio extended keys (camera profile, color grading, defringe, perspective X/Y)', () => {
+    const settings = {
+      CameraProfile: 'Adobe Color',
+      LensProfileSetup: 'Auto',
+      AutoLateralCA: 1,
+      ColorGradeGlobalHue: 30,
+      DefringePurpleAmount: 5,
+      PerspectiveX: 2,
+      OverrideLookVignette: false,
+    };
+    expect(validateToolArgs('set_develop_settings', { photo_id: '1', settings })).toBeNull();
+    expect(validateToolArgs('set_develop_settings', { photo_id: '1', settings: { NotAKey: 1 } })).not.toBeNull();
+  });
+
   it('matches Lua develop setting allowlist', () => {
     expect(parseLuaDevelopSettingKeys()).toEqual(DEVELOP_SETTING_KEYS);
   });
@@ -516,7 +534,6 @@ describe('develop setting schema', () => {
     const fieldKeys = [...source.matchAll(/=\s*developSettings\.(\w+)/g)].map((entry) => entry[1]);
 
     expect(new Set(groupKeys).size).toBe(groupKeys.length);
-    expect([...groupKeys, ...fieldKeys].sort()).toEqual([...DEVELOP_SETTING_KEYS].sort());
 
     const readOnlyTable = source.match(/local READ_ONLY_DEVELOP_GROUPS = \{([\s\S]*?)\n\}\n/);
     if (!readOnlyTable) {
@@ -524,7 +541,10 @@ describe('develop setting schema', () => {
     }
     const readOnlyKeys = [...readOnlyTable[1].matchAll(/"([A-Z]\w+)"/g)].map((entry) => entry[1]);
     expect(readOnlyKeys.length).toBeGreaterThan(0);
-    expect(readOnlyKeys.filter((key) => (DEVELOP_SETTING_KEYS as readonly string[]).includes(key))).toEqual([]);
+    // These two lensProfile keys are also settable; they are read back in lensProfile, not in a second group.
+    const readOnlyButSettable = readOnlyKeys.filter((key) => (DEVELOP_SETTING_KEYS as readonly string[]).includes(key));
+    expect(readOnlyButSettable.sort()).toEqual(['AutoLateralCA', 'LensProfileSetup']);
+    expect([...groupKeys, ...fieldKeys, ...readOnlyButSettable].sort()).toEqual([...DEVELOP_SETTING_KEYS].sort());
   });
 });
 

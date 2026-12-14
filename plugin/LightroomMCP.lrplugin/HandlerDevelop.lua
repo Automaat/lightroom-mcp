@@ -31,6 +31,8 @@ local ALLOWED_DEVELOP_SETTING_KEYS = {
     "WhiteBalance",
     "Temperature",
     "Tint",
+    "IncrementalTemperature",
+    "IncrementalTint",
     "Exposure2012",
     "Contrast2012",
     "Highlights2012",
@@ -110,6 +112,34 @@ local ALLOWED_DEVELOP_SETTING_KEYS = {
     "CropBottom",
     "CropRight",
     "CropAngle",
+    "CameraProfile",
+    "LensProfileSetup",
+    "AutoLateralCA",
+    "PerspectiveX",
+    "PerspectiveY",
+    "DefringePurpleAmount",
+    "DefringePurpleHueLo",
+    "DefringePurpleHueHi",
+    "DefringeGreenAmount",
+    "DefringeGreenHueLo",
+    "DefringeGreenHueHi",
+    "ColorGradeBlending",
+    "ColorGradeGlobalHue",
+    "ColorGradeGlobalSat",
+    "ColorGradeGlobalLum",
+    "ColorGradeShadowLum",
+    "ColorGradeMidtoneHue",
+    "ColorGradeMidtoneSat",
+    "ColorGradeMidtoneLum",
+    "ColorGradeHighlightLum",
+    "SplitToningShadowHue",
+    "SplitToningShadowSaturation",
+    "SplitToningHighlightHue",
+    "SplitToningHighlightSaturation",
+    "SplitToningBalance",
+    "CurveRefineSaturation",
+    "OverrideLookVignette",
+    "AllowFilters",
 }
 
 local ALLOWED_DEVELOP_SETTING_LOOKUP = {}
@@ -128,10 +158,12 @@ local DEVELOP_SETTING_STRINGS = {
         Tungsten = true, Fluorescent = true, Flash = true, Custom = true,
     },
     ToneCurveName2012 = true,
+    CameraProfile = true,
+    LensProfileSetup = { LensDefaults = true, Auto = true, Custom = true },
 }
 
-local DEVELOP_SETTING_BOOLEANS = { ConvertToGrayscale = true }
-local DEVELOP_SETTING_FLAGS = { LensProfileEnable = true }
+local DEVELOP_SETTING_BOOLEANS = { ConvertToGrayscale = true, OverrideLookVignette = true }
+local DEVELOP_SETTING_FLAGS = { LensProfileEnable = true, AutoLateralCA = true, AllowFilters = true }
 
 local DEVELOP_SETTING_RANGES = {}
 local function addRange(low, high, keys)
@@ -139,6 +171,7 @@ local function addRange(low, high, keys)
 end
 addRange(-100, 50000, "Temperature")
 addRange(-150, 150, "Tint")
+addRange(-100, 100, "IncrementalTemperature IncrementalTint")
 addRange(-5, 5, "Exposure2012")
 addRange(-100, 100, [[
     Contrast2012 Highlights2012 Shadows2012 Whites2012 Blacks2012 Texture Clarity2012 Dehaze Vibrance Saturation
@@ -166,6 +199,17 @@ addRange(0, 5, "PerspectiveUpright")
 addRange(1, 3, "PostCropVignetteStyle")
 addRange(0, 1, "CropTop CropLeft CropBottom CropRight")
 addRange(-45, 45, "CropAngle")
+-- Ranges are the Lightroom slider ranges. Lightroom ignores an out-of-range or inverted value without an error.
+addRange(-100, 100, "PerspectiveX PerspectiveY ColorGradeGlobalLum ColorGradeShadowLum ColorGradeMidtoneLum ColorGradeHighlightLum SplitToningBalance")
+addRange(0, 20, "DefringePurpleAmount DefringeGreenAmount")
+addRange(0, 100, [[
+    DefringePurpleHueLo DefringePurpleHueHi DefringeGreenHueLo DefringeGreenHueHi ColorGradeBlending
+    ColorGradeGlobalSat ColorGradeMidtoneSat CurveRefineSaturation
+    SplitToningShadowSaturation SplitToningHighlightSaturation
+]])
+-- The photo-wide shadow and highlight wheels are SplitToning*; ColorGradeShadow/HighlightHue and Sat
+-- exist only as local mask settings.
+addRange(0, 360, "ColorGradeGlobalHue ColorGradeMidtoneHue SplitToningShadowHue SplitToningHighlightHue")
 
 local function requireString(value, name)
     if type(value) ~= "string" or value == "" then
@@ -322,7 +366,7 @@ local function requireDevelopSettingValue(key, value)
     end
 end
 
-local function requireOrderedCrop(settings, lowKey, highKey)
+local function requireOrdered(settings, lowKey, highKey)
     local low, high = settings[lowKey], settings[highKey]
     if low and high and low >= high then
         error(string.format("%s must be less than %s", lowKey, highKey))
@@ -371,8 +415,22 @@ local function requireDevelopSettingsObject(settings)
     if count == 0 then
         error("settings is required")
     end
-    requireOrderedCrop(settings, "CropLeft", "CropRight")
-    requireOrderedCrop(settings, "CropTop", "CropBottom")
+    requireOrdered(settings, "CropLeft", "CropRight")
+    requireOrdered(settings, "CropTop", "CropBottom")
+    requireOrdered(settings, "DefringePurpleHueLo", "DefringePurpleHueHi")
+    requireOrdered(settings, "DefringeGreenHueLo", "DefringeGreenHueHi")
+end
+
+-- Lightroom resets the incremental keys to 0 on an "As Shot" non-raw photo
+-- unless WhiteBalance changes with them, as moving the slider does.
+local function withIncrementalWhiteBalance(settings)
+    if settings.WhiteBalance ~= nil then return settings end
+    local temperature, tint = settings.IncrementalTemperature, settings.IncrementalTint
+    if (temperature == nil or temperature == 0) and (tint == nil or tint == 0) then return settings end
+    local result = {}
+    for key, value in pairs(settings) do result[key] = value end
+    result.WhiteBalance = "Custom"
+    return result
 end
 
 local function requireDevelopSettingWhitelist(settings)
@@ -692,6 +750,7 @@ function DevelopHandler.createDevelopPreset(args)
         requireCapturedSettingValue(key, value)
         presetSettings[key] = value
     end
+    presetSettings = withIncrementalWhiteBalance(presetSettings)
 
     local preset = LrApplication.addDevelopPresetForPlugin(_PLUGIN, args.preset_name, presetSettings)
     if not preset then error("Lightroom did not create the plugin preset") end
@@ -989,6 +1048,7 @@ function DevelopHandler.copyDevelopSettings(args)
         for _, key in ipairs(args.settings) do
             toApply[key] = sourceSettings[key]
         end
+        toApply = withIncrementalWhiteBalance(toApply)
     end
     if type(toApply.MaskGroupBasedCorrections) == "table" and #toApply.MaskGroupBasedCorrections > 0 then
         local safe, reason = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, source)
@@ -1046,8 +1106,10 @@ local styleMatchSerial = 0
 local function isStyleSetting(key)
     return ALLOWED_DEVELOP_SETTING_LOOKUP[key]
         and not key:match('^Crop') and not key:match('^Perspective')
-        and not key:match('^Lens')
+        and not key:match('^Lens') and not key:match('^Defringe')
+        and key ~= 'AutoLateralCA' and key ~= 'CameraProfile'
         and key ~= 'WhiteBalance' and key ~= 'Temperature' and key ~= 'Tint'
+        and key ~= 'IncrementalTemperature' and key ~= 'IncrementalTint'
 end
 
 local function sameSetting(left, right)
@@ -1156,7 +1218,7 @@ local function setDevelopSettingsBatch(args)
             local key = tostring(entry.photo.localIdentifier)
             if byPhoto[key] then error(itemName(i) .. " names the same photo as " .. itemName(byPhoto[key])) end
             byPhoto[key] = i
-            photos[#photos + 1] = { photo = entry.photo, settings = items[i].settings }
+            photos[#photos + 1] = { photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings) }
         else
             missing[#missing + 1] = tostring(entry.id)
         end
@@ -1189,7 +1251,7 @@ function DevelopHandler.setDevelopSettings(args)
     end
 
     catalog:withWriteAccessDo("Set Develop Settings", function()
-        photo:applyDevelopSettings(args.settings, "Set Develop Settings")
+        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
         applied = true
     end)
 

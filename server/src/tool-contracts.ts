@@ -223,6 +223,8 @@ export const DEVELOP_SETTING_KEYS = [
   "WhiteBalance",
   "Temperature",
   "Tint",
+  "IncrementalTemperature",
+  "IncrementalTint",
   "Exposure2012",
   "Contrast2012",
   "Highlights2012",
@@ -299,6 +301,35 @@ export const DEVELOP_SETTING_KEYS = [
   "CropBottom",
   "CropRight",
   "CropAngle",
+  // ds-studio fork: keys the SDK returns but upstream schema rejected
+  "CameraProfile",
+  "LensProfileSetup",
+  "AutoLateralCA",
+  "PerspectiveX",
+  "PerspectiveY",
+  "DefringePurpleAmount",
+  "DefringePurpleHueLo",
+  "DefringePurpleHueHi",
+  "DefringeGreenAmount",
+  "DefringeGreenHueLo",
+  "DefringeGreenHueHi",
+  "ColorGradeBlending",
+  "ColorGradeGlobalHue",
+  "ColorGradeGlobalSat",
+  "ColorGradeGlobalLum",
+  "ColorGradeShadowLum",
+  "ColorGradeMidtoneHue",
+  "ColorGradeMidtoneSat",
+  "ColorGradeMidtoneLum",
+  "ColorGradeHighlightLum",
+  "SplitToningShadowHue",
+  "SplitToningShadowSaturation",
+  "SplitToningHighlightHue",
+  "SplitToningHighlightSaturation",
+  "SplitToningBalance",
+  "CurveRefineSaturation",
+  "OverrideLookVignette",
+  "AllowFilters",
 ] as const;
 
 export const LOCAL_ADJUSTMENT_KEYS = [
@@ -570,7 +601,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMetadata.getPhotoMetadata",
     description:
-      "Read 1-100 photos: keywords/nested keywordPaths, EXIF, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/stateProvince/country/isoCountryCode, copyright, accessibility alt_text/extended_description (LrC 13.2+, omitted empty/unsupported), and optional developSettings or masks. IDs are catalog local. isVirtualCopy marks copies; optional virtualCopy contains masterPhotoId or master copyIds. Optional folder stack contains position (top=1), isCollapsed, topPhotoId and ordered memberIds. developSettings is absent by default; request sections: [\"developSettings\"] to read it. Empty sections omits it. developSettings covers every set_develop_settings key: basic/tone/parametric curves use camelCase; hsl/lens/transform/crop/detail/effects/parametricSplits use SDK names; read-only upright (guides, guidedCorrection) and crop use the unrotated frame; empty groups are omitted.",
+      "Read 1-100 photos: keywords/nested keywordPaths, EXIF, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/stateProvince/country/isoCountryCode, copyright, accessibility alt_text/extended_description (LrC 13.2+, omitted empty/unsupported), and optional developSettings or masks. IDs are catalog local. isVirtualCopy marks copies; optional virtualCopy contains masterPhotoId or master copyIds. Optional folder stack contains position (top=1), isCollapsed, topPhotoId and ordered memberIds. developSettings is absent by default; request sections: [\"developSettings\"] to read it. Empty sections omits it. developSettings covers every set_develop_settings key: basic/tone/parametric curves use camelCase; hsl/lens/transform/crop/detail/effects/parametricSplits/extended use SDK names; read-only upright (guides, guidedCorrection) and crop use the unrotated frame; empty groups are omitted.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -583,7 +614,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         sections: {
           type: "array",
           items: { type: "string", enum: ["developSettings", "masks"] },
-          description: "Optional sections per photo; omitted or empty adds none. developSettings.lensProfile is read only. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
+          description: "Optional sections per photo; omitted or empty adds none. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
         },
       },
     },
@@ -998,6 +1029,28 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "delete_collection_set",
+    toolset: "core",
+    title: "Delete collection set",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.deleteCollectionSet",
+    description:
+      "Delete a collection set; photos stay. A set holding anything needs delete_contents. Returns path, deleted_collections, deleted_sets.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_set: {
+          type: "string",
+          minLength: 1,
+          description: "Set path, parents first, separated by ' / ' as in list_collections ('Trips / 2026')",
+        },
+        delete_contents: { type: "boolean", description: "Also delete everything inside it (default false)" },
+      },
+      required: ["collection_set"],
+    },
+  },
+  {
     name: "set_keywords",
     toolset: "core",
     title: "Set keywords",
@@ -1108,6 +1161,34 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["keyword", "new_name"],
+    },
+  },
+  {
+    name: "set_keyword_synonyms",
+    toolset: "core",
+    title: "Set keyword synonyms",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerKeywords.setKeywordSynonyms",
+    description:
+      "Replace a keyword's synonyms (synonyms; [] clears) or edit them (add_synonyms/remove_synonyms, ignoring case). Returns synonyms read back, previous_synonyms.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        keyword: {
+          type: "string",
+          minLength: 1,
+          description: "Keyword from list_keywords: a unique plain name or a 'Parent|Child' path",
+        },
+        synonyms: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" }, description: "New full list" },
+        add_synonyms: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" } },
+        remove_synonyms: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" } },
+      },
+      required: ["keyword"],
+      oneOf: [
+        { required: ["synonyms"], not: { anyOf: [{ required: ["add_synonyms"] }, { required: ["remove_synonyms"] }] } },
+        { not: { required: ["synonyms"] }, anyOf: [{ required: ["add_synonyms"] }, { required: ["remove_synonyms"] }] },
+      ],
     },
   },
   {
@@ -1501,7 +1582,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.matchPhotoStyle",
     description:
-      "Apply allowlisted reference global tone/color/curves/detail/noise/grain/vignette after confirming a Develop snapshot per target. Excludes crop, perspective, WhiteBalance/Temperature/Tint, lens corrections and local adjustments/AI masks. Reference cannot be a target, including path aliases. No pixel adaptation. Results: photo_id, snapshot id/name, settings_changed (differing keys); failures have reasons; missing IDs listed. Restore with apply_develop_snapshot.",
+      "Apply allowlisted reference global tone/color/curves/detail/noise/grain/vignette after confirming a Develop snapshot per target. Excludes crop, perspective, white balance, lens corrections and local adjustments/AI masks. Reference cannot be a target, including path aliases. No pixel adaptation. Results: photo_id, snapshot id/name, settings_changed (differing keys); failures have reasons; missing IDs listed. Restore with apply_develop_snapshot.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1519,7 +1600,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. items returns success, applied, missing.",
+      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. Non-raw WB: IncrementalTemperature/Tint. items returns success, applied, missing.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
