@@ -23,6 +23,7 @@ local function setup(opts)
             if opts.stealOn == name then active = photos[2] end
             local range = ranges[name]
             if range then return range[1], range[2] end
+            if opts.defaultRange then return -100, 100 end
         end,
         getValue = function(name)
             valueActive[#valueActive + 1] = { name = name, module = module, active = active }
@@ -90,6 +91,26 @@ describe('HandlerDevelopRange', function()
 
         assert.are.same({ name = 'Bogus', error = 'Lightroom reports no range for Bogus' }, result.ranges[1])
         assert.are.same({ name = 'Tint', min = -150, max = 150, value = 10 }, result.ranges[2])
+    end)
+
+    it('returns a per-name error for an unknown name that Lightroom gives a default range', function()
+        local ctx = setup({ defaultRange = true })
+
+        local result = ctx.Handler.get({ photo_id = '1', names = { 'Bogus', 'Tint' } })
+
+        assert.are.equal('Bogus', result.ranges[1].name)
+        assert.matches('Lightroom has no value for Bogus on this photo', result.ranges[1].error, 1, true)
+        assert.is_nil(result.ranges[1].min)
+        assert.are.same({ name = 'Tint', min = -150, max = 150, value = 10 }, result.ranges[2])
+    end)
+
+    it('retries a 2012 name without the suffix when Lightroom gives it a default range and no value', function()
+        local ctx = setup({ defaultRange = true })
+
+        local result = ctx.Handler.get({ photo_id = '1', names = { 'Exposure2012' } })
+
+        assert.are.same({ { name = 'Exposure2012', parameter = 'Exposure', min = -5, max = 5, value = 0.35 } },
+            result.ranges)
     end)
 
     it('returns the controller error per name when getRange throws', function()

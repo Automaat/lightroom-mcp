@@ -62,6 +62,11 @@ local function readParameter(parameter)
     end
     local read, value = LrTasks.pcall(LrDevelopController.getValue, parameter)
     if not read then return nil, message(value) end
+    -- LrC 16.0.1 answers getRange(-100, 100) for any unknown name; only the
+    -- nil value from getValue tells it apart from a real slider.
+    if value == nil then
+        return nil, 'Lightroom has no value for ' .. parameter .. ' on this photo (unknown name, or not used for this file type)'
+    end
     return { min = low, max = high, value = value }
 end
 
