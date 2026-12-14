@@ -100,10 +100,42 @@ local SDK_DEVELOP_GROUPS = {
         field = "parametricSplits",
         keys = { "ParametricShadowSplit", "ParametricMidtoneSplit", "ParametricHighlightSplit" },
     },
+    {
+        field = "extended", -- LensProfileSetup and AutoLateralCA are read in lensProfile
+        keys = {
+            "CameraProfile",
+            "PerspectiveX",
+            "PerspectiveY",
+            "DefringePurpleAmount",
+            "DefringePurpleHueLo",
+            "DefringePurpleHueHi",
+            "DefringeGreenAmount",
+            "DefringeGreenHueLo",
+            "DefringeGreenHueHi",
+            "ColorGradeBlending",
+            "ColorGradeGlobalHue",
+            "ColorGradeGlobalSat",
+            "ColorGradeGlobalLum",
+            "ColorGradeShadowLum",
+            "ColorGradeMidtoneHue",
+            "ColorGradeMidtoneSat",
+            "ColorGradeMidtoneLum",
+            "ColorGradeHighlightLum",
+            "SplitToningShadowHue",
+            "SplitToningShadowSaturation",
+            "SplitToningHighlightHue",
+            "SplitToningHighlightSaturation",
+            "SplitToningBalance",
+            "CurveRefineSaturation",
+            "OverrideLookVignette",
+            "AllowFilters",
+        },
+    },
 }
 
--- Lens Corrections values Lightroom saves that set_develop_settings does not
--- write: the profile in use, its scales and automatic chromatic aberration.
+-- Lens Corrections values Lightroom saves: the profile in use, its scales and
+-- automatic chromatic aberration. set_develop_settings writes only
+-- LensProfileSetup and AutoLateralCA of these.
 local READ_ONLY_DEVELOP_GROUPS = {
     {
         field = "lensProfile",

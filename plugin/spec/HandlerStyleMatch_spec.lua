@@ -16,6 +16,8 @@ describe('reference style matching', function()
             WhiteBalance = 'Custom', Temperature = 6000, Tint = 10,
             IncrementalTemperature = 12, IncrementalTint = -3,
             LensProfileEnable = 1, LensManualDistortionAmount = 10,
+            CameraProfile = 'Camera PROVIA/Standard', LensProfileSetup = 'Auto', AutoLateralCA = 1,
+            DefringePurpleAmount = 5, DefringePurpleHueLo = 30, DefringeGreenAmount = 3,
             MaskGroupBasedCorrections = { { unsafe = true } }, UnknownSetting = 1,
         } })
         targets = {}
