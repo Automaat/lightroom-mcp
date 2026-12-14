@@ -114,6 +114,8 @@ startup_timeout_sec = 60
 
 重新啟動 Codex，新的 task 才會載入 29 個工具。
 
+要啟用 Develop 或遮色片工具，在 `args` 加上 `'--toolsets', 'core,develop,masks'`。部分用戶端（例如 Codex Desktop）不會把 `env` 傳給 server，所以在 `env` 設定 `LIGHTROOM_MCP_TOOLSETS` 不會生效。server 啟動時會在 stderr 印出一行 `Effective config: ...`，列出實際啟用的 toolsets、唯讀狀態與 port，以及各自來自參數、環境變數或預設值。
+
 ### 4. 安裝 v2 skill
 
 若已經有同名 skill，請先備份。接著在 repository 根目錄執行：
