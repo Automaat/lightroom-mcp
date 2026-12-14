@@ -458,9 +458,43 @@ describe("HandlerKeywords.setKeywordSynonyms", function()
             remove_synonyms = { "OBSOLETE NAME", "never there" },
         })
 
-        assert.are.same({ "Pine Bunting", "Emberiza leucocephalos" }, r.synonyms)
+        assert.are.same({ "Emberiza leucocephalos", "Pine Bunting" }, r.synonyms)
         assert.are.same({ "Pine Bunting", "obsolete name" }, r.previous_synonyms)
-        assert.are.same({ "Pine Bunting", "Emberiza leucocephalos" }, bunting:getSynonyms())
+        assert.are.same({ "Emberiza leucocephalos", "Pine Bunting" }, bunting:getSynonyms())
+    end)
+
+    it("applies an edit to the list as it is in the write gate, keeping a change made since the read", function()
+        local life, bunting = bird({ "Pine Bunting" })
+        local catalog, Handler = setup({ life })
+        local withWrite = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            bunting:setAttributes({ synonyms = { "Pine Bunting", "Added elsewhere" } })
+            return withWrite(...)
+        end
+
+        local r = Handler.setKeywordSynonyms({ keyword = "白头鹀", add_synonyms = { "Emberiza leucocephalos" } })
+
+        assert.are.same({ "Added elsewhere", "Emberiza leucocephalos", "Pine Bunting" }, r.synonyms)
+        assert.are.same({ "Added elsewhere", "Pine Bunting" }, r.previous_synonyms)
+    end)
+
+    it("reports an add/remove as applied when another edit lands before the read-back", function()
+        local life, bunting = bird({ "Pine Bunting" })
+        local catalog, Handler = setup({ life })
+        local withWrite = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            local result = withWrite(...)
+            local now = bunting:getSynonyms()
+            local more = { "Added elsewhere" }
+            for _, synonym in ipairs(now) do more[#more + 1] = synonym end
+            bunting:setAttributes({ synonyms = more })
+            return result
+        end
+
+        local r = Handler.setKeywordSynonyms({ keyword = "白头鹀", add_synonyms = { "Emberiza leucocephalos" } })
+
+        assert.is_true(r.success)
+        assert.are.same({ "Added elsewhere", "Emberiza leucocephalos", "Pine Bunting" }, r.synonyms)
     end)
 
     it("writes nothing when the synonyms would not change", function()

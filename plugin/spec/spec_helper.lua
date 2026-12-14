@@ -155,6 +155,8 @@ function M.fakeKeyword(name, opts)
             if attributes.synonyms ~= nil then
                 local stored = {}
                 for i, synonym in ipairs(attributes.synonyms) do stored[i] = synonym end
+                -- Lightroom stores synonyms sorted.
+                table.sort(stored)
                 opts.synonyms = stored
             end
             return true

@@ -354,7 +354,20 @@ function KeywordsHandler.setKeywordSynonyms(args)
     catalog:withReadAccessDo(function()
         stored = copyList(keyword:getSynonyms())
     end)
-    if not sameSynonyms(stored, wanted) then
+    -- An add/remove call checks only its own edits: another call may change
+    -- the same keyword between this write and the read-back.
+    local applied = sameSynonyms(stored, wanted)
+    if not replace then
+        local storedSet = foldedSet(stored)
+        applied = true
+        for _, synonym in ipairs(add or {}) do
+            if not storedSet[KeywordTree.fold(synonym)] then applied = false end
+        end
+        for _, synonym in ipairs(remove or {}) do
+            if storedSet[KeywordTree.fold(synonym)] then applied = false end
+        end
+    end
+    if not applied then
         error(string.format("Keyword '%s' stored synonyms [%s] instead of [%s]",
             path, table.concat(stored, ", "), table.concat(wanted, ", ")))
     end
