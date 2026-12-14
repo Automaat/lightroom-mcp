@@ -78,6 +78,7 @@ function actionTimeoutsMs(requestTimeoutMs: number): Record<string, number> {
     export_photo_metadata: longRunning,
     import_photos: longRunning,
     set_process_version: longRunning,
+    set_upright_guides: longRunning,
     set_lens_blur: longRunning,
     apply_denoise: longRunning,
     reset_develop_adjustments: longRunning,
