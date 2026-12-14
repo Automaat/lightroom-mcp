@@ -756,3 +756,61 @@ describe("HandlerExport.exportPhotoMetadata", function()
         assert.are.equal(0, catalog.getReadAccessCount())
     end)
 end)
+
+describe("HandlerExport.renderJpeg", function()
+    local deleted
+
+    local function load(renderOk)
+        deleted = {}
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return helper.fakeCatalog({}) end },
+            LrLogger = helper.defaultLrLogger(),
+            LrDate = { currentTime = function() return 1000 end },
+            LrTasks = { pcall = pcall },
+            LrFileUtils = {
+                createAllDirectories = function() end,
+                exists = function() return "directory" end,
+                readFile = function() return "JPEGDATA" end,
+                delete = function(path) deleted[#deleted + 1] = path end,
+            },
+            LrPathUtils = {
+                child = function(dir, name) return dir .. "/" .. name end,
+                getStandardFilePath = function() return "/tmp" end,
+            },
+            LrExportSession = function()
+                return {
+                    doExportOnCurrentTask = function() end,
+                    renditions = function()
+                        local done = false
+                        return function()
+                            if done then return nil end
+                            done = true
+                            return 1, { waitForRender = function()
+                                if renderOk() then return true, "/tmp/render/out.jpg" end
+                                return false, "disk full"
+                            end }
+                        end
+                    end,
+                }
+            end,
+        })
+        package.loaded.ExportPresets = nil
+        package.loaded.HandlerExport = nil
+        return require 'HandlerExport'
+    end
+
+    it("releases the export lock and removes its temp folder after a failed render", function()
+        local succeed = false
+        local Handler = load(function() return succeed end)
+        local photo = helper.fakePhoto({ id = "1" })
+
+        assert.has_error(function() Handler.renderJpeg(photo, 512) end, "Lightroom could not render the photo: disk full")
+        assert.are.equal(1, #deleted)
+        assert.truthy(deleted[1]:find("LightroomMCP-render-", 1, true))
+
+        succeed = true
+        assert.are.equal("JPEGDATA", Handler.renderJpeg(photo, 512))
+        assert.are.equal("/tmp/render/out.jpg", deleted[2])
+        assert.truthy(deleted[3]:find("LightroomMCP-render-", 1, true))
+    end)
+end)

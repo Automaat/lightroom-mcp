@@ -94,6 +94,16 @@ const MASK_ADJUSTMENT_PROPERTIES = {
   noise: maskAdjustmentSlider(-100, 100, "Noise reduction"),
 };
 
+const previewSaveTo = (what: string) => ({
+  type: "string",
+  minLength: 1,
+  description: `Absolute or ~/ folder, created if missing: ${what}; never overwrites`,
+});
+
+const DEVELOP_GROUPS = [
+  "basic", "toneCurve", "hsl", "lens", "lensProfile", "transform", "crop", "upright", "detail", "effects",
+] as const;
+
 const compactPoint = {
   type: "object",
   additionalProperties: false,
@@ -622,6 +632,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           items: { type: "string", enum: ["developSettings", "masks"] },
           description: "Optional sections per photo; omitted or empty adds none. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
         },
+        develop_groups: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string", enum: [...DEVELOP_GROUPS] },
+          description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders",
+        },
       },
     },
   },
@@ -640,7 +656,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
         size: {
-          description: "Minimum longest edge: cull requests 512 (about 900px on the tested raw), detail requests 1024 (about 1800px); numeric 64-2048, default 512. Lightroom returns its smallest cached preview meeting the edge, often larger. Over 3.5 MB or 2000px retries smaller. cull is for culling (about 650 tokens), detail for inspecting details (about 2.5k tokens): earlier Claude estimates, varying by image/model and repeated each turn in history.",
+          description: "Minimum longest edge: cull requests 512 (about 900px on the tested raw), detail requests 1024 (about 1800px); numeric 64-2048, default 512. Lightroom returns its smallest cached preview meeting the edge, often larger. Over 3.5 MB or 2000px retries smaller; fails if even 64 is over 3.5 MB or 8000px. cull is for culling (about 650 tokens), detail for inspecting details (about 2.5k tokens): earlier Claude estimates, varying by image/model and repeated each turn in history.",
           oneOf: [
             { type: "number", minimum: 64, maximum: 2048 },
             { type: "string", enum: Object.keys(PREVIEW_SIZES) },
@@ -658,6 +674,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           },
           required: ["x", "y", "width", "height"],
         },
+        render: {
+          type: "string",
+          enum: ["export"],
+          description: "export: render the current settings through an export (about 2 s; rendered_by export) instead of Lightroom's cached preview, which can fail or lag after a Develop change. Lightroom lists the export in the photo's History; refused for photos with AI masks",
+        },
+        save_to: previewSaveTo("returns the saved path instead of the image"),
       },
       required: ["photo_id"],
     },
@@ -679,6 +701,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description: "Between 1 and 20 IDs or paths, in image order",
         },
         size: { type: "number", minimum: 64, maximum: 2048, description: "Minimum longest edge (64–2048, default 256)" },
+        save_to: previewSaveTo("returns saved paths instead of images"),
       },
       required: ["photo_ids"],
     },

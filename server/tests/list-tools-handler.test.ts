@@ -227,6 +227,16 @@ describe('published schema compatibility', () => {
 });
 
 describe('listToolsHandler', () => {
+  it('leaves arguments that write files or History out of the read-only tool list', () => {
+    const properties = (name: string, readOnly: boolean) => Object.keys(
+      listToolsHandler(new Set(['core']), readOnly).tools.find(t => t.name === name)!.inputSchema.properties ?? {});
+    expect(properties('get_photo_preview', false)).toEqual(expect.arrayContaining(['render', 'save_to']));
+    expect(properties('get_photo_preview', true)).not.toEqual(expect.arrayContaining(['render']));
+    expect(properties('get_photo_preview', true)).not.toContain('save_to');
+    expect(properties('get_photo_previews', true)).not.toContain('save_to');
+    expect(properties('get_photo_preview', true)).toContain('photo_id');
+  });
+
   it('returns { tools: TOOL_DEFINITIONS }', () => {
     const result = listToolsHandler(new Set(['core', 'develop', 'masks']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);

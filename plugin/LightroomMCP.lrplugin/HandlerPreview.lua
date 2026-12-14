@@ -3,6 +3,7 @@ local LrDate = import 'LrDate'
 local LrStringUtils = import 'LrStringUtils'
 local LrTasks = import 'LrTasks'
 
+local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
 
@@ -23,6 +24,35 @@ local POLL_SECONDS = 0.05
 local MAX_BYTES = 3.5 * 1024 * 1024
 -- Claude rejects images over 2000px once a request holds more than 20 images.
 local MAX_EDGE = 2000
+-- and any image over 8000px.
+local MAX_RETURNED_EDGE = 8000
+-- requestJpegThumbnail answers with a cached preview. Right after a Develop
+-- change it can fail with "error loading thumb" for over 10 minutes, offer
+-- only a full-size preview or a smaller interim one (live on LrC 16.0.1).
+-- render = "export" renders the current settings through an export session
+-- instead (about 2 s on a 61 MP raw). Lightroom records every export in the
+-- photo's History, so this runs only when asked, never as a silent fallback.
+local EXPORT_RENDER_HINT = '; call again with render "export" for a fresh render through an export'
+    .. " (about 2 s; Lightroom lists it in the photo's History)"
+
+-- Exporting a photo with outdated AI masks opens Lightroom's "AI Updates
+-- Recommended" dialog, which blocks until dismissed.
+local function hasAiMasks(catalog, photo)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    return MaskState.summarize(settings).state ~= "none"
+end
+
+-- What to try when the cached preview cannot be used: an export render, unless
+-- the photo has AI masks, which refuse one.
+local function cachedPreviewHint(catalog, photo)
+    local checked, aiMasks = LrTasks.pcall(hasAiMasks, catalog, photo)
+    if checked and aiMasks then
+        return '; render "export" is refused for photos with AI masks, so call again once Lightroom has'
+            .. " rebuilt its standard preview"
+    end
+    return EXPORT_RENDER_HINT
+end
 
 -- Width and height from the first start-of-frame marker, or nil if the data
 -- is not a JPEG this can read. Lightroom does not report the size it chose.
@@ -47,7 +77,8 @@ end
 -- Returns a JPEG of the photo as Lightroom renders it (develop settings
 -- applied, so raw files work), base64-encoded for the JSON response. The
 -- server turns `image` into an MCP image block.
-local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
+-- offerExport: only get_photo_preview takes render, so only its errors name it.
+local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport)
     if not args.photo_id then
         error("photo_id is required")
     end
@@ -59,6 +90,9 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
         error(string.format("size must be a number between %d and %d", MIN_SIZE, MAX_SIZE))
     end
     size = math.floor(size)
+    if args.render ~= nil and args.render ~= "export" then
+        error('render must be "export"')
+    end
 
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.resolveOne(catalog, args.photo_id)
@@ -94,22 +128,59 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
         return data
     end
 
+    local function hint()
+        return offerExport and cachedPreviewHint(catalog, photo) or ""
+    end
     local function tooBig(data)
         if #data > byteLimit then return true end
         local w, h = jpegDimensions(data)
         return w ~= nil and math.max(w, h) > MAX_EDGE
     end
 
-    -- A smaller request makes Lightroom fall back to a smaller cached preview.
     local edge = size
-    local jpeg = render(edge)
-    while tooBig(jpeg) and edge > MIN_SIZE do
-        edge = math.max(MIN_SIZE, math.floor(edge / 2))
-        jpeg = render(edge)
+    local jpeg, renderedBy
+    if args.render == "export" then
+        local format
+        catalog:withReadAccessDo(function() format = photo:getRawMetadata('fileFormat') end)
+        -- An export of a video would read the whole file into memory.
+        if format == 'VIDEO' then error('render "export" is refused for videos', 0) end
+        local checked, aiMasks = LrTasks.pcall(hasAiMasks, catalog, photo)
+        if not checked then error("Could not read the photo's masks: " .. tostring(aiMasks), 0) end
+        if aiMasks then
+            error('render "export" is refused for photos with AI masks: exporting one with outdated AI'
+                .. " settings opens Lightroom's AI Updates dialog, which blocks until dismissed", 0)
+        end
+        jpeg = require('HandlerExport').renderJpeg(photo, math.min(size, MAX_EDGE))
+        renderedBy = "export"
+    else
+        local rendered, data = LrTasks.pcall(render, edge)
+        if not rendered then
+            -- Only where an export is known to help; an offline original cannot be exported.
+            local message = tostring(data)
+            if message:find("error loading thumb", 1, true) then
+                message = message .. hint()
+            end
+            error(message, 0)
+        end
+        jpeg = data
+        -- A smaller request makes Lightroom fall back to a smaller cached preview,
+        -- though not at every step: one cached size can answer several requests.
+        while tooBig(jpeg) and edge > MIN_SIZE do
+            edge = math.max(MIN_SIZE, math.floor(edge / 2))
+            jpeg = render(edge)
+        end
+        -- Right after a Develop change Lightroom can offer only the full-size
+        -- preview, 9504x6336 at 3.1 MB on a 61 MP raw (live on LrC 16.0.1):
+        -- under the byte limit, but over the 8000 px Claude accepts at all.
+        local width, height = jpegDimensions(jpeg)
+        if width ~= nil and math.max(width, height) > MAX_RETURNED_EDGE then
+            error(string.format("Lightroom has only a %dx%d preview of this photo right now, over %d px even at size %d",
+                width, height, MAX_RETURNED_EDGE, MIN_SIZE) .. hint(), 0)
+        end
     end
     if #jpeg > byteLimit then
         error(string.format("Preview is %d bytes, over the %d byte limit even at size %d",
-            #jpeg, byteLimit, MIN_SIZE))
+            #jpeg, byteLimit, MIN_SIZE) .. (renderedBy and "" or hint()), 0)
     end
 
     local width, height = jpegDimensions(jpeg)
@@ -121,6 +192,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
 
     return {
         photo_id = photo.localIdentifier,
+        rendered_by = renderedBy,
         requested_size = size,
         width = width,
         height = height,
@@ -133,7 +205,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
 end
 
 function PreviewHandler.getPhotoPreview(args)
-    return renderPreview(args)
+    return renderPreview(args, nil, nil, nil, true)
 end
 
 function PreviewHandler.getPhotoPreviews(args)
@@ -171,7 +243,7 @@ function PreviewHandler.getPhotoStats(args)
     if type(args.photo_ids) ~= "table" or #args.photo_ids ~= 1 then
         error("The server requests one statistics preview at a time")
     end
-    return PreviewHandler.getPhotoPreview({ photo_id = args.photo_ids[1], size = DEFAULT_SIZE })
+    return renderPreview({ photo_id = args.photo_ids[1], size = DEFAULT_SIZE })
 end
 
 function PreviewHandler.findDuplicateGroups(args)
@@ -186,7 +258,7 @@ function PreviewHandler.findDuplicateGroups(args)
         captureTime = photo:getRawMetadata("dateTimeOriginal")
     end)
     if type(captureTime) ~= "number" then error("No raw capture time") end
-    local result = PreviewHandler.getPhotoPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
     result.capture_time = captureTime
     return result
 end
