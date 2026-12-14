@@ -985,7 +985,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerCollections.deleteCollectionSet",
     description:
-      "Delete a collection set; photos stay. Fails if it holds collections or sets unless delete_contents is true. Returns path, deleted_collections, deleted_sets.",
+      "Delete a collection set; photos stay. A set holding anything needs delete_contents. Returns path, deleted_collections, deleted_sets.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1111,6 +1111,34 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["keyword", "new_name"],
+    },
+  },
+  {
+    name: "set_keyword_synonyms",
+    toolset: "core",
+    title: "Set keyword synonyms",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerKeywords.setKeywordSynonyms",
+    description:
+      "Replace a keyword's synonyms (synonyms; [] clears) or edit them (add_synonyms/remove_synonyms, ignoring case). Returns synonyms read back, previous_synonyms.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        keyword: {
+          type: "string",
+          minLength: 1,
+          description: "Keyword from list_keywords: a unique plain name or a 'Parent|Child' path",
+        },
+        synonyms: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" }, description: "New full list" },
+        add_synonyms: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" } },
+        remove_synonyms: { type: "array", minItems: 1, maxItems: 100, items: { type: "string", minLength: 1, pattern: "^[^,]*$" } },
+      },
+      required: ["keyword"],
+      oneOf: [
+        { required: ["synonyms"], not: { anyOf: [{ required: ["add_synonyms"] }, { required: ["remove_synonyms"] }] } },
+        { not: { required: ["synonyms"] }, anyOf: [{ required: ["add_synonyms"] }, { required: ["remove_synonyms"] }] },
+      ],
     },
   },
   {
