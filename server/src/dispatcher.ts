@@ -254,6 +254,28 @@ export class Dispatcher {
     return this.lingering.size;
   }
 
+  /** Actions of requests still awaiting a reply, pings excluded. */
+  pendingActions(): string[] {
+    const actions: string[] = [];
+    for (const p of this.pending.values()) {
+      if (p.action !== "ping") actions.push(p.action);
+    }
+    return actions;
+  }
+
+  /**
+   * The most recent request that timed out and has not been answered: the
+   * plug-in may still be running it.
+   */
+  latestTimedOut(): { action: string; timedOutAt: number } | undefined {
+    this.oldestLingering(() => false);
+    let latest: LingeringRequest | undefined;
+    for (const entry of this.lingering.values()) {
+      if (!latest || entry.timedOutAt > latest.timedOutAt) latest = entry;
+    }
+    return latest && { action: latest.action, timedOutAt: latest.timedOutAt };
+  }
+
   rejectPending(reason: string): void {
     // Called when the plug-in restarted or the connection dropped: nothing it
     // was still working on will answer now.

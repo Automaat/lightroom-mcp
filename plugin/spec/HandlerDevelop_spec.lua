@@ -82,6 +82,7 @@ local function setup(opts)
     package.loaded.GuardedMaskWrite = opts.guardedMaskWrite or { preflight = function() end }
     package.loaded.HandlerDevelop = nil
     package.loaded.DevelopSession = nil
+    package.loaded.CatalogWrite = nil
     return catalog, require 'HandlerDevelop', {
         pluginPresets = pluginPresets,
         files = files,
@@ -456,6 +457,79 @@ describe("HandlerDevelop.createDevelopPreset", function()
             })
         end, "Source photo has no develop setting: Contrast2012")
     end)
+
+    it("creates a checkpoint from values without reading a photo", function()
+        local catalog, Handler, state = setup({ photos = {} })
+        catalog.withReadAccessDo = function() error("values must not open the read gate") end
+
+        local r = Handler.createDevelopPreset({
+            preset_name = "Computed v1",
+            values = {
+                Temperature = 5200, Exposure2012 = -0.35, WhiteBalance = "Custom",
+                ToneCurvePV2012 = { 0, 0, 128, 140, 255, 255 },
+            },
+        })
+
+        assert.is_true(r.success)
+        assert.is_false(r.visible_in_develop)
+        assert.are.equal("plugin", r.scope)
+        assert.are.same({
+            Temperature = 5200, Exposure2012 = -0.35, WhiteBalance = "Custom",
+            ToneCurvePV2012 = { 0, 0, 128, 140, 255, 255 },
+        }, state.pluginPresets[1]:getSetting())
+    end)
+
+    it("adds Custom white balance to incremental values, as set_develop_settings does", function()
+        local _, Handler, state = setup({ photos = {} })
+
+        Handler.createDevelopPreset({ preset_name = "Warm v2", values = { IncrementalTemperature = 9 } })
+
+        assert.are.same({ IncrementalTemperature = 9, WhiteBalance = "Custom" },
+            state.pluginPresets[1]:getSetting())
+    end)
+
+    it("validates values with the set_develop_settings rules before creating anything", function()
+        local _, Handler, state = setup({ photos = {} })
+        local cases = {
+            { values = { Bogus = 1 }, err = "Unsupported develop setting key: Bogus" },
+            { values = { Exposure2012 = 6 }, err = "Develop setting Exposure2012 must be a number from -5 to 5, got 6" },
+            { values = { WhiteBalance = "Moonlight" }, err = "Invalid value for develop setting WhiteBalance: Moonlight" },
+            { values = { CropLeft = 0.6, CropRight = 0.4 }, err = "CropLeft must be less than CropRight" },
+            { values = { ToneCurvePV2012 = { 0, 0, 255 } },
+                err = "ToneCurvePV2012 must contain 2 to 32 input/output pairs" },
+            { values = {}, err = "values is required" },
+            { values = "Exposure2012", err = "values is required" },
+        }
+        for _, case in ipairs(cases) do
+            assert.has_error(function()
+                Handler.createDevelopPreset({ preset_name = "Bad v1", values = case.values })
+            end, case.err)
+        end
+        assert.are.equal(0, #state.pluginPresets)
+    end)
+
+    it("refuses values combined with a source photo or key list", function()
+        local photo = helper.fakePhoto({ id = "7", path = "/raw/source.nef", developSettings = { Contrast2012 = 12 } })
+        local _, Handler, state = setup({ photos = { photo } })
+
+        for _, args in ipairs({
+            { photo_id = "7", preset_name = "Mixed v1", values = { Contrast2012 = 5 } },
+            { settings = { "Contrast2012" }, preset_name = "Mixed v1", values = { Contrast2012 = 5 } },
+        }) do
+            assert.has_error(function() Handler.createDevelopPreset(args) end,
+                "Provide photo_id and settings, or values, not both")
+        end
+        assert.are.equal(0, #state.pluginPresets)
+    end)
+
+    it("refuses a duplicate name built from values", function()
+        local _, Handler, state = setup({ photos = {}, pluginPresets = { fakePreset("Existing") } })
+
+        assert.has_error(function()
+            Handler.createDevelopPreset({ preset_name = "Existing", values = { Contrast2012 = 5 } })
+        end, "Plugin preset already exists; use a versioned preset_name")
+        assert.are.equal(1, #state.pluginPresets)
+    end)
 end)
 
 describe("HandlerDevelop.exportDevelopPreset", function()
@@ -641,7 +715,7 @@ describe("HandlerDevelop.applyDevelopPreset", function()
 
         assert.are.equal(0, r.applied)
         assert.are.equal(0, r.ai_updated)
-        assert.are.equal(1, catalog.getWriteAccessCount())
+        assert.are.equal(0, catalog.getWriteAccessCount())
     end)
 
     it("errors on unknown preset", function()
@@ -661,6 +735,164 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         assert.has_error(function() Handler.applyDevelopPreset({ photo_ids = {}, preset_name = "X" }) end)
         assert.has_error(function() Handler.applyDevelopPreset({ photo_ids = { "" }, preset_name = "X" }) end)
         assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+end)
+
+describe("HandlerDevelop chunked preset and copy batches", function()
+    local function photos(count, opts)
+        local list = {}
+        for i = 1, count do
+            list[i] = helper.fakePhoto({ id = tostring(i), path = "/" .. i .. ".jpg", aiUpdate = opts and opts.aiUpdate })
+        end
+        return list
+    end
+
+    local function ids(count)
+        local list = {}
+        for i = 1, count do list[i] = tostring(i) end
+        return list
+    end
+
+    -- Records every progress report and whether it came from inside a write
+    -- transaction; cancels once `cancelAfter` reports have been sent.
+    local function fakeContext(cancelAfter)
+        local context = { reports = {}, reportedInsideWrite = false }
+        function context:isCanceled()
+            return cancelAfter ~= nil and #self.reports >= cancelAfter
+        end
+        function context:report(progress, total, message)
+            if helper.insideWriteGate then self.reportedInsideWrite = true end
+            self.reports[#self.reports + 1] = { progress = progress, total = total, message = message }
+        end
+        return context
+    end
+
+    local function presetSetup(list, settings)
+        local preset = fakePreset("Subject", { settings = settings })
+        local catalog, Handler = setup({ photos = list, folders = { fakeFolder("User", { preset }) } })
+        return catalog, Handler, preset
+    end
+
+    it("applies a preset 10 photos per write transaction and reports progress between them", function()
+        local list = photos(25)
+        local catalog, Handler, preset = presetSetup(list, {})
+        local context = fakeContext()
+
+        local r = Handler.applyDevelopPreset({ photo_ids = ids(25), preset_name = "Subject" }, context)
+
+        assert.is_true(r.success)
+        assert.is_true(r.complete)
+        assert.is_nil(r.remaining_ids)
+        assert.are.equal(25, r.applied)
+        assert.are.equal(3, catalog.getWriteAccessCount())
+        assert.are.same({ 10, 20, 25 }, { context.reports[1].progress, context.reports[2].progress,
+            context.reports[3].progress })
+        assert.are.equal(25, context.reports[3].total)
+        assert.is_false(context.reportedInsideWrite)
+        for _, photo in ipairs(list) do
+            assert.are.equal(preset, photo:getRawMetadata("__appliedPreset"))
+        end
+    end)
+
+    it("counts the AI mask pass in progress and recomputes 10 photos per write transaction", function()
+        local list = photos(12, { aiUpdate = "ok" })
+        local catalog, Handler = presetSetup(list, AI_MASK_SETTINGS)
+        local context = fakeContext()
+
+        local r = Handler.applyDevelopPreset({ photo_ids = ids(12), preset_name = "Subject" }, context)
+
+        assert.are.equal(12, r.ai_updated)
+        assert.are.equal(4, catalog.getWriteAccessCount())
+        local progress = {}
+        for i, report in ipairs(context.reports) do
+            progress[i] = report.progress
+            assert.are.equal(24, report.total)
+        end
+        assert.are.same({ 10, 12, 22, 24 }, progress)
+        assert.is_truthy(context.reports[4].message:find("Update AI Settings", 1, true))
+        assert.is_false(context.reportedInsideWrite)
+    end)
+
+    it("stops at a chunk boundary on cancel, skips the AI pass and returns the remaining ids", function()
+        local list = photos(25, { aiUpdate = "ok" })
+        local catalog, Handler = presetSetup(list, AI_MASK_SETTINGS)
+        local photoIds = ids(25)
+        photoIds[#photoIds + 1] = "ghost"
+
+        local r = Handler.applyDevelopPreset({ photo_ids = photoIds, preset_name = "Subject" }, fakeContext(1))
+
+        assert.is_false(r.success)
+        assert.is_false(r.complete)
+        assert.are.equal(10, r.applied)
+        assert.are.same({ "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+            "21", "22", "23", "24", "25" }, r.remaining_ids)
+        assert.are.same({ "ghost" }, r.missing)
+        assert.are.equal(0, r.ai_updated)
+        assert.are.equal(1, catalog.getWriteAccessCount())
+        for i, photo in ipairs(list) do
+            assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+            assert.are.equal(i <= 10, photo:getRawMetadata("__appliedPreset") ~= nil)
+        end
+        assert.is_truthy(r.message:find("Cancelled after 10 of 25 photos", 1, true))
+        assert.is_truthy(r.message:find("AI masks were not recomputed", 1, true))
+        assert.is_truthy(r.message:find("stacks their masks", 1, true))
+    end)
+
+    it("skips the AI pass when the cancel arrives after the last chunk", function()
+        local list = photos(5, { aiUpdate = "ok" })
+        local _, Handler = presetSetup(list, AI_MASK_SETTINGS)
+
+        local r = Handler.applyDevelopPreset({ photo_ids = ids(5), preset_name = "Subject" }, fakeContext(1))
+
+        assert.is_false(r.complete)
+        assert.are.equal(5, r.applied)
+        assert.are.same({}, r.remaining_ids)
+        assert.are.equal(0, r.ai_updated)
+        assert.is_nil(list[1]:getRawMetadata("__aiUpdateCalls"))
+    end)
+
+    it("writes nothing when cancelled before the first chunk", function()
+        local list = photos(3)
+        local catalog, Handler = presetSetup(list, {})
+
+        local r = Handler.applyDevelopPreset({ photo_ids = ids(3), preset_name = "Subject" }, fakeContext(0))
+
+        assert.is_false(r.complete)
+        assert.are.equal(0, r.applied)
+        assert.are.same({ "1", "2", "3" }, r.remaining_ids)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        assert.is_nil(r.message:find("stacks", 1, true))
+    end)
+
+    it("says how many photos were written and that AI masks were not recomputed when a chunk fails", function()
+        local list = photos(15, { aiUpdate = "ok" })
+        list[12].applyDevelopPreset = function() error("preset refused", 0) end
+        local _, Handler = presetSetup(list, AI_MASK_SETTINGS)
+
+        local ok, err = pcall(Handler.applyDevelopPreset, { photo_ids = ids(15), preset_name = "Subject" }, fakeContext())
+
+        assert.is_false(ok)
+        assert.is_truthy(err:find("preset refused", 1, true))
+        assert.is_truthy(err:find("10 of 15 items were already written", 1, true))
+        assert.is_truthy(err:find("AI masks were not recomputed", 1, true))
+        assert.is_nil(list[1]:getRawMetadata("__aiUpdateCalls"))
+    end)
+
+    it("chunks and cancels copy_develop_settings the same way", function()
+        local source = helper.fakePhoto({ id = "100", developSettings = { Exposure2012 = 1 } })
+        local list = photos(15)
+        list[#list + 1] = source
+        local catalog, Handler = setup({ photos = list })
+
+        local r = Handler.copyDevelopSettings({ source_id = "100", target_ids = ids(15) }, fakeContext(1))
+
+        assert.is_false(r.success)
+        assert.is_false(r.complete)
+        assert.are.equal(10, r.copied)
+        assert.are.same({ "11", "12", "13", "14", "15" }, r.remaining_ids)
+        assert.are.equal(1, catalog.getWriteAccessCount())
+        assert.is_nil(list[11]:getRawMetadata("__appliedSettings"))
+        assert.is_truthy(r.message:find("Cancelled after 10 of 15 photos", 1, true))
     end)
 end)
 

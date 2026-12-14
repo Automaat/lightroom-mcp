@@ -13,10 +13,12 @@ local JSON = require 'JSON'
 local HandlerSearch = require 'HandlerSearch'
 local HandlerCollections = require 'HandlerCollections'
 local HandlerFolders = require 'HandlerFolders'
+local HandlerCatalog = require 'HandlerCatalog'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
 local HandlerLensBlur = require 'HandlerLensBlur'
+local HandlerDevelopRange = require 'HandlerDevelopRange'
 local HandlerAiMetadata = require 'HandlerAiMetadata'
 local HandlerOrganization = require 'HandlerOrganization'
 local HandlerUndo = require 'HandlerUndo'
@@ -212,6 +214,7 @@ local DISPATCH = {
     -- separate heartbeat bookkeeping needed. See STALE_RECONNECT_SECONDS.
     ping = function(_params) return { pong = true } end,
     search_photos = HandlerSearch.searchPhotos,
+    get_catalog_info = HandlerCatalog.getCatalogInfo,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
     list_collections = HandlerCollections.listCollections,
@@ -224,6 +227,7 @@ local DISPATCH = {
     delete_collection_set = HandlerCollections.deleteCollectionSet,
     get_lens_blur = HandlerLensBlur.get,
     set_lens_blur = HandlerLensBlur.set,
+    get_develop_range = HandlerDevelopRange.get,
     get_photo_metadata = HandlerMetadata.getPhotoMetadata,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
@@ -376,6 +380,7 @@ local activeRequests = {}
 local LONG_ACTIONS = {
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     create_mask_batch = true, reset_develop_adjustments = true,
+    apply_develop_preset = true, copy_develop_settings = true,
 }
 -- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
 -- context so a call the server gave up on stops at the next chunk instead of

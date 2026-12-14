@@ -514,6 +514,65 @@ export const developSettingKeysValidationSchema = {
   items: { type: "string", enum: [...DEVELOP_SETTING_KEYS] },
 };
 
+// Export dialog settings accepted by export_photos.settings, spelled as in an
+// .lrtemplate file (no LR_ prefix). Must match ExportSettings.lua; a Jest test
+// compares the two lists. Every value is also type-checked in the plug-in.
+const exportBoolean = { type: "boolean" };
+const exportText = { type: "string", minLength: 1, pattern: "^[^\\u0000-\\u001f]*$" };
+const exportPositive = { type: "number", exclusiveMinimum: 0 };
+const exportTextOf = (...values: string[]) => ({ type: "string", enum: values });
+export const EXPORT_SETTINGS: Record<string, object> = {
+  format: exportTextOf("JPEG", "PNG", "TIFF", "PSD", "DNG", "ORIGINAL"),
+  jpeg_quality: { type: "number", minimum: 0, maximum: 1 },
+  jpeg_useLimitSize: exportBoolean,
+  jpeg_limitSize: { type: "integer", minimum: 1 },
+  export_colorSpace: exportText,
+  export_bitDepth: { type: "integer", enum: [8, 16] },
+  tiff_compressionMethod: exportTextOf("compressionMethod_None", "compressionMethod_LZW", "compressionMethod_ZIP"),
+  tiff_preserveTransparency: exportBoolean,
+  DNG_compatibility: { type: "integer", minimum: 0 },
+  DNG_conversionMethod: exportText,
+  DNG_previewSize: exportTextOf("none", "medium", "large"),
+  DNG_embedCache: exportBoolean,
+  DNG_embedRAW: exportBoolean,
+  DNG_lossyCompression: exportBoolean,
+  DNG_compressed: exportBoolean,
+  includeVideoFiles: exportBoolean,
+  size_doConstrain: exportBoolean,
+  size_doNotEnlarge: exportBoolean,
+  size_resizeType: exportTextOf("wh", "dimensions", "longEdge", "shortEdge", "megapixels", "percentage"),
+  size_maxWidth: exportPositive,
+  size_maxHeight: exportPositive,
+  size_units: exportTextOf("pixels", "inch", "cm"),
+  size_megapixels: exportPositive,
+  size_percentage: exportPositive,
+  size_resolution: exportPositive,
+  size_resolutionUnits: exportTextOf("inch", "cm"),
+  outputSharpeningOn: exportBoolean,
+  outputSharpeningMedia: exportTextOf("screen", "matte", "glossy"),
+  outputSharpeningLevel: { type: "integer", enum: [1, 2, 3] },
+  embeddedMetadataOption: exportText,
+  metadata_keywordOptions: exportText,
+  removeLocationMetadata: exportBoolean,
+  removeFaceMetadata: exportBoolean,
+  includeFaceTagsAsKeywords: exportBoolean,
+  includeFaceTagsInIptc: exportBoolean,
+  renamingTokensOn: exportBoolean,
+  tokens: exportText,
+  tokenCustomString: { type: "string", pattern: "^[^\\u0000-\\u001f]*$" },
+  initialSequenceNumber: { type: "integer", minimum: 0 },
+  extensionCase: exportTextOf("lowercase", "uppercase"),
+  useWatermark: exportBoolean,
+  watermarking_id: exportText,
+};
+
+export const exportSettingsValidationSchema = {
+  type: "object",
+  properties: EXPORT_SETTINGS,
+  additionalProperties: false,
+  minProperties: 1,
+};
+
 const presetSelectorProperties = {
   preset_name: { type: "string", minLength: 1, description: "Develop preset name" },
   preset_uuid: { type: "string", minLength: 1, description: "Develop preset UUID (preferred)" },
@@ -599,7 +658,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerStyleSummary.summarize",
     description:
-      "Summarize numeric Develop settings by camera model and ISO (1-400, 401-1600, 1601-6400, 6401+, unknown). Select rating >= min_rating (default 4; 0=all); exported_only requires raw isExported true. Reads at most max_photos settings (default/max 200); export filtering batches flags for all rating matches. Returns count and SDK-key median/min/max per group, scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint, nonfinite/nonnumeric/all-zero settings. Alphabetical keys fill 6000 characters/group; settings_omitted counts size exclusions. Read-only.",
+      "Summarize numeric Develop settings of photos rated at least min_rating, grouped by camera model and ISO band (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count and per-key median/min/max (SDK names) per group, plus scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint and nonfinite, nonnumeric or all-zero settings. Keys fill up to 6000 characters per group alphabetically; settings_omitted counts the rest. Read-only.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -617,7 +676,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMetadata.getPhotoMetadata",
     description:
-      "Read 1-100 photos: keywords/nested keywordPaths, EXIF, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/stateProvince/country/isoCountryCode, copyright, accessibility alt_text/extended_description (LrC 13.2+, omitted empty/unsupported), and optional developSettings or masks. IDs are catalog local. isVirtualCopy marks copies; optional virtualCopy contains masterPhotoId or master copyIds. Optional folder stack contains position (top=1), isCollapsed, topPhotoId and ordered memberIds. developSettings is absent by default; request sections: [\"developSettings\"] to read it. Empty sections omits it. developSettings covers every set_develop_settings key: basic/tone/parametric curves use camelCase; hsl/lens/transform/crop/detail/effects/parametricSplits/extended use SDK names; read-only upright (guides, guidedCorrection) and crop use the unrotated frame; empty groups are omitted.",
+      "Read 1-100 photos: keywords and nested keywordPaths, EXIF, title/caption/headline, GPS, IPTC location, copyright, and alt_text/extended_description (LrC 13.2+, omitted when empty or unsupported). IDs are catalog local. isVirtualCopy marks copies; virtualCopy gives masterPhotoId or the master's copyIds. stack, for a photo in a folder stack, gives position (top=1), isCollapsed, topPhotoId and ordered memberIds. developSettings and masks are read only on request. developSettings covers every set_develop_settings key: basic and tone curve groups in camelCase, the others in SDK names; read-only upright (guides, guidedCorrection) and crop use the unrotated frame; empty groups are omitted.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -713,7 +772,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.findDuplicateGroups",
     description:
-      "Group near-duplicates/bursts from up to 100 IDs/paths using 64-bit dHash of current JPEG previews (minimum edge 64) and raw capture time. Every pair must meet inclusive time_window_seconds (default 5) and max_hamming_distance (default 10). Input-order groups omit singletons and repeated photos; IDs are resolved. Approximate similarity does not rank frames. photos gives raw capture_time in Lightroom seconds (second precision, no timezone normalization). No hash cache or catalog changes. At 25 s returns partial groups, complete=false, remaining_ids; preview/missing-time failures are unprocessed with reasons. Retry remaining IDs with originals to grow groups.",
+      "Group near-duplicates and bursts among up to 100 photos by 64-bit dHash of current JPEG previews and raw capture time; every pair in a group must meet both thresholds (inclusive). Groups keep input order and omit singletons and repeated photos. Similarity is approximate and does not rank frames. photos gives raw capture_time in Lightroom seconds (no timezone normalization). Nothing is cached or changed. At 25 s returns partial groups, complete=false and remaining_ids; photos without a preview or capture time are unprocessed with reasons. Retry remaining IDs with the originals to grow groups.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -876,6 +935,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: { photo_ids: photoIdArray("Array of photo IDs or file paths") },
       required: ["photo_ids"],
     },
+  },
+  {
+    name: "get_catalog_info",
+    toolset: "core",
+    title: "Get catalog info",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerCatalog.getCatalogInfo",
+    description: "Return the open catalog's path and name and the Lightroom version.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "list_folders",
@@ -1316,7 +1384,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerImport.importPhotos",
     description:
-      "Import a photo or a folder recursively. A JPEG with a non-DNG raw file of exactly the same name (only the extension's case may differ) stays the raw's sidecar: folders leave it out and report skipped_sidecar_jpegs; importing that JPEG alone fails and names the raw. Lightroom makes no sidecar for other JPEGs, so they import as their own photos. Files already in the catalog are left unchanged and counted in already_in_catalog. A file whose folder differs only in case from another catalog folder (possible on a case-sensitive volume) fails, because Lightroom would file it under that other folder. A file whose name differs only in case from a catalog photo in the same folder fails too, because Lightroom keeps file names case-insensitively and cannot hold both; on a case-insensitive volume it is the same file and counts in already_in_catalog. Lightroom and Photos library packages are skipped. Returns success, imported/skipped counts, failed per file, added_to_collection, skipped_by_extension, skipped_sidecar_jpegs, skipped_package_files, already_in_catalog, complete and remaining_paths. Only unsupported-extension notes remain in message.",
+      "Import a photo or a folder recursively. A JPEG next to a non-DNG raw of the same name (extension case aside) stays the raw's sidecar: folder imports skip it (skipped_sidecar_jpegs) and importing it alone fails, naming the raw; other JPEGs import as their own photos. Files already in the catalog stay unchanged (already_in_catalog). On a case-sensitive volume, a file fails when its folder or name differs only in case from a catalog folder or a photo in the same folder, since Lightroom matches names case-insensitively; on a case-insensitive volume it is the same file (already_in_catalog). Lightroom and Photos library packages are skipped. Returns imported/skipped counts, failed per file, added_to_collection, the skipped_* lists, already_in_catalog, complete and remaining_paths; message keeps only unsupported-extension notes.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1385,6 +1453,19 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             "What to do when the destination already holds a file with that name (default rename). Lightroom never prompts.",
           enum: ["rename", "overwrite", "skip"],
         },
+        photos_per_session: {
+          type: "integer",
+          minimum: 1,
+          maximum: 50,
+          description: "Photos per export session (default 1); more is faster, but cancel waits for the session",
+        },
+        // Published with key names only; validate-args checks each value.
+        settings: {
+          type: "object",
+          propertyNames: { enum: Object.keys(EXPORT_SETTINGS) },
+          description:
+            "Export-dialog values over the preset or defaults, keyed as in .lrtemplate files without LR_ (as list_export_presets include_settings shows). jpeg_quality is 0-1. Not with format/quality/width/height for the same setting.",
+        },
       },
       required: ["photo_ids"],
       anyOf: [{ required: ["destination"] }, { required: ["export_preset"] }],
@@ -1407,6 +1488,10 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minLength: 1,
           pattern: "\\S",
           description: "Only this folder",
+        },
+        include_settings: {
+          type: "boolean",
+          description: "Add each usable preset's values that export_photos settings accepts",
         },
       },
     },
@@ -1490,12 +1575,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerDevelop.createDevelopPreset",
     description:
-      "Capture selected settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Returns success, preset identity/file, visible_in_develop:false and a checkpoint note.",
+      "Capture listed settings from photo_id, or values, as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Returns success, preset identity/file, visible_in_develop:false and a checkpoint note.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_id: photoIdSchema("Source photo ID or file path"),
+        photo_id: photoIdSchema("Source photo ID or file path; requires settings"),
         preset_name: {
           type: "string",
           minLength: 1,
@@ -1509,8 +1594,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           uniqueItems: true,
           description: "Explicit SDK setting keys from set_develop_settings to capture from the source photo",
         },
+        values: {
+          type: "object",
+          minProperties: 1,
+          description: "Instead of photo_id/settings: key/value pairs validated like set_develop_settings settings",
+        },
       },
-      required: ["photo_id", "preset_name", "settings"],
+      required: ["preset_name"],
     },
   },
   {
@@ -1548,7 +1638,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyDevelopPreset",
     description:
-      "Apply an exact Develop preset; provide preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. AI masks recompute per target on LrC 13.3+; earlier versions or non-AI presets apply normally. message holds AI warnings only.",
+      "Apply an exact Develop preset; provide preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. AI masks recompute per target on LrC 13.3+; earlier versions or non-AI presets apply normally. Cancel stops between 10-photo writes and skips AI recompute (complete false, remaining_ids); reapplying stacks masks.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1578,7 +1668,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.copyDevelopSettings",
     description:
-      "Copy Develop settings; omitted settings includes AI masks. LrC 13.3+ recomputes each AI mask per target; earlier versions and non-AI copies behave normally. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and AI warning message only.",
+      "Copy Develop settings; omitted settings includes AI masks. LrC 13.3+ recomputes each AI mask per target; earlier versions and non-AI copies behave normally. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and AI/cancel warning message. Cancel stops between 10-photo writes and skips AI recompute (complete false, remaining_ids).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1706,6 +1796,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_develop_range",
+    toolset: "develop",
+    title: "Get develop slider ranges",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelopRange.get",
+    description: "Read min/max/value of 1-50 Develop sliders on one photo; ranges differ raw vs non-raw. Returns ranges in request order, {name, error} for unknown names. Opens Develop.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        names: {
+          type: "array",
+          items: { type: "string", pattern: "^\\S+$" },
+          minItems: 1,
+          maxItems: 50,
+          uniqueItems: true,
+          description: "LrDevelopController names, e.g. Temperature, Tint, Exposure2012; a rejected *2012 name is retried without the suffix (parameter names the one read)",
+        },
+      },
+      required: ["photo_id", "names"],
+    },
+  },
+  {
     name: "set_process_version",
     toolset: "develop",
     title: "Set process version",
@@ -1758,7 +1872,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerUpright.setGuides",
     description:
-      "Guided Upright from 2-4 guides on lines that should be vertical or horizontal (guide both edges of a direction to fix its convergence). Points 0-1, origin top-left, as displayed with no Transform (Upright off, sliders 0), crop or lens corrections: guides measured with a lens profile on show further from the centre (0.8% on a tested 35 mm lens). Replaces guides and, like Lightroom's Upright buttons, sets Vertical, Horizontal and Rotate to 0; opens Develop; restores the prior Upright and sliders on failure. items: many photos in one Develop session, continuing past failures; per-photo results, remaining_ids. Works with Lightroom behind other apps (window visible).",
+      "Guided Upright from 2-4 guides on lines that should be vertical or horizontal; guide both edges of a direction to fix its convergence. Points are 0-1 from the top-left, as displayed with no Transform (Upright off, sliders 0), crop or lens corrections; guides measured with a lens profile on sit further from the centre (0.8% on a tested 35 mm lens). Replaces guides and sets Vertical, Horizontal and Rotate to 0 like Lightroom's Upright buttons; opens Develop; restores the prior Upright and sliders on failure. items runs many photos in one Develop session past failures, with per-photo results and remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1895,7 +2009,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.resetDevelopAdjustments",
     description:
-      "Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); recover through Lightroom History. Opens each in Develop; shared restoration rules apply. Reads back crop, Upright, masks and tone; unchanged (after one retry) names what Lightroom kept and sets success false. Returns reset/unchanged/skipped/failed; missing/duplicates skipped. Stops near 240 s or cancellation with remaining_ids to retry.",
+      "Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); undo via History. Opens each in Develop; shared restoration rules apply. Verifies crop, Upright, masks and tone; unchanged (after one retry) names what Lightroom kept, success false. Returns reset/unchanged/skipped/failed; missing/duplicates skipped. Stops near 240 s or on cancel; see remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1989,7 +2103,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMasks.listMasks",
     description:
-      "List masks (Lightroom Classic 11+): id/name/hidden and tools with id/type/subtype/inverted. Range tools include stored luminance/depth min/max/falloffs or color x/y/l/a/b/amount; use these color rankings with create_range_mask. UI-created ranges appear only after Lightroom saves them to the catalog. No masks returns an empty list. Ids remain valid on that photo while masks stay unchanged. Shared Develop restoration rules apply.",
+      "List masks (Lightroom Classic 11+): id/name/hidden and tools with id/type/subtype/inverted. Range tools include stored luminance/depth min/max/falloffs or color x/y/l/a/b/amount; use these color rankings with create_range_mask. UI-created ranges appear only after Lightroom saves them to the catalog. No masks returns an empty list. Ids remain valid on that photo while masks stay unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2006,7 +2120,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerGradientMasks.createGradientMask",
     description:
-      "Place a linear or radial gradient (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default) or subtract. Intersect is unsupported. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape and stored geometry.",
+      "Place a linear or radial gradient (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Linear goes from full strength at start to zero at end. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape and stored geometry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2066,7 +2180,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerBrushMasks.createBrushMask",
     description:
-      "Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Each nonempty stroke has points; dabs fill consecutive points at most half a radius apart. radius defaults to 0.14; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow/density default to 1, feather to 100, erase to false; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
+      "Paint strokes into a new optionally named brush mask, or a new brush component of mask_id (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Dabs fill consecutive points at most half a radius apart; the soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Use radius: Lightroom's Size slider depends on Develop zoom. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2120,7 +2234,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerRangeMasks.createRangeMask",
     description:
-      "Create a luminance, color or depth range (LrC 15.6/16.0 only; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth (LrC 15.6) uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC and refuses the full 0..1 scene. Luminance/depth bands must be at least 0.01 wide; falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). Instead of color.sample, copy_sample_from takes mask_id, tool_id and optional photo_id: copies one color sample verbatim, preserving its displayed pin and amount unless color.amount overrides it. Other range types, unknown ids, a tool outside that mask or multiple samples fail unchanged. Cross-photo copies select similarly ranked pixels, which match colors only for identical pixel content; different photos can select different colors. Returns copied_from. amount is >0 to 1 (default 0.5), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default) or subtract; intersect is unsupported. invert selects outside the range. New masks start neutral. Returns mask_id, tool_id, type and stored range; verifies a rangeMask with the requested subtype.",
+      "Create a luminance, color or depth range (LrC 15.6/16.0 only; shared guarded-write and coordinate rules apply). Luminance and depth select min..max with falloff on each side, clipped at 0 and 1; bands must be at least 0.01 wide. Depth (LrC 15.6) needs a photo with device depth, such as an iPhone Portrait HEIC, and refuses the full 0..1 scene. Color takes exactly one sample: a second sample point is rejected because Lightroom crashes on it. l, a, b are Lightroom's per-photo rankings, not sRGB, and cannot be computed from RGB: the same color ranks differently in different photos, develop edits leave them unchanged, and selection follows them, not the pin. Read them with list_masks after Tools > Create New Mask > Color Range in Lightroom, or estimate (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from copies an existing color range's sample verbatim with its displayed pin and amount (color.amount overrides) and returns copied_from; other range types, unknown ids, a tool outside that mask or multiple samples fail unchanged. Across photos it selects similarly ranked pixels, so different photos can select different colors. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id, type and stored range.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2230,7 +2344,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskDelete.deleteMasks",
     description:
-      "Delete mask_ids, tool_ids or all=true on one photo_id (LrC 11+), or give only photo_ids to delete tool-less masks on up to 1000 photos (LrC 14+). Ids come from list_masks; unknown ids fail unchanged, and removing a last component removes its mask. Single-photo deletion opens Develop/Masking, verifies applied/saved deletion and restores the view; remaining ids can change, so list_masks again. Empty-mask deletion preserves module/selection without Develop. Returns deleted mask/tool ids and remaining count, or photos_changed, photos_checked and missing IDs.",
+      "Delete mask_ids, tool_ids or all=true on one photo_id (LrC 11+), or, with only photo_ids, delete tool-less masks on up to 1000 photos (LrC 14+). Unknown ids fail unchanged; removing a mask's last component removes the mask. Single-photo deletion opens Develop, verifies the saved deletion and can change remaining ids, so call list_masks again. Empty-mask deletion does not open Develop. Returns deleted ids and remaining count, or photos_changed, photos_checked and missing IDs.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2266,7 +2380,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskAdjustments.setMaskAdjustments",
     description:
-      "Change any subset of local SDK sliders on a mask_id from list_masks (Lightroom Classic 11+); other sliders stay unchanged. Schema lists slider names/ranges; Lightroom actual ranges win. Unknown mask or invalid value fails before writing. Shared slider read-back, save wait and Develop restoration rules apply. Returns values read back, changed sliders (from/to) and unchanged sliders.",
+      "Change any subset of local SDK sliders on a mask_id from list_masks (Lightroom Classic 11+); other sliders stay unchanged. An unknown mask or invalid value fails before writing. Returns values read back, changed sliders (from/to) and unchanged sliders.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2292,7 +2406,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskRead.getMask",
     description:
-      "Read local adjustments, tone curves and Point Color by mask_id from list_masks in one Develop session. kinds defaults to all; only requested kinds are read. Returns adjustments (SDK slider names), curves (main/red/green/blue flat input/output arrays), swatches (Lightroom order, indexed from 1), and per-kind unavailable fields. Unsupported or unreadable kinds appear in errors while supported kinds return; none readable fails. Minimum Lightroom Classic versions: adjustments 11, curves 12.3, Point Color 13.2. Unknown ids fail without reading values. Shared Develop restoration rules apply.",
+      "Read a mask's local adjustments, tone curves and Point Color swatches by mask_id from list_masks in one Develop session; only requested kinds are read. Adjustments use SDK slider names, curves are flat input/output arrays per channel, swatches are in Lightroom order from 1, and unavailable fields are listed per kind. Kinds this Lightroom cannot read appear in errors while the others return; none readable fails. Minimum Lightroom Classic: adjustments 11, curves 12.3, Point Color 13.2. Unknown ids fail without reading.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2318,7 +2432,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskInvert.invertMask",
     description:
-      "Invert by mask_id from list_masks (Lightroom Classic 11.4+). in_place flips only one component of a multi-component mask; result lists every tool/inverted flag. copy keeps the source and copies its local sliders onto an inverted duplicate; read-back mismatch removes the copy and fails. Returns mask_id and source_mask_id, with adjustments_copied counting slider writes in the Duplicate and Invert history step. Use returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged. Shared Develop restoration rules apply.",
+      "Invert mask_id from list_masks (Lightroom Classic 11.4+). in_place flips only one component of a multi-component mask and lists every tool's inverted flag. copy keeps the source and copies its local sliders onto an inverted duplicate; a read-back mismatch removes the copy and fails. Returns mask_id, source_mask_id and adjustments_copied (slider writes in the Duplicate and Invert history step). Use the returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2345,7 +2459,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskCreate.createMask",
     description:
-      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (15.6/16.0; shared guarded-write rules). Returns mask_id and mask or masks per part/category. Existing masks stay unchanged; missing parts remove all new masks. Shared restoration/history rules apply. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK. See type, parts, categories and adjustments for limits.",
+      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (15.6/16.0; shared guarded-write rules). Returns mask_id and mask, or masks per part/category. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2389,7 +2503,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskBatch.createMaskBatch",
     description:
-      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (Lightroom Classic 15.6/16.0 only; shared guarded-write rules apply). Opens the first photo in Develop; recomputes each later photo without opening Develop. Existing masks stay unchanged. Returns results with status created/failed/not_attempted, created boolean, mask_id or reason; counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: a \"No sky detected\" alert blocks Develop until OK is clicked, stops the batch and leaves the rest not_attempted; dismiss it and drop that photo before retrying. A later photo's \"Update AI Settings Errors\" alert holds the call until OK. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched. Exposure is -4 to 4.",
+      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (Lightroom Classic 15.6/16.0 only; shared guarded-write rules apply). Opens only the first photo in Develop; later photos are recomputed outside Develop. Existing masks stay unchanged. Returns per-photo status created/failed/not_attempted with mask_id or reason, counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: its \"No sky detected\" alert blocks Develop until OK is clicked and stops the batch, leaving the rest not_attempted; dismiss it and drop that photo before retrying. A later photo's \"Update AI Settings Errors\" alert holds the call until OK. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2420,7 +2534,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskCurves.setMaskCurves",
     description:
-      "Set local tone curves by mask_id from list_masks (Lightroom Classic 12.3+). curves takes any subset of main (RGB), red, green, blue; flat input/output arrays on 0..255, 2..32 integer pairs with strictly increasing inputs from 0 to 255. [0,0,255,255] is straight. Other channels stay unchanged. Shared curve read-back, rollback, save wait and Develop restoration rules apply. Unsupported versions fail naming the minimum version. Returns read-back curves, changed channels (from/to) and unchanged channels.",
+      "Set local tone curves by mask_id from list_masks (Lightroom Classic 12.3+) for any subset of main (RGB), red, green and blue. Each curve is 2 to 32 integer input/output pairs with inputs strictly increasing from 0 to 255; [0,0,255,255] is straight. Other channels stay unchanged. Unsupported versions fail naming the minimum version. Returns read-back curves, changed channels (from/to) and unchanged channels.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2445,7 +2559,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskPointColors.editMaskPointColors",
     description:
-      "Edit local Point Color swatches by mask_id from list_masks (Lightroom Classic 13.2+). Up to 8 swatches, indexed from 1 as in get_mask swatches. add requires swatch SrcHue (0..6), SrcSat/SrcLum (0..1); duplicate source color fails. Optional shift/scale/range fields and limits are in the schema. update needs index and changed swatch fields; delete needs index; clear removes all swatches. Preserves mask sliders and other/global settings. Read-back mismatch restores a swatch update. Restores previous mask and swatch after Develop. Unsupported versions fail naming the minimum version. Returns action, affected index, changed flag and resulting swatches.",
+      "Edit local Point Color swatches by mask_id from list_masks (Lightroom Classic 13.2+). Up to 8 swatches, indexed from 1 as in get_mask. add needs SrcHue, SrcSat and SrcLum and fails on a duplicate source color; update needs index and the changed fields; delete needs index; clear removes all. Keeps mask sliders. Unsupported versions fail naming the minimum version. Returns action, index, changed and the resulting swatches.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2481,7 +2595,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskCombine.combineMask",
     description:
-      "Add, subtract or intersect a detected Subject, Sky or Background component on a mask (Lightroom Classic 11+). Selects and verifies mask_id from list_masks before changes; unknown ids fail unchanged. Returns new tool_id. add widens, subtract removes, intersect keeps overlap; Lightroom stores intersect as subtracted/inverted, shown inverted true in list_masks. Nothing found fails after about 30 s, keeps existing components and shows a \"No sky detected\" modal alert blocking Develop until OK in Lightroom. Restores prior mask, tool, module, view source and selection; shared detection/history rules apply.",
+      "Add, subtract or intersect a detected Subject, Sky or Background component on mask_id from list_masks (Lightroom Classic 11+); the mask is selected and verified first, and unknown ids fail unchanged. Returns the new tool_id. Lightroom stores intersect as a subtracted, inverted component, shown as inverted true in list_masks. Nothing found fails after about 30 s, keeps existing components and leaves a \"No sky detected\" modal alert blocking Develop until OK is clicked in Lightroom. Restores the prior mask and tool; shared detection and history rules apply.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { parseCli } from '../src/cli.js';
+import { helpText, parseCli } from '../src/cli.js';
 
 describe('parseCli', () => {
   function p(...args: string[]) {
@@ -30,5 +30,46 @@ describe('parseCli', () => {
 
   it('throws on unknown command', () => {
     expect(() => p('frobnicate')).toThrow(/Unknown command/);
+  });
+
+  it('runs stdio without flags by default', () => {
+    expect(p().flags).toEqual({});
+    expect(p('stdio').flags).toEqual({});
+  });
+
+  it.each([
+    [['--toolsets', 'all'], { toolsets: 'all' }],
+    [['stdio', '--toolsets', 'all'], { toolsets: 'all' }],
+    [['--toolsets=core,develop,masks'], { toolsets: 'core,develop,masks' }],
+    [['--read-only'], { readOnly: 'true' }],
+    [['--read-only=false'], { readOnly: 'false' }],
+    [['stdio', '--read-only=0', '--toolsets', 'develop'], { readOnly: '0', toolsets: 'develop' }],
+  ])('parses %j', (args, flags) => {
+    const parsed = p(...args);
+    expect(parsed.command).toBe('stdio');
+    expect(parsed.flags).toEqual(flags);
+  });
+
+  it('parses help and version after stdio and flags', () => {
+    expect(p('stdio', '--help').command).toBe('help');
+    expect(p('--toolsets', 'all', '--version').command).toBe('version');
+  });
+
+  it.each([
+    [['--toolsets'], '--toolsets needs a value'],
+    [['--toolsets='], '--toolsets needs a value'],
+    [['--toolsets', '--read-only'], '--toolsets needs a value'],
+    [['--toolsets', 'all', '--toolsets', 'core'], '--toolsets is given more than once'],
+    [['--read-only', '--read-only=false'], '--read-only is given more than once'],
+    [['--read-only', 'false'], 'Unknown command: false'],
+    [['--readonly'], 'Unknown option: --readonly'],
+    [['stdio', 'install-plugin'], 'Unknown command: install-plugin'],
+  ])('rejects %j', (args, message) => {
+    expect(() => p(...args)).toThrow(message);
+  });
+
+  it('documents the flags in help', () => {
+    expect(helpText()).toContain('--toolsets <list>');
+    expect(helpText()).toContain('--read-only[=<value>]');
   });
 });

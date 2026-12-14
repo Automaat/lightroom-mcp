@@ -72,7 +72,7 @@ style_status, lighting_cluster, confidence, notes
 |---|---|
 | `get_develop_preset` | 讀取一個精確 preset 的 UUID、來源檔與完整可序列化設定 |
 | `compare_develop_presets` | 產生 base／candidate 的逐設定差異 |
-| `create_develop_preset` | 從代表照片選定欄位建立版本化 checkpoint |
+| `create_develop_preset` | 從代表照片選定欄位，或從 `values` 物件（鍵與範圍檢查同 `set_develop_settings`）建立版本化 checkpoint |
 | `export_develop_preset` | 複製 Lightroom preset backing file，永不覆寫既有檔案 |
 
 既有的 `list_develop_presets` 與 `apply_develop_preset` 也支援 UUID、folder、scope；`set_develop_settings`、`copy_develop_settings` 與 checkpoint 建立支援主曲線及 RGB point-curve arrays。
@@ -113,6 +113,8 @@ startup_timeout_sec = 60
 ```
 
 重新啟動 Codex，新的 task 才會載入 29 個工具。
+
+要啟用 Develop 或遮色片工具，在 `args` 加上 `'--toolsets', 'core,develop,masks'`。部分用戶端（例如 Codex Desktop）不會把 `env` 傳給 server，所以在 `env` 設定 `LIGHTROOM_MCP_TOOLSETS` 不會生效。server 啟動時會在 stderr 印出一行 `Effective config: ...`，列出實際啟用的 toolsets、唯讀狀態與 port，以及各自來自參數、環境變數或預設值。
 
 ### 4. 安裝 v2 skill
 
