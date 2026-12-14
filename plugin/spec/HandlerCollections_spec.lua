@@ -984,6 +984,60 @@ describe("HandlerCollections.deleteCollectionSet", function()
         assert.is_false(outer.isDeleted())
     end)
 
+    it("refuses when a collection was swapped for another between the check and the delete", function()
+        local keepers = helper.fakeCollection("Keepers", {})
+        local picks = helper.fakeCollection("Client Picks", {})
+        local members = { keepers }
+        local outer = helper.fakeCollectionSet("Outer", { collections = members })
+        local catalog, Handler = setup({ collectionSets = { outer } })
+        local withWrite = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            keepers.isDeleted = function() return true end
+            members[#members + 1] = picks
+            return withWrite(...)
+        end
+
+        assert.has_error(function()
+            Handler.deleteCollectionSet({ collection_set = "Outer", delete_contents = true })
+        end, "Collection set 'Outer' changed while deleting; nothing was deleted")
+        assert.is_false(picks.isDeleted())
+        assert.is_false(outer.isDeleted())
+    end)
+
+    it("refuses a path that also names a set with ' / ' in its own name", function()
+        local literal = helper.fakeCollectionSet("Trips / 2026")
+        local trips = helper.fakeCollectionSet("Trips")
+        local nested = helper.fakeCollectionSet("2026", { parent = trips })
+        local _, Handler = setup({ collectionSets = { literal, trips } })
+
+        assert.has_error(function()
+            Handler.deleteCollectionSet({ collection_set = "trips / 2026", delete_contents = true })
+        end, "Collection set path 'trips / 2026' is ambiguous: the set 'Trips / 2026' has ' / ' in its name; "
+            .. "rename it in Lightroom first")
+        assert.is_false(literal.isDeleted())
+        assert.is_false(nested.isDeleted())
+    end)
+
+    it("names the deleted contents when Lightroom keeps the set itself", function()
+        local top = helper.fakeCollection("Top", {})
+        local outer = helper.fakeCollectionSet("Outer", { collections = { top } })
+        outer.delete = function() end
+        local _, Handler = setup({ collectionSets = { outer } })
+
+        assert.has_error(function()
+            Handler.deleteCollectionSet({ collection_set = "Outer", delete_contents = true })
+        end, "Lightroom did not delete collection set 'Outer', but its contents were deleted: "
+            .. "1 collections (Outer / Top) and 0 collection sets")
+        assert.is_true(top.isDeleted())
+    end)
+
+    it("deletes only inside the write gate", function()
+        local outer = helper.fakeCollectionSet("Outer")
+        assert.has_error(function() outer:delete() end, "LrCollectionSet:delete outside withWriteAccessDo")
+        assert.has_error(function() helper.fakeCollection("C", {}).delete() end,
+            "LrCollection:delete outside withWriteAccessDo")
+    end)
+
     it("reports a missing set, a collection given as a set, and bad arguments", function()
         local outer = helper.fakeCollectionSet("Outer", { collections = { helper.fakeCollection("Coll", {}) } })
         local _, Handler = setup({ collectionSets = { outer } })

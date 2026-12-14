@@ -231,7 +231,10 @@ function M.fakeCollection(name, photos, opts)
                 end
             end
         end,
-        delete = function() deleted = true end,
+        delete = function()
+            if not M.insideWriteGate then error("LrCollection:delete outside withWriteAccessDo") end
+            deleted = true
+        end,
         getAddedPhotos = function() return addedPhotos end,
         getRemovedPhotos = function() return removedPhotos end,
         isDeleted = function() return deleted end,
@@ -268,7 +271,10 @@ function M.fakeCollectionSet(name, opts)
     set.getChildCollections = function() return read(M.live(collections)) end
     set.getChildCollectionSets = function() return read(M.live(sets)) end
     local deleted = false
-    set.delete = function() deleted = true end
+    set.delete = function()
+        if not M.insideWriteGate then error("LrCollectionSet:delete outside withWriteAccessDo") end
+        deleted = true
+    end
     set.isDeleted = function() return deleted end
     -- Unguarded, for the fake catalog's own bookkeeping.
     set.__name = function() return name end
@@ -454,11 +460,13 @@ function M.fakeCatalog(opts)
         withWriteAccessDo = function(_, _, fn)
             writeAccessCount = writeAccessCount + 1
             insideWriteAccess = true
+            M.insideWriteGate = true
             pendingKeywords = {}
             setsCreatedInWrite = {}
             undoInWrite = {}
             local ok, err = pcall(fn)
             insideWriteAccess = false
+            M.insideWriteGate = false
             setsCreatedInWrite = {}
             -- Lightroom rolls back a failed transaction, including the
             -- collections and sets it created.

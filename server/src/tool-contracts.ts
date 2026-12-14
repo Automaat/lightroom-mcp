@@ -983,7 +983,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerCollections.deleteCollectionSet",
     description:
-      "Delete a collection set; photos stay. Fails if it holds collections or sets unless delete_contents is true. Returns path, deleted_collections, deleted_sets.",
+      "Delete a collection set; photos stay. Fails if it holds collections or sets unless delete_contents is true. Returns path, deleted_collections and deleted_sets (sets inside it).",
     inputSchema: {
       type: "object",
       additionalProperties: false,

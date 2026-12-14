@@ -488,12 +488,20 @@ end
 
 -- Finds the collection set at `names` (top level first), matching names
 -- ignoring case as Lightroom does. Returns the set and its path as stored, or
--- nil when any level is missing.
+-- nil when any level is missing. A set whose own name contains ' / ' reads
+-- the same as a nested path, so a path that could name either is refused.
 local function lookupSet(catalog, names)
     local sets = catalog:getChildCollectionSets()
     local found = nil
     local stored = {}
     for i, name in ipairs(names) do
+        for last = i + 1, #names do
+            local literal = findNamed(sets, table.concat(names, " / ", i, last))
+            if literal then
+                error(string.format("Collection set path '%s' is ambiguous: the set '%s' has ' / ' in its name; "
+                    .. "rename it in Lightroom first", table.concat(names, " / "), literal:getName()), 0)
+            end
+        end
         found = findNamed(sets, name)
         if not found then return nil end
         stored[i] = found:getName()
@@ -502,10 +510,10 @@ local function lookupSet(catalog, names)
     return found, table.concat(stored, " / ")
 end
 
--- Everything inside `set`: collection paths, and the collections and child
--- sets in delete order (collections first, then sets deepest first).
+-- Everything inside `set`: the collections and child sets in delete order
+-- (collections first, then sets deepest first), with their paths.
 local function contentsOf(set, prefix)
-    local collections, sets, paths = {}, {}, {}
+    local collections, sets, paths, setPaths = {}, {}, {}, {}
     local function walk(current, currentPrefix)
         for _, collection in ipairs(current:getChildCollections()) do
             collections[#collections + 1] = collection
@@ -514,10 +522,22 @@ local function contentsOf(set, prefix)
         for _, child in ipairs(current:getChildCollectionSets()) do
             walk(child, currentPrefix .. child:getName() .. " / ")
             sets[#sets + 1] = child
+            setPaths[#setPaths + 1] = currentPrefix .. child:getName()
         end
     end
     walk(set, prefix .. " / ")
-    return collections, sets, paths
+    return collections, sets, paths, setPaths
+end
+
+local function samePaths(left, right)
+    if #left ~= #right then return false end
+    local seen = {}
+    for _, item in ipairs(left) do seen[item] = (seen[item] or 0) + 1 end
+    for _, item in ipairs(right) do
+        if not seen[item] or seen[item] == 0 then return false end
+        seen[item] = seen[item] - 1
+    end
+    return true
 end
 
 -- Deletes a collection set. A set that holds collections or other sets is
@@ -536,14 +556,14 @@ function CollectionsHandler.deleteCollectionSet(args)
     local names = splitSetPath(args.collection_set, "collection_set")
 
     local catalog = LrApplication.activeCatalog()
-    local path, planned, plannedSets, collectionPaths
+    local path, planned, plannedSets, collectionPaths, setPaths
 
     catalog:withReadAccessDo(function()
         local set
         set, path = lookupSet(catalog, names)
         if not set then error("Collection set not found: " .. args.collection_set) end
         local collections, sets
-        collections, sets, collectionPaths = contentsOf(set, path)
+        collections, sets, collectionPaths, setPaths = contentsOf(set, path)
         planned, plannedSets = #collections, #sets
     end)
 
@@ -557,10 +577,10 @@ function CollectionsHandler.deleteCollectionSet(args)
     catalog:withWriteAccessDo("Delete Collection Set", function()
         local set = lookupSet(catalog, names)
         if not set then error("Collection set not found: " .. args.collection_set) end
-        local collections, sets = contentsOf(set, path)
+        local collections, sets, nowPaths, nowSetPaths = contentsOf(set, path)
         -- Checked inside the gate that deletes: what was refused or listed
-        -- above must still be what goes.
-        if #collections ~= planned or #sets ~= plannedSets then
+        -- above must still be what goes, so the reported paths are true.
+        if not samePaths(nowPaths, collectionPaths) or not samePaths(nowSetPaths, setPaths) then
             error("Collection set '" .. path .. "' changed while deleting; nothing was deleted")
         end
         for _, collection in ipairs(collections) do collection:delete() end
@@ -573,7 +593,12 @@ function CollectionsHandler.deleteCollectionSet(args)
         remaining = lookupSet(catalog, names)
     end)
     if remaining then
-        error("Lightroom did not delete collection set '" .. path .. "'")
+        if planned > 0 or plannedSets > 0 then
+            error(string.format("Lightroom did not delete collection set '%s', but its contents were deleted: "
+                .. "%d collections (%s) and %d collection sets", path, planned,
+                table.concat(collectionPaths, ", "), plannedSets), 0)
+        end
+        error("Lightroom did not delete collection set '" .. path .. "'", 0)
     end
 
     Log.info(string.format("Deleted collection set: %s (%d collections, %d sets inside)",
