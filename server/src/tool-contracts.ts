@@ -26,6 +26,7 @@ const MAX_KEYWORDS = 1000;
 const MAX_MASK_DELETE_IDS = 100;
 const MAX_MASK_BATCH_PHOTO_IDS = 200;
 const MAX_SETTINGS_BATCH_ITEMS = 100;
+const MAX_RESOLVE_FILE_NAMES = 5000;
 const MAX_DEVELOP_EXPORT_PHOTO_IDS = 3000;
 const MAX_DEVELOP_EXPORT_KEYS = 500;
 
@@ -992,6 +993,31 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         offset: { type: "integer", minimum: 0, description: "Photos to skip (default 0)" },
       },
       required: ["folder_path"],
+    },
+  },
+  {
+    name: "resolve_photo_ids",
+    toolset: "core",
+    title: "Resolve photo IDs",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerFolders.resolvePhotoIds",
+    description: "Map file names to photo IDs in one pass, ignoring case and Unicode form; skips virtual copies unless asked. Returns resolved {name: id}, ambiguous {name: [ids]}, missing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        file_names: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: MAX_RESOLVE_FILE_NAMES,
+          description: "File names with extension, e.g. DSC_0001.ARW",
+        },
+        folder_path: { type: "string", minLength: 1, description: "Only this folder, a full path from list_folders" },
+        include_subfolders: { type: "boolean", description: "With folder_path, include subfolders (default false)" },
+        include_virtual_copies: { type: "boolean", description: "Match virtual copies too (default false)" },
+      },
+      required: ["file_names"],
     },
   },
   {

@@ -27,6 +27,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   get_catalog_info: 'read-only',
   list_folders: 'read-only',
   get_folder_photos: 'read-only',
+  resolve_photo_ids: 'read-only',
   list_collections: 'read-only',
   create_collection: 'additive',
   create_smart_collection: 'additive',
@@ -299,7 +300,7 @@ describe('createMcpServer', () => {
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
       'get_photo_previews', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
       'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'list_folders',
-      'get_folder_photos', 'list_collections', 'create_collection', 'create_smart_collection',
+      'get_folder_photos', 'resolve_photo_ids', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'delete_collection_set',
       'set_keyword_synonyms',
@@ -314,10 +315,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 64, ['core', 'develop']],
-      ['masks', 51, ['core', 'masks']],
-      ['develop,masks', 79, ['core', 'develop', 'masks']],
-      ['all', 79, ['core', 'develop', 'masks']],
+      ['develop', 65, ['core', 'develop']],
+      ['masks', 52, ['core', 'masks']],
+      ['develop,masks', 80, ['core', 'develop', 'masks']],
+      ['all', 80, ['core', 'develop', 'masks']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -490,10 +491,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 79 tools', async () => {
+    it('returns all 80 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(79);
+      expect(tools).toHaveLength(80);
     });
 
     it('includes search_photos and set_develop_settings', async () => {

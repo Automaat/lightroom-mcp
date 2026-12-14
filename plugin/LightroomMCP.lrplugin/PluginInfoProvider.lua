@@ -217,6 +217,7 @@ local DISPATCH = {
     get_catalog_info = HandlerCatalog.getCatalogInfo,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
+    resolve_photo_ids = HandlerFolders.resolvePhotoIds,
     list_collections = HandlerCollections.listCollections,
     create_collection = HandlerCollections.createCollection,
     create_smart_collection = HandlerCollections.createSmartCollection,
