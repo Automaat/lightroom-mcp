@@ -199,6 +199,10 @@
       "description": "Copy one exact custom or plugin-managed Develop preset backing file to a destination directory."
     },
     {
+      "name": "export_develop_settings",
+      "description": "Write Develop settings for many photos to a JSON file."
+    },
+    {
       "name": "apply_develop_preset",
       "description": "Apply a Develop preset to photos."
     },

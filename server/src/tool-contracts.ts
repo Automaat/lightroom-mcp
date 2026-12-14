@@ -26,6 +26,8 @@ const MAX_KEYWORDS = 1000;
 const MAX_MASK_DELETE_IDS = 100;
 const MAX_MASK_BATCH_PHOTO_IDS = 200;
 const MAX_SETTINGS_BATCH_ITEMS = 100;
+const MAX_DEVELOP_EXPORT_PHOTO_IDS = 3000;
+const MAX_DEVELOP_EXPORT_KEYS = 500;
 
 // Keep the client schema flat while enforcing exclusive selectors before dispatch.
 export const deleteMasksValidationSchema = {
@@ -455,6 +457,18 @@ const photoIdArray = (description: string): JSONObject => ({
   maxItems: MAX_BULK_PHOTO_IDS,
   description,
 });
+
+const jsonFileProperties: JSONObject = {
+  destination: {
+    type: "string",
+    pattern: "^[^\\u0000-\\u001f]*\\.[jJ][sS][oO][nN]$",
+    description: "Absolute path of the .json file to write; ~/ is expanded",
+  },
+  overwrite: {
+    type: "boolean",
+    description: "Replace the file if it already exists (default false: fail instead)",
+  },
+};
 
 const dateStringSchema = (description: string) => ({
   type: "string",
@@ -1424,15 +1438,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Array of photo IDs or file paths (default: current selection)"),
-        destination: {
-          type: "string",
-          pattern: "^[^\\u0000-\\u001f]*\\.[jJ][sS][oO][nN]$",
-          description: "Absolute path of the .json file to write; ~/ is expanded",
-        },
-        overwrite: {
-          type: "boolean",
-          description: "Replace the file if it already exists (default false: fail instead)",
-        },
+        ...jsonFileProperties,
       },
       required: ["destination"],
     },
@@ -1539,6 +1545,32 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       },
       required: ["destination_dir"],
       anyOf: [{ required: ["preset_uuid"] }, { required: ["preset_name"] }],
+    },
+  },
+  {
+    name: "export_develop_settings",
+    toolset: "develop",
+    title: "Export develop settings",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerExport.exportDevelopSettings",
+    description:
+      "Write Develop settings (SDK names) of 1-3000 photos to a JSON file: {photos: [{id, filename, settings}]}. Bulk alternative to get_photo_metadata. Returns exported, destination, missing.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: MAX_DEVELOP_EXPORT_PHOTO_IDS },
+        keys: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: MAX_DEVELOP_EXPORT_KEYS,
+          uniqueItems: true,
+          description: "Only these settings, e.g. Exposure2012 (default all); a photo lacking one omits it",
+        },
+        ...jsonFileProperties,
+      },
+      required: ["photo_ids", "destination"],
     },
   },
   {

@@ -816,6 +816,26 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('export_photo_metadata', { destination: '/u/zdjęcia 東京.json' })).toBeNull();
   });
 
+  it('bounds export_develop_settings photos and keys', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const base = { destination: '/u/develop.json' };
+
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: ids(3000) })).toBeNull();
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: ids(3001) })).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [] })).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', base)).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: ['Exposure2012', 'Tint'] }))
+      .toBeNull();
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: [] })).toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: ['Tint', 'Tint'] }))
+      .toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: [''] })).toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { photo_ids: [1], destination: '/u/a\nb.json' }))
+      .toContain('destination');
+    expect(validateToolArgs('export_develop_settings', { photo_ids: [1], destination: '/u/a.txt' }))
+      .toContain('destination');
+  });
+
   it('accepts only pick, reject or none as a flag', () => {
     const base = { photo_ids: [914] };
 

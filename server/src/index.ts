@@ -76,6 +76,7 @@ function actionTimeoutsMs(requestTimeoutMs: number): Record<string, number> {
     set_metadata: bulkWrite,
     export_photos: longRunning,
     export_photo_metadata: longRunning,
+    export_develop_settings: longRunning,
     import_photos: longRunning,
     set_process_version: longRunning,
     set_upright_guides: longRunning,

@@ -757,6 +757,155 @@ describe("HandlerExport.exportPhotoMetadata", function()
     end)
 end)
 
+describe("HandlerExport.exportDevelopSettings", function()
+    local JSON = require 'JSON'
+
+    local function load(photos)
+        local catalog = helper.fakeCatalog({ photos = photos })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrLogger = helper.defaultLrLogger(),
+            LrFileUtils = {
+                exists = function(path)
+                    local f = io.open(path, "r")
+                    if f then f:close() return "file" end
+                    return false
+                end,
+                createAllDirectories = function() end,
+                delete = function(path) os.remove(path) end,
+            },
+            LrPathUtils = {
+                parent = function(path) return (path:match("^(.*)[/\\][^/\\]*$")) end,
+                child = function(dir, name) return dir .. "/" .. name end,
+                getStandardFilePath = function() return "/home/u" end,
+            },
+            LrExportSession = function() return { doExportOnCurrentTask = function() end } end,
+        })
+        package.loaded.ExportPresets = nil
+        package.loaded.HandlerExport = nil
+        return catalog, require 'HandlerExport'
+    end
+
+    local function tempJson()
+        local base = os.tmpname()
+        os.remove(base)
+        return base .. ".json"
+    end
+
+    local function readText(path)
+        local file = assert(io.open(path, "r"))
+        local text = file:read("*a")
+        file:close()
+        os.remove(path)
+        return text
+    end
+
+    local function photos()
+        return {
+            helper.fakePhoto({ id = 11, path = "/p/a.dng", fileName = "a.dng", developSettings = {
+                Exposure2012 = 0.5, Tint = 4, WhiteBalance = "Custom",
+                ToneCurvePV2012 = { 0, 0, 255, 255 },
+            } }),
+            helper.fakePhoto({ id = 12, path = "/p/b.jpg", fileName = "b.jpg", developSettings = { Tint = -2 } }),
+        }
+    end
+
+    it("writes every photo's settings in one read gate, resolving ids outside it", function()
+        local catalog, Handler = load(photos())
+        local out = tempJson()
+
+        local r = Handler.exportDevelopSettings({ photo_ids = { 11, "nope", 12 }, destination = out })
+
+        assert.are.same({ success = true, exported = 2, destination = out, missing = { "nope" } }, r)
+        local data = JSON:decode(readText(out))
+        assert.are.equal(1, data.version)
+        assert.are.equal(2, data.count)
+        assert.are.same({
+            id = 11,
+            filename = "a.dng",
+            settings = { Exposure2012 = 0.5, Tint = 4, WhiteBalance = "Custom", ToneCurvePV2012 = { 0, 0, 255, 255 } },
+        }, data.photos[1])
+        assert.are.same({ id = 12, filename = "b.jpg", settings = { Tint = -2 } }, data.photos[2])
+        assert.are.equal(1, catalog.getReadAccessCount())
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+    end)
+
+    it("keeps only the listed keys and writes a photo without any of them as an object", function()
+        local _, Handler = load(photos())
+        local out = tempJson()
+
+        Handler.exportDevelopSettings({ photo_ids = { 11, 12 }, keys = { "Exposure2012", "Clarity2012" },
+            destination = out })
+
+        local text = readText(out)
+        assert.truthy(text:find('"id":12,"filename":"b.jpg","settings":{}', 1, true))
+        local data = JSON:decode(text)
+        assert.are.same({ Exposure2012 = 0.5 }, data.photos[1].settings)
+    end)
+
+    it("writes non-finite numbers as strings so the file stays valid JSON", function()
+        local p = helper.fakePhoto({ id = 11, path = "/p/a.dng", fileName = "a.dng", developSettings = {
+            Odd = 0 / 0, Nested = { High = math.huge, Low = -math.huge, Plain = 2 },
+        } })
+        local _, Handler = load({ p })
+        local out = tempJson()
+
+        Handler.exportDevelopSettings({ photo_ids = { 11 }, destination = out })
+
+        local settings = JSON:decode(readText(out)).photos[1].settings
+        assert.are.same({ Odd = "NaN", Nested = { High = "Infinity", Low = "-Infinity", Plain = 2 } }, settings)
+    end)
+
+    it("writes a photo named twice, by id and by path, once", function()
+        local _, Handler = load(photos())
+        local out = tempJson()
+
+        local r = Handler.exportDevelopSettings({ photo_ids = { 11, "/p/a.dng" }, destination = out })
+
+        assert.are.equal(1, r.exported)
+        assert.are.equal(1, JSON:decode(readText(out)).count)
+    end)
+
+    it("refuses to replace an existing file unless overwrite is true", function()
+        local _, Handler = load(photos())
+        local out = tempJson()
+        local f = assert(io.open(out, "w"))
+        f:write("previous")
+        f:close()
+
+        assert.has_error(function()
+            Handler.exportDevelopSettings({ photo_ids = { 11 }, destination = out })
+        end, "destination already exists: " .. out .. " (pass overwrite: true to replace it)")
+
+        Handler.exportDevelopSettings({ photo_ids = { 11 }, destination = out, overwrite = true })
+        assert.are.equal(1, JSON:decode(readText(out)).count)
+    end)
+
+    it("validates arguments before reading any photo", function()
+        local catalog, Handler = load(photos())
+        local out = tempJson()
+        local many = {}
+        for i = 1, 3001 do many[i] = i end
+
+        for _, case in ipairs({
+            { { destination = out }, "photo_ids must be an array of 1 to 3000 photo IDs or paths" },
+            { { destination = out, photo_ids = {} }, "photo_ids must be an array of 1 to 3000 photo IDs or paths" },
+            { { destination = out, photo_ids = many }, "photo_ids must be an array of 1 to 3000 photo IDs or paths" },
+            { { destination = out, photo_ids = { 11 }, keys = {} }, "keys must be an array of 1 to 500 setting names" },
+            { { destination = out, photo_ids = { 11 }, keys = { "" } }, "keys must hold non-empty setting names" },
+            { { destination = out, photo_ids = { 11 }, overwrite = 1 }, "overwrite must be a boolean" },
+            { { destination = "/tmp/out.txt", photo_ids = { 11 } }, "destination must be a .json file path" },
+            { { destination = "out.json", photo_ids = { 11 } }, "destination must be an absolute path" },
+            { { destination = out, photo_ids = { "nope" } },
+                "No photos found to export develop settings for (not found: nope)" },
+        }) do
+            assert.has_error(function() Handler.exportDevelopSettings(case[1]) end, case[2])
+        end
+        assert.are.equal(0, catalog.getReadAccessCount())
+        assert.is_nil(io.open(out, "r"))
+    end)
+end)
+
 describe("HandlerExport.renderJpeg", function()
     local deleted
 
