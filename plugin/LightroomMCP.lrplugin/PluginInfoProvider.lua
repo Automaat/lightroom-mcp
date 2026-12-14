@@ -607,7 +607,10 @@ local function startServer()
                     if not isLive() then return end
                     pluginState.receiveConnected = false
                     pluginState.requestNeedsRebind = true
-                    addLog("REQUEST socket closed (gen=" .. myGen .. ")")
+                    -- A close during the bind is logged, throttled, by the loop.
+                    if not pluginState.requestBinding then
+                        addLog("REQUEST socket closed (gen=" .. myGen .. ")")
+                    end
                 end,
                 onError = function(_, err)
                     if not isLive() then return end
@@ -666,7 +669,9 @@ local function startServer()
                     if not isLive() then return end
                     pluginState.sendConnected = false
                     pluginState.responseNeedsRebind = true
-                    addLog("RESPONSE socket closed (gen=" .. myGen .. ")")
+                    if not pluginState.responseBinding then
+                        addLog("RESPONSE socket closed (gen=" .. myGen .. ")")
+                    end
                 end,
                 onError = function(_, err)
                     if not isLive() then return end
@@ -701,9 +706,14 @@ local function startServer()
         -- which would read as "superseded" and stop this live server.
         local myToken = tokenWritten and pluginState.token or nil
         local ticks = 0
+        -- A bind retry waits BIND_RETRY_SECONDS, so the tick count no longer
+        -- tracks time; check right after such a wait as well.
+        local checkSupersededNow = false
         while pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested() do
             ticks = ticks + 1
-            if ticks % SUPERSEDED_CHECK_TICKS == 0 and isSuperseded(myToken, readTokenFile()) then
+            local checkSuperseded = checkSupersededNow or ticks % SUPERSEDED_CHECK_TICKS == 0
+            checkSupersededNow = false
+            if checkSuperseded and isSuperseded(myToken, readTokenFile()) then
                 addLog("Superseded by a newer plugin instance (token file changed), releasing ports")
                 pluginState.running = false
                 break
@@ -724,10 +734,17 @@ local function startServer()
                 -- bind left nothing listening and nothing logged (LrC 16.0.1).
                 pluginState.requestNeedsRebind = false
                 pluginState.requestNeedsReconnect = false
+                pluginState.requestBinding = true
                 pluginState.requestSocket = bindRequest(newGen)
-                addLog("REQUEST rebound on " .. requestPort .. " gen=" .. newGen)
-                -- A bind that closed at once is retried after a pause, not every tick.
-                if pluginState.requestNeedsRebind then LrTasks.sleep(BIND_RETRY_SECONDS) end
+                pluginState.requestBinding = false
+                if pluginState.requestNeedsRebind then
+                    -- Closed at once: retried after a pause, not every tick.
+                    logBindFailure("REQUEST", requestPort, "closed while binding")
+                    LrTasks.sleep(BIND_RETRY_SECONDS)
+                    checkSupersededNow = true
+                else
+                    addLog("REQUEST rebound on " .. requestPort .. " gen=" .. newGen)
+                end
             elseif pluginState.requestNeedsReconnect and pluginState.requestSocket then
                 pluginState.requestNeedsReconnect = false
                 local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.requestSocket:reconnect() end)
@@ -761,9 +778,16 @@ local function startServer()
                 -- Cleared before binding, as for the request listener above.
                 pluginState.responseNeedsRebind = false
                 pluginState.responseNeedsReconnect = false
+                pluginState.responseBinding = true
                 pluginState.responseSocket = bindResponse(newGen)
-                addLog("RESPONSE rebound on " .. responsePort .. " gen=" .. newGen)
-                if pluginState.responseNeedsRebind then LrTasks.sleep(BIND_RETRY_SECONDS) end
+                pluginState.responseBinding = false
+                if pluginState.responseNeedsRebind then
+                    logBindFailure("RESPONSE", responsePort, "closed while binding")
+                    LrTasks.sleep(BIND_RETRY_SECONDS)
+                    checkSupersededNow = true
+                else
+                    addLog("RESPONSE rebound on " .. responsePort .. " gen=" .. newGen)
+                end
             elseif pluginState.responseNeedsReconnect and pluginState.responseSocket then
                 pluginState.responseNeedsReconnect = false
                 local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.responseSocket:reconnect() end)

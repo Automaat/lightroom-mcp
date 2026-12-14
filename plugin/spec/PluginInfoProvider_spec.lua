@@ -39,7 +39,8 @@ local function installStubs(prefs, asyncTasks, opts)
                     fn()
                 end
             end,
-            sleep = function()
+            sleep = function(seconds)
+                if opts.sleeps then table.insert(opts.sleeps, seconds) end
                 if opts.stopLoopOnSleep and _G.LightroomMCP_State then
                     _G.LightroomMCP_State.running = false
                 end
@@ -425,6 +426,7 @@ describe("PluginInfoProvider server task", function()
             runTask = true, cleanups = cleanups, capturedBinds = binds, socketOps = ops,
             reconnectError = opts.reconnectError,
             onBind = opts.onBind,
+            sleeps = opts.sleeps,
             onSleep = function(state)
                 ticks = ticks + 1
                 onTick(ticks, binds, cleanups, state)
@@ -487,6 +489,27 @@ describe("PluginInfoProvider server task", function()
 
         assert.are.equal(3, #bindsInMode(binds, "send"))
         assert.is_false(_G.LightroomMCP_State.responseNeedsRebind)
+    end)
+
+    it("waits a second before retrying a bind that closed at once and logs it once", function()
+        local sleeps = {}
+        -- The first bind is the startup bind; the next two are loop retries.
+        runTicks({ sleeps = sleeps, onBind = closedDuringBind("receive", 3) }, function() end, 14)
+
+        local retries = 0
+        for _, seconds in ipairs(sleeps) do
+            if seconds == 1 then retries = retries + 1 end
+        end
+        assert.are.equal(2, retries)
+        local closed, failed, rebound = 0, 0, 0
+        for _, line in ipairs(_G.LightroomMCP_State.log) do
+            if line:find("REQUEST socket closed", 1, true) then closed = closed + 1 end
+            if line:find("REQUEST port 58763 failed to open (closed while binding", 1, true) then failed = failed + 1 end
+            if line:find("REQUEST rebound", 1, true) then rebound = rebound + 1 end
+        end
+        assert.are.equal(1, closed)
+        assert.are.equal(1, failed)
+        assert.are.equal(1, rebound)
     end)
 
     it("rebinds the request listener when reconnecting it fails", function()
