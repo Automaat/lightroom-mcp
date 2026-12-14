@@ -91,6 +91,16 @@ codex mcp add lightroom -- npx -y @mskalski/lightroom-mcp
 
 The Lightroom plugin installs itself the first time Codex talks to the server.
 
+To add Develop and mask tools, pass `--toolsets` in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.lightroom]
+command = "npx"
+args = ["-y", "@mskalski/lightroom-mcp", "--toolsets", "core,develop,masks"]
+```
+
+Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); ...`, showing what it enabled and where each value came from.
+
 </details>
 
 <details>
@@ -170,9 +180,9 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
-Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1` to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
+Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
 The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
 
@@ -379,10 +389,19 @@ Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` respo
 ## CLI reference
 
 ```
-lightroom-mcp [stdio]            Run MCP over stdio (default)
+lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
 lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
 lightroom-mcp --help | --version
 ```
+
+Options override the matching env var:
+
+| Option | Env var | Purpose |
+| --- | --- | --- |
+| `--toolsets <list>` or `--toolsets=<list>` | `LIGHTROOM_MCP_TOOLSETS` | Same values as the env var. |
+| `--read-only` or `--read-only=<value>` | `LIGHTROOM_MCP_READ_ONLY` | Bare flag means `true`; values as for the env var. |
+
+At startup the server logs the toolsets, read-only state and ports it uses to stderr, each marked as coming from a flag, an env var or the default.
 
 Env vars:
 
