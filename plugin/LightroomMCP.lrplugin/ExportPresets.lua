@@ -4,6 +4,7 @@ local LrPathUtils = import 'LrPathUtils'
 local LrStringUtils = import 'LrStringUtils'
 
 local PathForms = require 'PathForms'
+local ExportSettings = require 'ExportSettings'
 
 -- Lightroom Classic export presets (.lrtemplate files).
 --
@@ -444,14 +445,13 @@ local function summary(entry)
     return result
 end
 
--- A usable preset's own settings, as written in its file (no LR_ prefix).
--- Only plain values: nested tables such as markedPresets are left out.
-local function plainSettings(value)
+-- A usable preset's settings that export_photos accepts in `settings`, as
+-- written in its file (no LR_ prefix), so they can be passed back as they are.
+local function passableSettings(value)
     local settings = {}
-    for key, v in pairs(value) do
-        local kind = type(v)
-        if type(key) == "string" and (kind == "string" or kind == "number" or kind == "boolean") then
-            settings[key] = v
+    for key in pairs(ExportSettings.SPECS) do
+        if value[key] ~= nil and ExportSettings.accepts(key, value[key]) then
+            settings[key] = value[key]
         end
     end
     return settings
@@ -463,7 +463,7 @@ function ExportPresets.list(folder, includeSettings)
         if folder == nil or entry.folder == folder then
             local row = summary(entry)
             if includeSettings and entry.value then
-                row.settings = plainSettings(entry.value)
+                row.settings = passableSettings(entry.value)
             end
             table.insert(result, row)
         end
@@ -548,6 +548,7 @@ end
 
 ExportPresets.FIXED_DESTINATION_TYPES = FIXED_DESTINATION_TYPES
 ExportPresets.specificFolderPath = specificFolderPath
+ExportPresets.invalidSetting = invalidSetting
 -- Exposed for the specs.
 ExportPresets._parse = readPresetSource
 

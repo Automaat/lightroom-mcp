@@ -152,6 +152,21 @@ function ExportSettings.validate(settings)
     return prefixed
 end
 
+-- Whether `settings` would accept this value for key.
+function ExportSettings.accepts(key, value)
+    local spec = SPECS[key]
+    return spec ~= nil and (pcall(checkValue, key, value, spec))
+end
+
+-- An LR_-keyed settings table with its keys as a preset file writes them.
+function ExportSettings.unprefixed(settings)
+    local bare = {}
+    for key, value in pairs(settings) do
+        bare[type(key) == "string" and key:match("^LR_(.+)$") or key] = value
+    end
+    return bare
+end
+
 -- Arguments of export_photos that set the same thing as a key in settings.
 ExportSettings.CONFLICTS = {
     format = { "format" },

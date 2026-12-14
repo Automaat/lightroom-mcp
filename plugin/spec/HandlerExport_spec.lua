@@ -126,6 +126,63 @@ describe("HandlerExport.exportPhotos", function()
         assert.are.same({ { id = "2", reason = "Lightroom rendered no file" } }, result.failed)
     end)
 
+    it("matches a rendition to its photo by id, not by position", function()
+        local photos = { helper.fakePhoto({ id = "1", path = "/1.jpg" }), helper.fakePhoto({ id = "2", path = "/2.jpg" }) }
+        local _, Handler = setup({ photos = photos })
+        local original = helper.fakeRenditions
+        helper.fakeRenditions = function(session)
+            -- Lightroom rendered only photo 2 and names it with its own object.
+            local onlySecond = { photosToExport = { { localIdentifier = session.photosToExport[2].localIdentifier } },
+                exportSettings = session.exportSettings }
+            return original(onlySecond)
+        end
+        local ok, result = pcall(Handler.exportPhotos, { photo_ids = { "1", "2" }, destination = "/out",
+            photos_per_session = 2 })
+        helper.fakeRenditions = original
+        assert.is_true(ok, tostring(result))
+        assert.are.equal(1, result.exported)
+        assert.are.same({ { id = "1", reason = "Lightroom rendered no file" } }, result.failed)
+    end)
+
+    it("keeps the lock longer for a group of photos", function()
+        local now = 1000
+        local photos = {}
+        for i = 1, 3 do photos[i] = helper.fakePhoto({ id = tostring(i), path = "/" .. i .. ".jpg" }) end
+        local _, Handler = setup({ photos = photos, clock = function() return now end })
+        local outcomes = {}
+        local function retryAfter(seconds)
+            now = now + seconds
+            local ok = pcall(Handler.exportPhotos, { photo_ids = { "1" }, destination = "/out" })
+            table.insert(outcomes, ok)
+        end
+        local called = false
+        Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, destination = "/out", photos_per_session = 3 }, {
+            isCanceled = function()
+                if called then return false end
+                called = true
+                return false
+            end,
+            report = function(_, done)
+                if done == 0 then
+                    retryAfter(300)
+                    retryAfter(59)
+                    retryAfter(1)
+                end
+            end,
+        })
+        assert.are.same({ false, false, true }, outcomes)
+    end)
+
+    it("checks photos_per_session before creating the folder", function()
+        local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+        local _, Handler, calls, createdDirs = setup({ photos = { p }, paths = { ["/new"] = false } })
+        assert.has_error(function()
+            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/new", photos_per_session = 0 })
+        end, "photos_per_session must be a whole number from 1 to 50")
+        assert.are.equal(0, #createdDirs)
+        assert.are.equal(0, #calls)
+    end)
+
     it("lists ids that match no photo", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler = setup({ photos = { p } })

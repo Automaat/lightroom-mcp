@@ -759,7 +759,24 @@ describe("ExportPresets.list with settings", function()
         assert.are.equal("Bsky - {{com.adobe.title}} {{image_originalName}}", blue.settings.tokens)
         assert.is_true(blue.settings.removeLocationMetadata)
         assert.is_nil(blue.settings.markedPresets)
+        assert.is_nil(blue.settings.export_destinationPathPrefix)
+        assert.is_nil(blue.settings.collisionHandling)
+        assert.is_nil(blue.settings.exportServiceProvider)
         assert.is_nil(byName(presets, "DxOPureRAWv6_proc_inst") and byName(presets, "DxOPureRAWv6_proc_inst").settings)
+    end)
+
+    it("leaves out values settings would refuse, so the rest can be passed back", function()
+        local files = defaultFiles()
+        files[ROOT .. "/F/Odd.lrtemplate"] =
+            's = { title = "Odd", type = "Export", value = { format = "JPEG", tokens = "", '
+            .. 'export_bitDepth = 12, extensionCase = "lowercase" } }'
+        local ExportPresets, Handler, calls = setup({ files = files,
+            photos = { helper.fakePhoto({ id = "1", path = "/1.jpg" }) } })
+        local odd = byName(ExportPresets.list(nil, true), "Odd")
+        assert.are.same({ format = "JPEG", extensionCase = "lowercase" }, odd.settings)
+        local blue = byName(ExportPresets.list(nil, true), "BlueSky")
+        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", settings = blue.settings })
+        assert.are.equal(1, #calls)
     end)
 
     it("rejects a non-boolean include_settings", function()
@@ -841,6 +858,19 @@ describe("HandlerExport.exportPhotos with settings", function()
         refuses({ jpeg_quality = 0.5 }, "Pass quality or settings.jpeg_quality, not both", { quality = 50 })
         refuses({ size_maxWidth = 100 }, "Pass width or settings.size_maxWidth, not both", { width = 50 })
         refuses({ format = "PNG" }, "Pass format or settings.format, not both", { format = "png" })
+        assert.are.equal(0, #calls)
+    end)
+
+    it("refuses a size the merged settings leave incomplete", function()
+        local _, Handler, calls = setup({ photos = { photo() } })
+        assert.has_error(function()
+            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out",
+                settings = { size_doConstrain = true, size_resizeType = "percentage" } })
+        end, "settings: size_percentage must be above 0")
+        assert.has_error(function()
+            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", export_preset = "BlueSky",
+                settings = { size_megapixels = 0.5, size_resizeType = "percentage" } })
+        end, "settings: size_percentage must be above 0")
         assert.are.equal(0, #calls)
     end)
 end)
