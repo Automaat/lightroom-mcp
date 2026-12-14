@@ -219,8 +219,8 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `compare_develop_presets` | Diff an approved historical preset against a candidate. |
 | `create_develop_preset` | Capture explicit settings from a photo as a versioned plugin checkpoint. |
 | `export_develop_preset` | Copy a custom/checkpoint preset backing file without overwriting. |
-| `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). |
-| `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). |
+| `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
+| `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
@@ -271,6 +271,12 @@ preview without writes or AI recomputation. Replies include per-setting totals
 and detail for at most five targets. `detail_truncated` flags omitted detail;
 `missing_count` and one-based `missing_indices` identify missing inputs when
 `missing_truncated` limits their path detail.
+
+`apply_develop_preset` and `copy_develop_settings` write 10 photos per catalog
+transaction and report progress between transactions. A cancel stops at the
+next boundary and skips the AI mask pass; the reply has `complete: false` and
+`remaining_ids`. Apply the preset again only to `remaining_ids`: applying it
+again to a photo it already changed stacks that photo's masks.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
@@ -392,7 +398,7 @@ Env vars:
 | `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Plugin response port. |
 | `LIGHTROOM_MCP_TOOLSETS` | `core` | Comma-separated `core`, `develop`, `masks`, or `all`; core is always enabled. |
 | `LIGHTROOM_MCP_READ_ONLY` | `false` | `true` or `1` hides and refuses write tools; `false`, `0`, unset or empty disables the switch. Values are case-sensitive and surrounding whitespace is ignored. Invalid values fail startup. |
-| `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports and imports at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
+| `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
