@@ -883,7 +883,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get catalog info",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerCatalog.getCatalogInfo",
-    description: "Return the open catalog's path and name and the Lightroom version (major, minor, revision, build).",
+    description: "Return the open catalog's path and name and the Lightroom version.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -1904,7 +1904,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.resetDevelopAdjustments",
     description:
-      "Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); recover through Lightroom History. Opens each in Develop; shared restoration rules apply. Reads back crop, Upright, masks and tone; unchanged (after one retry) names what Lightroom kept and sets success false. Returns reset/unchanged/skipped/failed; missing/duplicates skipped. Stops near 240 s or cancellation with remaining_ids to retry.",
+      "Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); undo via History. Opens each in Develop; shared restoration rules apply. Verifies crop, Upright, masks and tone; unchanged (after one retry) names what Lightroom kept, success false. Returns reset/unchanged/skipped/failed; missing/duplicates skipped. Stops near 240 s or on cancel; see remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
