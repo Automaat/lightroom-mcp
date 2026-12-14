@@ -138,13 +138,15 @@ function UprightGuides.settingsFor(stored)
     return settings
 end
 
--- The Upright keys and Transform sliders a write can change, copied from saved
--- settings so a failed write can put them back.
+-- The Upright keys, Guided matrix and Transform sliders a write can change,
+-- copied from saved settings so a failed write can put them back. The guides
+-- are written with the matrix cleared, so the matrix is written back too.
 function UprightGuides.snapshot(settings)
     settings = settings or {}
     local saved = {
         PerspectiveUpright = settings.PerspectiveUpright or 0,
         UprightFourSegmentsCount = settings.UprightFourSegmentsCount or 0,
+        [UprightGuides.TRANSFORM_KEY] = settings[UprightGuides.TRANSFORM_KEY],
     }
     for i = 1, UprightGuides.MAX_GUIDES do
         saved[segmentKey(i)] = settings[segmentKey(i)]
