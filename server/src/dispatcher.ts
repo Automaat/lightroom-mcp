@@ -1,3 +1,5 @@
+import { TOOL_CONTRACTS } from "./tool-contracts.js";
+
 export interface ToolProgress {
   progress: number;
   total?: number;
@@ -75,6 +77,14 @@ const seconds = (ms: number) => Math.max(0, Math.round(ms / 1000));
 export const BUSY_HINT =
   "Lightroom is probably busy: a catalog write is in progress, or Lightroom is saving metadata (XMP) to files. " +
   "With \"Automatically write changes into XMP\" on, every write queues sidecar writes that can hold the catalog for minutes.";
+
+// Lightroom's own alerts ("No sky detected", AI Updates) block every later
+// Develop call, and the plug-in cannot close them.
+export const DIALOG_HINT =
+  "Lightroom may be showing a dialog (for example \"No sky detected\"); close it with OK in Lightroom before the next Develop call.";
+const DIALOG_HINT_ACTIONS = new Set(
+  TOOL_CONTRACTS.filter((tool) => tool.toolset === "develop" || tool.toolset === "masks").map((tool) => tool.name),
+);
 
 export class Dispatcher {
   private pending = new Map<string, PendingResponse>();
@@ -234,7 +244,8 @@ export class Dispatcher {
       : this.cancelsOnTimeout(action)
         ? " The plug-in was asked to stop at the next chunk; some photos may already have been changed, so check before retrying, and retry with fewer photos."
         : " Lightroom may still finish it, and some photos may already have been changed, so check before retrying.";
-    return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}`;
+    const dialog = DIALOG_HINT_ACTIONS.has(action) ? ` ${DIALOG_HINT}` : "";
+    return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}${dialog}`;
   }
 
   /** Requests that timed out and have not been answered yet (for diagnostics). */

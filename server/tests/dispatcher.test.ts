@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
-import { Dispatcher } from '../src/dispatcher.js';
+import { DIALOG_HINT, Dispatcher } from '../src/dispatcher.js';
 
 interface SentRequest {
   id: string;
@@ -309,6 +309,19 @@ describe('Dispatcher', () => {
       const err = (await expire(d.call('get_photo_metadata', {}))) as Error;
       expect(err.message).toMatch(/^Plugin response timeout \(1s\): Lightroom did not answer get_photo_metadata in time\./);
       expect(err.message).toContain('XMP');
+    });
+
+    it.each(['create_mask', 'combine_mask', 'apply_denoise', 'set_develop_settings'])(
+      'ends a %s timeout with the dialog hint',
+      async (action) => {
+        const err = (await expire(d.call(action, {}))) as Error;
+        expect(err.message.endsWith(` ${DIALOG_HINT}`)).toBe(true);
+      },
+    );
+
+    it.each(['get_photo_metadata', 'set_keywords'])('leaves the dialog hint off a core %s timeout', async (action) => {
+      const err = (await expire(d.call(action, {}))) as Error;
+      expect(err.message).not.toContain('showing a dialog');
     });
 
     it('asks the plug-in to cancel a request it gave up on', async () => {
