@@ -262,6 +262,20 @@ describe('published schema trims', () => {
       .not.toBeNull();
   });
 
+  it('names an odd-length point curve once, also across items', () => {
+    const odd = [0, 0, 128, 140, 255];
+    expect(validateToolArgs('set_develop_settings', { photo_id: 1, settings: { ToneCurvePV2012: odd } })).toBe(
+      'Invalid arguments for set_develop_settings: settings.ToneCurvePV2012 must hold an even number of values (x, y pairs)',
+    );
+    const items = Array.from({ length: 100 }, (_, i) => ({ photo_id: i + 1, settings: { ToneCurvePV2012Red: odd } }));
+    const message = validateToolArgs('set_develop_settings', { items });
+    expect(message).toBe(
+      'Invalid arguments for set_develop_settings: items.*.settings.ToneCurvePV2012Red must hold an even number of values '
+        + '(x, y pairs) in 100 items (first: items.0.settings.ToneCurvePV2012Red, items.1.settings.ToneCurvePV2012Red, '
+        + 'items.2.settings.ToneCurvePV2012Red)',
+    );
+  });
+
   it('describes a mask slider only where the name and bounds do not', () => {
     const tool = TOOL_DEFINITIONS.find(t => t.name === 'create_gradient_mask')!;
     const adjustments = (tool.inputSchema.properties as Record<string, { properties: Record<string, Record<string, unknown>> }>).adjustments;

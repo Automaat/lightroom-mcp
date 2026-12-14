@@ -33,7 +33,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local photos = {}
         for i = 1, 3 do
             photos[i] = helper.fakePhoto({ id = i, title = "T" .. i, rating = i, cameraModel = "ILCE-7RM5",
-                altTextAccessibility = "Alt " .. i })
+                aperture = 2.8, altTextAccessibility = "Alt " .. i })
         end
         local catalog, Handler = setup(photos)
         local inBatch, formattedBatches = false, 0
@@ -54,9 +54,13 @@ describe("HandlerMetadata.getPhotoMetadata", function()
                 assert(inBatch or key == "virtualCopies", "per-photo read of " .. key)
                 return raw(self, key)
             end
+            -- Formatted values differ from raw ones, as in Lightroom, so a key
+            -- read through the wrong batch shows in the result.
             photo.getFormattedMetadata = function(self, key)
                 assert(inBatch, "per-photo read of " .. key)
-                return formatted(self, key)
+                local value = formatted(self, key)
+                if type(value) == "number" then return "formatted " .. value end
+                return value
             end
         end
 
@@ -65,6 +69,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         assert.are.equal(1, formattedBatches)
         assert.are.equal("T2", result.photos[2].title)
         assert.are.equal(3, result.photos[3].rating)
+        assert.are.equal("formatted 2.8", result.photos[1].aperture)
         assert.are.equal("ILCE-7RM5", result.photos[1].cameraModel)
         assert.are.same({ alt_text = "Alt 2" }, result.photos[2].accessibility)
     end)

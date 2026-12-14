@@ -4,6 +4,7 @@ import {
   deleteMasksValidationSchema,
   developSettingKeysValidationSchema,
   developSettingsValidationSchema,
+  POINT_CURVE_SETTING_KEYS,
   TOOL_CONTRACTS,
 } from "./tool-contracts.js";
 import { PREVIEW_SIZE_ERROR } from "./preview-sizes.js";
@@ -56,6 +57,27 @@ function problemOf(error: { instancePath?: string; message?: string; params?: un
     ? `must be ${params.type.join(" or ")}`
     : error.message ?? "is invalid";
   return { field, what };
+}
+
+const POINT_CURVE_KEYS = new Set<string>(POINT_CURVE_SETTING_KEYS);
+const ODD_CURVE = "must hold an even number of values (x, y pairs)";
+
+function valueAt(args: unknown, instancePath: string): unknown {
+  let value = args;
+  for (const segment of instancePath.split("/").slice(1)) {
+    if (!value || typeof value !== "object") return undefined;
+    value = (value as Record<string, unknown>)[segment];
+  }
+  return value;
+}
+
+// An odd-length point curve fails every even-length alternative of the
+// validation schema, one "must NOT have fewer than N items" per pair count.
+function isOddPointCurve(args: unknown, instancePath: string): boolean {
+  const key = instancePath.slice(instancePath.lastIndexOf("/") + 1);
+  if (!POINT_CURVE_KEYS.has(key)) return false;
+  const value = valueAt(args, instancePath);
+  return Array.isArray(value) && value.length % 2 === 1;
 }
 
 const textOf = (field: string, what: string) => (field ? `${field} ${what}` : what);
@@ -140,6 +162,8 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   const problems = (validate.errors ?? []).map(error =>
     name === "get_photo_preview" && error.instancePath === "/size"
       ? { field: "", what: PREVIEW_SIZE_ERROR }
-      : problemOf(error));
+      : isOddPointCurve(args, error.instancePath)
+        ? { field: problemOf(error).field, what: ODD_CURVE }
+        : problemOf(error));
   return `Invalid arguments for ${name}: ${summarize(problems).join("; ")}`;
 }
