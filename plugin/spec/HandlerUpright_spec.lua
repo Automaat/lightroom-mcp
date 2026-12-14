@@ -34,7 +34,14 @@ describe("HandlerUpright.setGuides", function()
             calls.histories[#calls.histories + 1] = historyName
             if opts.ignoreRestore and #calls.writes > 1 then return end
             if opts.ignoreSliderWrites and written.PerspectiveUpright == nil then return end
-            for k, v in pairs(written) do settings[k] = v end
+            for k, v in pairs(written) do
+                -- Lightroom drops a matrix written as "" (live on LrC 16.0.1).
+                if k == "UprightTransform_5" and v == "" then
+                    settings[k] = nil
+                elseif not (k == "UprightTransform_5" and opts.ignoreMatrixWrites) then
+                    settings[k] = v
+                end
+            end
             if opts.mangle and #calls.writes == 1 then settings.UprightFourSegments_1 = "0,0,0,0" end
         end
         local catalog = helper.fakeCatalog({ photos = { photo } })
@@ -46,7 +53,7 @@ describe("HandlerUpright.setGuides", function()
                     assert.are.equal(5, value)
                     calls.setValue = calls.setValue + 1
                     if opts.failComputes and calls.setValue <= opts.failComputes then return end
-                    settings.UprightTransform_5 = matrixFor(settings)
+                    settings.UprightTransform_5 = opts.constantMatrix or matrixFor(settings)
                     -- Lightroom resets these sliders when it computes a Guided correction.
                     for _, key in ipairs({ "PerspectiveVertical", "PerspectiveHorizontal", "PerspectiveRotate" }) do
                         if settings[key] ~= nil then settings[key] = 0 end
@@ -165,7 +172,7 @@ describe("HandlerUpright.setGuides", function()
     it("recomputes the previous Guided matrix and writes back the sliders the recompute resets", function()
         local previous = guidedWithSliders()
         local previousMatrix = previous.UprightTransform_5
-        setup({ settings = previous, mangleOnCompute = true })
+        setup({ settings = previous, mangleOnCompute = true, ignoreMatrixWrites = true })
 
         local ok, err = pcall(Handler.setGuides, { photo_id = '7115', guides = GUIDES })
         assert.is_false(ok)
@@ -182,11 +189,36 @@ describe("HandlerUpright.setGuides", function()
     end)
 
     it("says so when the Transform sliders do not come back after the recompute", function()
-        setup({ settings = guidedWithSliders(), mangleOnCompute = true, ignoreSliderWrites = true })
+        setup({ settings = guidedWithSliders(), mangleOnCompute = true, ignoreSliderWrites = true,
+            ignoreMatrixWrites = true })
         local ok, err = pcall(Handler.setGuides, { photo_id = '7115', guides = GUIDES })
         assert.is_false(ok)
         assert.truthy(tostring(err):find(
             "restoring the previous Upright settings failed: PerspectiveVertical reads back as 0, not 3", 1, true), tostring(err))
+    end)
+
+    it("accepts new guides whose correction equals the previous one", function()
+        local previous = guidedWithSliders()
+        setup({ settings = previous, constantMatrix = previous.UprightTransform_5 })
+
+        local result = Handler.setGuides({ photo_id = '7115', guides = GUIDES })
+
+        assert.is_true(result.success)
+        assert.are.equal(1, calls.setValue)
+        assert.are.equal(previous.UprightTransform_5, settings.UprightTransform_5)
+        assert.are.equal("", calls.writes[1].UprightTransform_5)
+    end)
+
+    it("writes the previous matrix back on failure instead of recomputing it", function()
+        local previous = guidedWithSliders()
+        local previousMatrix = previous.UprightTransform_5
+        setup({ settings = previous, mangleOnCompute = true })
+
+        local ok = pcall(Handler.setGuides, { photo_id = '7115', guides = GUIDES })
+
+        assert.is_false(ok)
+        assert.are.equal(1, calls.setValue)
+        assert.are.equal(previousMatrix, settings.UprightTransform_5)
     end)
 
     it("leaves the sliders Lightroom reset when the new correction is computed", function()

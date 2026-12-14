@@ -25,10 +25,11 @@ local COMPUTE_TOTAL_SECONDS = COMPUTE_TIMEOUT_SECONDS + 2 * COMPUTE_RETRY_SECOND
 local TRANSFORM_KEY = UprightGuides.TRANSFORM_KEY
 
 local SERVER_LONG_RUNNING_TIMEOUT_SECONDS = 300
--- Worst case for one more photo: opening it (up to about 13 s when Lightroom
--- has to switch the source), the write and its read-back, all three compute
--- tiers, and a restore that recomputes the previous matrix.
-local BATCH_PHOTO_RESERVE_SECONDS = 60
+-- Worst case for one more photo: opening it (up to about 13.5 s when
+-- Lightroom has to switch the source), the write and all three compute tiers
+-- (24 s), a restore that recomputes the previous matrix (17 s), and restoring
+-- the selection afterwards (10 s), plus the settings reads while polling.
+local BATCH_PHOTO_RESERVE_SECONDS = 80
 local BATCH_TIME_BUDGET_SECONDS = SERVER_LONG_RUNNING_TIMEOUT_SECONDS - BATCH_PHOTO_RESERVE_SECONDS
 local MAX_BATCH_ITEMS = 50
 
@@ -138,16 +139,21 @@ local function prepare(catalog, photo, photoId, displayed)
     -- Guides on the lines of the current ones give the same matrix back, so an
     -- unchanged matrix proves nothing stale there; otherwise it must change.
     local sameMatrixExpected = previousTransform ~= nil and UprightGuides.sameLines(stored, before)
-    return {
+    local prep = {
         photoId = photoId,
         stored = stored,
         saved = UprightGuides.snapshot(before),
         previousTransform = previousTransform,
-        isComputed = function(settings)
-            local transform = settings[TRANSFORM_KEY]
-            return transform ~= nil and (sameMatrixExpected or transform ~= previousTransform)
-        end,
     }
+    -- The guides are written with the matrix cleared; once Lightroom has kept
+    -- that, any matrix is a fresh one, even if it equals the previous matrix
+    -- (different guides can need the same correction, such as none at all).
+    function prep.isComputed(settings)
+        local transform = settings[TRANSFORM_KEY]
+        if transform == nil or transform == "" then return false end
+        return prep.cleared or sameMatrixExpected or transform ~= previousTransform
+    end
+    return prep
 end
 
 -- Write the guides, verify them and have Lightroom compute the matrix; on any
@@ -156,6 +162,7 @@ end
 local function applyGuides(catalog, photo, prep)
     local stored, photoId = prep.stored, prep.photoId
     local guideSettings = UprightGuides.settingsFor(stored)
+    guideSettings[TRANSFORM_KEY] = ""
     local started = LrDate.currentTime()
     writeSettings(catalog, photo, guideSettings, HISTORY_NAME)
 
@@ -180,6 +187,8 @@ local function applyGuides(catalog, photo, prep)
 
     local checked, checkError = LrTasks.pcall(function()
         if not guidesKept() then return end
+        local transform = readSettings(catalog, photo)[TRANSFORM_KEY]
+        prep.cleared = transform == nil or transform == ""
         if computeWithin(COMPUTE_TIMEOUT_SECONDS) then
             tier = "first"
         elseif computeWithin(COMPUTE_RETRY_SECONDS) then

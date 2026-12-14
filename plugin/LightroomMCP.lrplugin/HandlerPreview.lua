@@ -77,7 +77,8 @@ end
 -- Returns a JPEG of the photo as Lightroom renders it (develop settings
 -- applied, so raw files work), base64-encoded for the JSON response. The
 -- server turns `image` into an MCP image block.
-local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
+-- offerExport: only get_photo_preview takes render, so only its errors name it.
+local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport)
     if not args.photo_id then
         error("photo_id is required")
     end
@@ -127,6 +128,9 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
         return data
     end
 
+    local function hint()
+        return offerExport and cachedPreviewHint(catalog, photo) or ""
+    end
     local function tooBig(data)
         if #data > byteLimit then return true end
         local w, h = jpegDimensions(data)
@@ -136,6 +140,10 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
     local edge = size
     local jpeg, renderedBy
     if args.render == "export" then
+        local format
+        catalog:withReadAccessDo(function() format = photo:getRawMetadata('fileFormat') end)
+        -- An export of a video would read the whole file into memory.
+        if format == 'VIDEO' then error('render "export" is refused for videos', 0) end
         local checked, aiMasks = LrTasks.pcall(hasAiMasks, catalog, photo)
         if not checked then error("Could not read the photo's masks: " .. tostring(aiMasks), 0) end
         if aiMasks then
@@ -150,7 +158,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
             -- Only where an export is known to help; an offline original cannot be exported.
             local message = tostring(data)
             if message:find("error loading thumb", 1, true) then
-                message = message .. cachedPreviewHint(catalog, photo)
+                message = message .. hint()
             end
             error(message, 0)
         end
@@ -167,12 +175,12 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
         local width, height = jpegDimensions(jpeg)
         if width ~= nil and math.max(width, height) > MAX_RETURNED_EDGE then
             error(string.format("Lightroom has only a %dx%d preview of this photo right now, over %d px even at size %d",
-                width, height, MAX_RETURNED_EDGE, MIN_SIZE) .. cachedPreviewHint(catalog, photo), 0)
+                width, height, MAX_RETURNED_EDGE, MIN_SIZE) .. hint(), 0)
         end
     end
     if #jpeg > byteLimit then
         error(string.format("Preview is %d bytes, over the %d byte limit even at size %d",
-            #jpeg, byteLimit, MIN_SIZE) .. (renderedBy and "" or cachedPreviewHint(catalog, photo)), 0)
+            #jpeg, byteLimit, MIN_SIZE) .. (renderedBy and "" or hint()), 0)
     end
 
     local width, height = jpegDimensions(jpeg)
@@ -197,7 +205,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions)
 end
 
 function PreviewHandler.getPhotoPreview(args)
-    return renderPreview(args)
+    return renderPreview(args, nil, nil, nil, true)
 end
 
 function PreviewHandler.getPhotoPreviews(args)
@@ -235,7 +243,7 @@ function PreviewHandler.getPhotoStats(args)
     if type(args.photo_ids) ~= "table" or #args.photo_ids ~= 1 then
         error("The server requests one statistics preview at a time")
     end
-    return PreviewHandler.getPhotoPreview({ photo_id = args.photo_ids[1], size = DEFAULT_SIZE })
+    return renderPreview({ photo_id = args.photo_ids[1], size = DEFAULT_SIZE })
 end
 
 function PreviewHandler.findDuplicateGroups(args)
@@ -250,7 +258,7 @@ function PreviewHandler.findDuplicateGroups(args)
         captureTime = photo:getRawMetadata("dateTimeOriginal")
     end)
     if type(captureTime) ~= "number" then error("No raw capture time") end
-    local result = PreviewHandler.getPhotoPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
     result.capture_time = captureTime
     return result
 end

@@ -326,6 +326,25 @@ describe("HandlerPreview export render", function()
         assert.are.same({ { id = "1", edge = 2000 } }, renders)
     end)
 
+    it("refuses an export render for a video", function()
+        local photo = previewPhoto({ id = "1", fileFormat = "VIDEO" }, function(_, _, _, cb) cb(fakeJpeg()) end)
+        local _, Handler = setup({ photo })
+        assert.has_error(function() Handler.getPhotoPreview({ photo_id = "1", render = "export" }) end,
+            'render "export" is refused for videos')
+        assert.are.equal(0, #renders)
+    end)
+
+    it("names the export render only on get_photo_preview, which takes it", function()
+        local photo = previewPhoto({ id = "1" }, function(_, _, _, cb) cb(nil, "error loading thumb") end)
+        local _, Handler = setup({ photo })
+        local batch = Handler.getPhotoPreviews({ photo_ids = { "1" } })
+        assert.truthy(batch.previews[1].error:find("error loading thumb", 1, true))
+        assert.is_nil(batch.previews[1].error:find('render "export"', 1, true))
+        local ok, err = pcall(Handler.getPhotoStats, { photo_ids = { "1" } })
+        assert.is_false(ok)
+        assert.is_nil(tostring(err):find('render "export"', 1, true))
+    end)
+
     it("refuses an export render for a photo with AI masks, whose export can open a blocking dialog", function()
         local photo = previewPhoto({ id = "1", developSettings = { MaskGroupBasedCorrections = {
             { CorrectionID = "m1", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 1, MaskDigest = "d" } } },

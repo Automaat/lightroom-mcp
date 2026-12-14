@@ -105,7 +105,16 @@ async function savePreviews(result: unknown, folder: string): Promise<unknown> {
   };
   if (typeof result === "object" && result !== null && "previews" in result && Array.isArray(result.previews)) {
     const previews: unknown[] = [];
-    for (const preview of result.previews) previews.push(await save(preview));
+    // One file that cannot be written fails only its preview, so the paths of
+    // the files already written are still returned.
+    for (const preview of result.previews) {
+      try {
+        previews.push(await save(preview));
+      } catch (e) {
+        const { image: _image, ...rest } = preview as { image?: unknown };
+        previews.push({ ...rest, error: `save_to: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
     return { ...result, previews };
   }
   return save(result);

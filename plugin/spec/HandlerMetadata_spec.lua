@@ -33,7 +33,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local photos = {}
         for i = 1, 3 do
             photos[i] = helper.fakePhoto({ id = i, title = "T" .. i, rating = i, cameraModel = "ILCE-7RM5",
-                altTextAccessibility = "Alt " .. i })
+                aperture = 2.8, altTextAccessibility = "Alt " .. i })
         end
         local catalog, Handler = setup(photos)
         local inBatch, formattedBatches = false, 0
@@ -54,9 +54,13 @@ describe("HandlerMetadata.getPhotoMetadata", function()
                 assert(inBatch or key == "virtualCopies", "per-photo read of " .. key)
                 return raw(self, key)
             end
+            -- Formatted values differ from raw ones, as in Lightroom, so a key
+            -- read through the wrong batch shows in the result.
             photo.getFormattedMetadata = function(self, key)
                 assert(inBatch, "per-photo read of " .. key)
-                return formatted(self, key)
+                local value = formatted(self, key)
+                if type(value) == "number" then return "formatted " .. value end
+                return value
             end
         end
 
@@ -65,6 +69,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         assert.are.equal(1, formattedBatches)
         assert.are.equal("T2", result.photos[2].title)
         assert.are.equal(3, result.photos[3].rating)
+        assert.are.equal("formatted 2.8", result.photos[1].aperture)
         assert.are.equal("ILCE-7RM5", result.photos[1].cameraModel)
         assert.are.same({ alt_text = "Alt 2" }, result.photos[2].accessibility)
     end)
@@ -128,7 +133,8 @@ describe("HandlerMetadata.getPhotoMetadata", function()
 
     it("preserves all other fields and reads duplicate sections only once", function()
         local photo = helper.fakePhoto({ id = "1", rating = 3,
-            developSettings = { Exposure2012 = 0.5, Contrast2012 = 42 } })
+            developSettings = { Exposure2012 = 0.5, Contrast2012 = 42,
+                IncrementalTemperature = 12, IncrementalTint = -3 } })
         local reads = 0
         local getDevelopSettings = photo.getDevelopSettings
         photo.getDevelopSettings = function(self)
@@ -141,7 +147,8 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local duplicate = Handler.getPhotoMetadata({ photo_id = "1",
             sections = { "developSettings", "developSettings" } })
         assert.are.same(full, duplicate)
-        assert.are.same({ exposure = 0.5, contrast = 42 }, full.developSettings)
+        assert.are.same({ exposure = 0.5, contrast = 42, incrementalTemperature = 12, incrementalTint = -3 },
+            full.developSettings)
         full.developSettings = nil
         assert.are.same(default, full)
         assert.are.equal(2, reads)
@@ -467,6 +474,7 @@ describe("HandlerMetadata.getPhotoMetadata", function()
             "GrainAmount", "GrainSize", "GrainFrequency",
         },
         parametricSplits = { "ParametricShadowSplit", "ParametricMidtoneSplit", "ParametricHighlightSplit" },
+        extended = { "CameraProfile", "PerspectiveX", "PerspectiveY", "DefringePurpleAmount", "DefringePurpleHueLo", "DefringePurpleHueHi", "DefringeGreenAmount", "DefringeGreenHueLo", "DefringeGreenHueHi", "ColorGradeBlending", "ColorGradeGlobalHue", "ColorGradeGlobalSat", "ColorGradeGlobalLum", "ColorGradeShadowLum", "ColorGradeMidtoneHue", "ColorGradeMidtoneSat", "ColorGradeMidtoneLum", "ColorGradeHighlightLum", "SplitToningShadowHue", "SplitToningShadowSaturation", "SplitToningHighlightHue", "SplitToningHighlightSaturation", "SplitToningBalance", "CurveRefineSaturation", "OverrideLookVignette", "AllowFilters" },
     }
 
     for field, keys in pairs(EXPECTED_SDK_GROUPS) do
@@ -994,5 +1002,48 @@ describe("HandlerMetadata.setMetadata", function()
 
         assert.are.equal(0, catalog.getQueryCount())
         assert.are.equal("Keep", p1:getRawMetadata("title"))
+    end)
+end)
+
+describe("HandlerMetadata bulk calls", function()
+    local function photos(n)
+        local list = {}
+        for i = 1, n do list[i] = helper.fakePhoto({ id = tostring(i), path = "/" .. i .. ".jpg" }) end
+        return list
+    end
+    local function ids(n)
+        local list = {}
+        for i = 1, n do list[i] = tostring(i) end
+        return list
+    end
+
+    it("set_location writes 120 photos in three transactions", function()
+        local list = photos(120)
+        local catalog, Handler = setup(list)
+        local r = Handler.setLocation({ photo_ids = ids(120), country = "Greece", iso_country_code = "GR" })
+        assert.are.equal(120, r.updated)
+        assert.are.equal(3, catalog.getWriteAccessCount())
+        assert.are.equal("GR", list[120]:getRawMetadata("isoCountryCode"))
+    end)
+
+    it("set_gps and set_metadata are chunked too", function()
+        local list = photos(60)
+        local catalog, Handler = setup(list)
+        Handler.setGps({ photo_ids = ids(60), latitude = 37.1, longitude = 25.4 })
+        assert.are.equal(2, catalog.getWriteAccessCount())
+        Handler.setMetadata({ photo_ids = ids(60), title = "Naxos" })
+        assert.are.equal(4, catalog.getWriteAccessCount())
+        assert.are.equal("Naxos", list[60]:getRawMetadata("title"))
+    end)
+
+    it("get_photo_metadata reads 100 photos in short read gates, in request order", function()
+        local list = photos(100)
+        local catalog, Handler = setup(list)
+        local before = catalog.getReadAccessCount()
+        local r = Handler.getPhotoMetadata({ photo_ids = ids(100) })
+        assert.are.equal(100, #r.photos)
+        assert.are.equal("1", r.photos[1].id)
+        assert.are.equal("100", r.photos[100].id)
+        assert.are.equal(5, catalog.getReadAccessCount() - before)
     end)
 end)

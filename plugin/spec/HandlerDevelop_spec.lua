@@ -736,7 +736,35 @@ describe("HandlerDevelop.setDevelopSettings values", function()
         reject({ LensProfileEnable = true }, "LensProfileEnable must be 0 or 1")
         reject({ LensProfileEnable = 2 }, "LensProfileEnable must be 0 or 1")
         reject({ CropTop = 5 }, "CropTop must be a number from 0 to 1")
+        reject({ IncrementalTemperature = 101 }, "IncrementalTemperature must be a number from -100 to 100")
+        reject({ IncrementalTint = -101 }, "IncrementalTint must be a number from -100 to 100")
         reject({ CropTop = 0.8, CropBottom = 0.2 }, "CropTop must be less than CropBottom")
+    end)
+
+    it("validates the extended keys with their own types and ranges", function()
+        local p = helper.fakePhoto({ id = "1", path = "/1.jpg" })
+        local Handler = select(2, setup({ photos = { p } }))
+        assert.is_true(Handler.setDevelopSettings({
+            photo_id = "1",
+            settings = {
+                CameraProfile = "Adobe Standard", LensProfileSetup = "LensDefaults", AutoLateralCA = 1,
+                AllowFilters = 1, OverrideLookVignette = false, PerspectiveX = -100, PerspectiveY = 12.5,
+                DefringePurpleAmount = 20, DefringeGreenHueLo = 40, ColorGradeBlending = 50,
+                ColorGradeGlobalHue = 360, ColorGradeShadowLum = -100, SplitToningBalance = 0,
+                SplitToningShadowSaturation = 30, CurveRefineSaturation = 100,
+            },
+        }).success)
+        reject({ PerspectiveX = 101 }, "PerspectiveX must be a number from -100 to 100")
+        reject({ ColorGradeGlobalHue = 361 }, "ColorGradeGlobalHue must be a number from 0 to 360")
+        reject({ DefringePurpleAmount = 21 }, "DefringePurpleAmount must be a number from 0 to 20")
+        reject({ AutoLateralCA = 2 }, "AutoLateralCA must be 0 or 1")
+        reject({ OverrideLookVignette = 1 }, "OverrideLookVignette must be true or false")
+        reject({ CameraProfile = 5 }, "Invalid value for develop setting CameraProfile")
+        reject({ LensProfileSetup = "Bogus" }, "Invalid value for develop setting LensProfileSetup")
+        reject({ CurveRefineSaturation = 150 }, "CurveRefineSaturation must be a number from 0 to 100")
+        reject({ DefringePurpleHueLo = 90, DefringePurpleHueHi = 10 }, "DefringePurpleHueLo must be less than DefringePurpleHueHi")
+        reject({ DefringeGreenHueLo = 60, DefringeGreenHueHi = 60 }, "DefringeGreenHueLo must be less than DefringeGreenHueHi")
+        reject({ ColorGradeShadowHue = 200 }, "ColorGradeShadowHue")
     end)
 
     it("accepts values at the limits", function()
@@ -747,9 +775,74 @@ describe("HandlerDevelop.setDevelopSettings values", function()
             settings = {
                 Exposure2012 = 5, Contrast2012 = -100, WhiteBalance = "As Shot", ConvertToGrayscale = true,
                 CropTop = 0, CropBottom = 1, ToneCurveName2012 = "Linear",
+                IncrementalTemperature = 100, IncrementalTint = -100,
             },
         })
         assert.is_true(r.success)
+        assert.are.equal("As Shot", p:getRawMetadata("__appliedSettings").WhiteBalance)
+    end)
+
+    it("writes a nonzero incremental white balance as Custom unless WhiteBalance is given", function()
+        local cases = {
+            { { IncrementalTemperature = 40 }, "Custom" },
+            { { IncrementalTint = -5 }, "Custom" },
+            { { IncrementalTemperature = 0, IncrementalTint = 0 }, nil },
+            { { IncrementalTemperature = 40, WhiteBalance = "Auto" }, "Auto" },
+            { { Exposure2012 = 1 }, nil },
+        }
+        for _, case in ipairs(cases) do
+            local p = helper.fakePhoto({ id = "1", path = "/1.jpg" })
+            local Handler = select(2, setup({ photos = { p } }))
+            Handler.setDevelopSettings({ photo_id = "1", settings = case[1] })
+            assert.are.equal(case[2], p:getRawMetadata("__appliedSettings").WhiteBalance)
+        end
+        assert.is_nil(cases[1][1].WhiteBalance)
+    end)
+
+    it("writes each items entry with a nonzero incremental white balance as Custom", function()
+        local p1 = helper.fakePhoto({ id = "1", path = "/1.jpg" })
+        local p2 = helper.fakePhoto({ id = "2", path = "/2.jpg" })
+        local Handler = select(2, setup({ photos = { p1, p2 } }))
+        Handler.setDevelopSettings({ items = {
+            { photo_id = "1", settings = { IncrementalTint = 30 } },
+            { photo_id = "2", settings = { Exposure2012 = 0.5 } },
+        } })
+        assert.are.same({ IncrementalTint = 30, WhiteBalance = "Custom" }, p1:getRawMetadata("__appliedSettings"))
+        assert.are.same({ Exposure2012 = 0.5 }, p2:getRawMetadata("__appliedSettings"))
+    end)
+end)
+
+describe("HandlerDevelop incremental white balance in copies and presets", function()
+    local function source()
+        return helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = {
+            WhiteBalance = "Auto", IncrementalTemperature = 9, IncrementalTint = 0, Exposure2012 = 1,
+        } })
+    end
+
+    it("copies listed incremental keys as Custom white balance", function()
+        local target = helper.fakePhoto({ id = "11", path = "/t.jpg" })
+        local Handler = select(2, setup({ photos = { source(), target } }))
+        Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11" },
+            settings = { "IncrementalTemperature", "IncrementalTint" } })
+        assert.are.same({ IncrementalTemperature = 9, IncrementalTint = 0, WhiteBalance = "Custom" },
+            target:getRawMetadata("__appliedSettings"))
+    end)
+
+    it("keeps the source WhiteBalance when it is listed", function()
+        local target = helper.fakePhoto({ id = "11", path = "/t.jpg" })
+        local Handler = select(2, setup({ photos = { source(), target } }))
+        Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11" },
+            settings = { "WhiteBalance", "IncrementalTemperature" } })
+        assert.are.same({ IncrementalTemperature = 9, WhiteBalance = "Auto" },
+            target:getRawMetadata("__appliedSettings"))
+    end)
+
+    it("captures listed incremental keys in a preset as Custom white balance", function()
+        local _, Handler, state = setup({ photos = { source() } })
+        Handler.createDevelopPreset({ photo_id = "10", preset_name = "Warm v1",
+            settings = { "IncrementalTemperature" } })
+        assert.are.same({ IncrementalTemperature = 9, WhiteBalance = "Custom" },
+            state.pluginPresets[1]:getSetting())
     end)
 end)
 

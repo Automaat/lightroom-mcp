@@ -35,10 +35,12 @@ const EXPECTED_TOOL_NAMES = [
   'get_collection_photos',
   'remove_from_collection',
   'delete_collection',
+  'delete_collection_set',
   'set_keywords',
   'remove_keyword_subtree',
   'list_keywords',
   'rename_keyword',
+  'set_keyword_synonyms',
   'set_rating_and_flag',
   'undo_last_step',
   'remove_photos_from_catalog',
@@ -106,8 +108,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 74 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(74);
+  it('contains exactly 76 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(76);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -225,6 +227,16 @@ describe('published schema compatibility', () => {
 });
 
 describe('listToolsHandler', () => {
+  it('leaves arguments that write files or History out of the read-only tool list', () => {
+    const properties = (name: string, readOnly: boolean) => Object.keys(
+      listToolsHandler(new Set(['core']), readOnly).tools.find(t => t.name === name)!.inputSchema.properties ?? {});
+    expect(properties('get_photo_preview', false)).toEqual(expect.arrayContaining(['render', 'save_to']));
+    expect(properties('get_photo_preview', true)).not.toEqual(expect.arrayContaining(['render']));
+    expect(properties('get_photo_preview', true)).not.toContain('save_to');
+    expect(properties('get_photo_previews', true)).not.toContain('save_to');
+    expect(properties('get_photo_preview', true)).toContain('photo_id');
+  });
+
   it('returns { tools: TOOL_DEFINITIONS }', () => {
     const result = listToolsHandler(new Set(['core', 'develop', 'masks']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
@@ -258,6 +270,20 @@ describe('published schema trims', () => {
     expect(curve.description).toContain('always even');
     expect(validateToolArgs('set_develop_settings', { photo_id: 1, settings: { ToneCurvePV2012: [0, 0, 128, 140, 255] } }))
       .not.toBeNull();
+  });
+
+  it('names an odd-length point curve once, also across items', () => {
+    const odd = [0, 0, 128, 140, 255];
+    expect(validateToolArgs('set_develop_settings', { photo_id: 1, settings: { ToneCurvePV2012: odd } })).toBe(
+      'Invalid arguments for set_develop_settings: settings.ToneCurvePV2012 must hold an even number of values (x, y pairs)',
+    );
+    const items = Array.from({ length: 100 }, (_, i) => ({ photo_id: i + 1, settings: { ToneCurvePV2012Red: odd } }));
+    const message = validateToolArgs('set_develop_settings', { items });
+    expect(message).toBe(
+      'Invalid arguments for set_develop_settings: items.*.settings.ToneCurvePV2012Red must hold an even number of values '
+        + '(x, y pairs) in 100 items (first: items.0.settings.ToneCurvePV2012Red, items.1.settings.ToneCurvePV2012Red, '
+        + 'items.2.settings.ToneCurvePV2012Red)',
+    );
   });
 
   it('describes a mask slider only where the name and bounds do not', () => {
@@ -301,11 +327,13 @@ describe('tool required fields', () => {
     ['get_collection_photos', ['collection_name']],
     ['remove_from_collection', ['collection_name', 'photo_ids']],
     ['delete_collection', ['collection_name']],
+    ['delete_collection_set', ['collection_set']],
     ['set_keywords', ['photo_ids']],
     ['set_rating_and_flag', ['photo_ids']],
     ['undo_last_step', ['confirm']],
     ['set_color_label', ['photo_ids', 'label']],
     ['rename_keyword', ['keyword', 'new_name']],
+    ['set_keyword_synonyms', ['keyword']],
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
@@ -442,7 +470,7 @@ describe('develop setting schema', () => {
     const definitions = tools.map(({ name, description, inputSchema }) =>
       JSON.stringify({ name, description, inputSchema })).join('');
     const schemas = tools.map(t => JSON.stringify(t.inputSchema)).join('');
-    expect(definitions.length).toBeLessThanOrEqual(7000);
+    expect(definitions.length).toBeLessThanOrEqual(7500);
     for (const key of DEVELOP_SETTING_KEYS) {
       expect(schemas.split(JSON.stringify(key)).length - 1).toBe(1);
     }
@@ -453,7 +481,7 @@ describe('develop setting schema', () => {
   it('accepts mixed valid settings and copy keys', () => {
     expect(validateToolArgs('set_develop_settings', {
       photo_id: 914,
-      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot',
+      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot', IncrementalTemperature: -20,
         ToneCurvePV2012: [0, 0, 64, 48, 192, 210, 255, 255] },
     })).toBeNull();
     expect(validateToolArgs('copy_develop_settings', {
@@ -521,6 +549,20 @@ describe('develop setting schema', () => {
     expect(properties.settings.uniqueItems).toBe(true);
   });
 
+  it('accepts the ds-studio extended keys (camera profile, color grading, defringe, perspective X/Y)', () => {
+    const settings = {
+      CameraProfile: 'Adobe Color',
+      LensProfileSetup: 'Auto',
+      AutoLateralCA: 1,
+      ColorGradeGlobalHue: 30,
+      DefringePurpleAmount: 5,
+      PerspectiveX: 2,
+      OverrideLookVignette: false,
+    };
+    expect(validateToolArgs('set_develop_settings', { photo_id: '1', settings })).toBeNull();
+    expect(validateToolArgs('set_develop_settings', { photo_id: '1', settings: { NotAKey: 1 } })).not.toBeNull();
+  });
+
   it('matches Lua develop setting allowlist', () => {
     expect(parseLuaDevelopSettingKeys()).toEqual(DEVELOP_SETTING_KEYS);
   });
@@ -541,7 +583,6 @@ describe('develop setting schema', () => {
     const fieldKeys = [...source.matchAll(/=\s*developSettings\.(\w+)/g)].map((entry) => entry[1]);
 
     expect(new Set(groupKeys).size).toBe(groupKeys.length);
-    expect([...groupKeys, ...fieldKeys].sort()).toEqual([...DEVELOP_SETTING_KEYS].sort());
 
     const readOnlyTable = source.match(/local READ_ONLY_DEVELOP_GROUPS = \{([\s\S]*?)\n\}\n/);
     if (!readOnlyTable) {
@@ -549,7 +590,10 @@ describe('develop setting schema', () => {
     }
     const readOnlyKeys = [...readOnlyTable[1].matchAll(/"([A-Z]\w+)"/g)].map((entry) => entry[1]);
     expect(readOnlyKeys.length).toBeGreaterThan(0);
-    expect(readOnlyKeys.filter((key) => (DEVELOP_SETTING_KEYS as readonly string[]).includes(key))).toEqual([]);
+    // These two lensProfile keys are also settable; they are read back in lensProfile, not in a second group.
+    const readOnlyButSettable = readOnlyKeys.filter((key) => (DEVELOP_SETTING_KEYS as readonly string[]).includes(key));
+    expect(readOnlyButSettable.sort()).toEqual(['AutoLateralCA', 'LensProfileSetup']);
+    expect([...groupKeys, ...fieldKeys, ...readOnlyButSettable].sort()).toEqual([...DEVELOP_SETTING_KEYS].sort());
   });
 });
 

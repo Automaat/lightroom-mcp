@@ -192,6 +192,9 @@ local function isSuperseded(myToken, fileToken)
 end
 
 local SUPERSEDED_CHECK_TICKS = 5
+-- Pause before binding again when a bind closed before it returned (the port
+-- is still held), so the monitor loop does not retry every tick.
+local BIND_RETRY_SECONDS = 1
 
 local DISPATCH = {
     -- Heartbeat no-op. The MCP server pings on this action every
@@ -212,6 +215,7 @@ local DISPATCH = {
     get_collection_photos = HandlerCollections.getCollectionPhotos,
     remove_from_collection = HandlerCollections.removeFromCollection,
     delete_collection = HandlerCollections.deleteCollection,
+    delete_collection_set = HandlerCollections.deleteCollectionSet,
     get_lens_blur = HandlerLensBlur.get,
     set_lens_blur = HandlerLensBlur.set,
     get_photo_metadata = HandlerMetadata.getPhotoMetadata,
@@ -229,6 +233,7 @@ local DISPATCH = {
     remove_keyword_subtree = HandlerOrganization.removeKeywordSubtree,
     list_keywords = HandlerKeywords.listKeywords,
     rename_keyword = HandlerKeywords.renameKeyword,
+    set_keyword_synonyms = HandlerKeywords.setKeywordSynonyms,
     set_rating_and_flag = HandlerOrganization.setRatingAndFlag,
     undo_last_step = HandlerUndo.undoLastStep,
     remove_photos_from_catalog = HandlerRemoveFromCatalog.removePhotos,
@@ -366,6 +371,16 @@ local LONG_ACTIONS = {
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     create_mask_batch = true, reset_develop_adjustments = true,
 }
+-- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
+-- context so a call the server gave up on stops at the next chunk instead of
+-- holding the catalog for the rest of the batch, but no progress dialog: most
+-- of these calls touch a handful of photos.
+local CHUNKED_ACTIONS = {
+    set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
+}
+local function isCancellable(action)
+    return LONG_ACTIONS[action] or CHUNKED_ACTIONS[action]
+end
 
 local function dispatchAction(request)
     if shutdownRequested() then return end
@@ -422,6 +437,17 @@ local function dispatchAction(request)
         end
         context.scope = scope
         activeRequests[id] = context
+    elseif CHUNKED_ACTIONS[action] then
+        context = activeRequests[id] or { cancelled = false }
+        context.lastProgress = -1
+        function context:isCanceled() return self.cancelled end
+        function context:report(progress, total, message)
+            if request.reportProgress and progress > self.lastProgress then
+                self.lastProgress = progress
+                sendResponse({ progressFor = id, progress = { progress = progress, total = total, message = tostring(message) } })
+            end
+        end
+        activeRequests[id] = context
     end
     local execOk, resultOrErr = LrTasks.pcall(function()
         return handler(params, context)
@@ -429,7 +455,7 @@ local function dispatchAction(request)
     activeRequests[id] = nil
     if context then
         if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
-        context.scope:done()
+        if context.scope then context.scope:done() end
     end
     if execOk then
         sendResponse({ id = id, result = resultOrErr })
@@ -491,7 +517,7 @@ local function consumeMessage(message)
         if target and activeRequests[target] then activeRequests[target].cancelled = true end
         return nil
     end
-    if LONG_ACTIONS[request.action] and request.id then activeRequests[request.id] = { cancelled = false } end
+    if isCancellable(request.action) and request.id then activeRequests[request.id] = { cancelled = false } end
     return request
 end
 
@@ -607,7 +633,10 @@ local function startServer()
                     if not isLive() then return end
                     pluginState.receiveConnected = false
                     pluginState.requestNeedsRebind = true
-                    addLog("REQUEST socket closed (gen=" .. myGen .. ")")
+                    -- A close during the bind is logged, throttled, by the loop.
+                    if not pluginState.requestBinding then
+                        addLog("REQUEST socket closed (gen=" .. myGen .. ")")
+                    end
                 end,
                 onError = function(_, err)
                     if not isLive() then return end
@@ -666,7 +695,9 @@ local function startServer()
                     if not isLive() then return end
                     pluginState.sendConnected = false
                     pluginState.responseNeedsRebind = true
-                    addLog("RESPONSE socket closed (gen=" .. myGen .. ")")
+                    if not pluginState.responseBinding then
+                        addLog("RESPONSE socket closed (gen=" .. myGen .. ")")
+                    end
                 end,
                 onError = function(_, err)
                     if not isLive() then return end
@@ -701,9 +732,14 @@ local function startServer()
         -- which would read as "superseded" and stop this live server.
         local myToken = tokenWritten and pluginState.token or nil
         local ticks = 0
+        -- A bind retry waits BIND_RETRY_SECONDS, so the tick count no longer
+        -- tracks time; check right after such a wait as well.
+        local checkSupersededNow = false
         while pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested() do
             ticks = ticks + 1
-            if ticks % SUPERSEDED_CHECK_TICKS == 0 and isSuperseded(myToken, readTokenFile()) then
+            local checkSuperseded = checkSupersededNow or ticks % SUPERSEDED_CHECK_TICKS == 0
+            checkSupersededNow = false
+            if checkSuperseded and isSuperseded(myToken, readTokenFile()) then
                 addLog("Superseded by a newer plugin instance (token file changed), releasing ports")
                 pluginState.running = false
                 break
@@ -717,10 +753,24 @@ local function startServer()
                 pluginState.receiveConnected = false
                 LrTasks.sleep(0.1)
                 if shutdownRequested() then break end
-                pluginState.requestSocket = bindRequest(newGen)
+                -- Clear the flags before binding: while the port is still held
+                -- (a relaunch into another catalog, with the closing Lightroom
+                -- holding it), LrSocket.bind calls onClosed before it returns,
+                -- and the rebind that sets must stay pending. Clearing after the
+                -- bind left nothing listening and nothing logged (LrC 16.0.1).
                 pluginState.requestNeedsRebind = false
                 pluginState.requestNeedsReconnect = false
-                addLog("REQUEST rebound on " .. requestPort .. " gen=" .. newGen)
+                pluginState.requestBinding = true
+                pluginState.requestSocket = bindRequest(newGen)
+                pluginState.requestBinding = false
+                if pluginState.requestNeedsRebind then
+                    -- Closed at once: retried after a pause, not every tick.
+                    logBindFailure("REQUEST", requestPort, "closed while binding")
+                    LrTasks.sleep(BIND_RETRY_SECONDS)
+                    checkSupersededNow = true
+                else
+                    addLog("REQUEST rebound on " .. requestPort .. " gen=" .. newGen)
+                end
             elseif pluginState.requestNeedsReconnect and pluginState.requestSocket then
                 pluginState.requestNeedsReconnect = false
                 local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.requestSocket:reconnect() end)
@@ -751,10 +801,19 @@ local function startServer()
                 -- 100ms here doesn't meaningfully delay recovery.
                 LrTasks.sleep(0.1)
                 if shutdownRequested() then break end
-                pluginState.responseSocket = bindResponse(newGen)
+                -- Cleared before binding, as for the request listener above.
                 pluginState.responseNeedsRebind = false
                 pluginState.responseNeedsReconnect = false
-                addLog("RESPONSE rebound on " .. responsePort .. " gen=" .. newGen)
+                pluginState.responseBinding = true
+                pluginState.responseSocket = bindResponse(newGen)
+                pluginState.responseBinding = false
+                if pluginState.responseNeedsRebind then
+                    logBindFailure("RESPONSE", responsePort, "closed while binding")
+                    LrTasks.sleep(BIND_RETRY_SECONDS)
+                    checkSupersededNow = true
+                else
+                    addLog("RESPONSE rebound on " .. responsePort .. " gen=" .. newGen)
+                end
             elseif pluginState.responseNeedsReconnect and pluginState.responseSocket then
                 pluginState.responseNeedsReconnect = false
                 local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.responseSocket:reconnect() end)

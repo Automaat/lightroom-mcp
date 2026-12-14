@@ -22,6 +22,8 @@ local HANDLER_MODULES = {
 --   onSleep        -- called with the shared state on each LrTasks.sleep, so a
 --                      test can flip flags between monitor-loop ticks
 --   sends          -- array; every line written to a bound socket lands here
+--   onBind         -- called with each LrSocket.bind opts table before bind
+--                      returns, so a test can fire a callback synchronously
 local function installStubs(prefs, asyncTasks, opts)
     opts = opts or {}
     helper.installImport({
@@ -37,7 +39,8 @@ local function installStubs(prefs, asyncTasks, opts)
                     fn()
                 end
             end,
-            sleep = function()
+            sleep = function(seconds)
+                if opts.sleeps then table.insert(opts.sleeps, seconds) end
                 if opts.stopLoopOnSleep and _G.LightroomMCP_State then
                     _G.LightroomMCP_State.running = false
                 end
@@ -61,6 +64,7 @@ local function installStubs(prefs, asyncTasks, opts)
         LrSocket = {
             bind = function(bindOpts)
                 if opts.capturedBinds then table.insert(opts.capturedBinds, bindOpts) end
+                if opts.onBind then opts.onBind(bindOpts) end
                 return {
                     close = function()
                         if opts.socketOps then table.insert(opts.socketOps, "close") end
@@ -421,6 +425,8 @@ describe("PluginInfoProvider server task", function()
         installStubs(nil, nil, {
             runTask = true, cleanups = cleanups, capturedBinds = binds, socketOps = ops,
             reconnectError = opts.reconnectError,
+            onBind = opts.onBind,
+            sleeps = opts.sleeps,
             onSleep = function(state)
                 ticks = ticks + 1
                 onTick(ticks, binds, cleanups, state)
@@ -457,6 +463,53 @@ describe("PluginInfoProvider server task", function()
 
         requests[1].onClosed()
         assert.is_false(_G.LightroomMCP_State.requestNeedsRebind)
+    end)
+
+    -- While a closing Lightroom still holds the port, LrSocket.bind calls
+    -- onClosed before it returns (live on LrC 16.0.1 after a catalog relaunch).
+    local function closedDuringBind(mode, times)
+        local failures = 0
+        return function(bindOpts)
+            if bindOpts.mode == mode and failures < times then
+                failures = failures + 1
+                bindOpts.onClosed()
+            end
+        end
+    end
+
+    it("keeps rebinding the request listener while Lightroom closes it during the bind", function()
+        local binds = runTicks({ onBind = closedDuringBind("receive", 2) }, function() end, 12)
+
+        assert.are.equal(3, #bindsInMode(binds, "receive"))
+        assert.is_false(_G.LightroomMCP_State.requestNeedsRebind)
+    end)
+
+    it("keeps rebinding the response listener while Lightroom closes it during the bind", function()
+        local binds = runTicks({ onBind = closedDuringBind("send", 2) }, function() end, 12)
+
+        assert.are.equal(3, #bindsInMode(binds, "send"))
+        assert.is_false(_G.LightroomMCP_State.responseNeedsRebind)
+    end)
+
+    it("waits a second before retrying a bind that closed at once and logs it once", function()
+        local sleeps = {}
+        -- The first bind is the startup bind; the next two are loop retries.
+        runTicks({ sleeps = sleeps, onBind = closedDuringBind("receive", 3) }, function() end, 14)
+
+        local retries = 0
+        for _, seconds in ipairs(sleeps) do
+            if seconds == 1 then retries = retries + 1 end
+        end
+        assert.are.equal(2, retries)
+        local closed, failed, rebound = 0, 0, 0
+        for _, line in ipairs(_G.LightroomMCP_State.log) do
+            if line:find("REQUEST socket closed", 1, true) then closed = closed + 1 end
+            if line:find("REQUEST port 58763 failed to open (closed while binding", 1, true) then failed = failed + 1 end
+            if line:find("REQUEST rebound", 1, true) then rebound = rebound + 1 end
+        end
+        assert.are.equal(1, closed)
+        assert.are.equal(1, failed)
+        assert.are.equal(1, rebound)
     end)
 
     it("rebinds the request listener when reconnecting it fails", function()
@@ -555,6 +608,41 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
         binds[1].onMessage(nil, '{"id":1,"action":"ping","hello":"' .. state.token .. '"}')
 
         assert.are.equal(0, state.inFlightRequests)
+    end)
+
+    it("gives a chunked write a cancel context that a cancel frame reaches mid-call", function()
+        local binds, sent, seen = {}, {}, {}
+        installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
+        package.loaded.JSON = nil
+        package.loaded.HandlerOrganization = {
+            setKeywords = function(_, context)
+                seen.hasContext = context ~= nil
+                seen.before = context:isCanceled()
+                context:report(50, 200, "Set Keywords: 50 of 200")
+                binds[1].onMessage(nil, '{"action":"cancel","hello":"' .. _G.LightroomMCP_State.token
+                    .. '","params":{"request_id":"r7"}}')
+                seen.after = context:isCanceled()
+                return { updated = 50, cancelled = true }
+            end,
+        }
+        local mod = loadInfoProvider()
+
+        mod.startServer()
+        local state = _G.LightroomMCP_State
+        state.sendConnected = true
+        state.responseSocket = { send = function(_, line) sent[#sent + 1] = line end }
+
+        binds[1].onMessage(nil, '{"id":"r7","action":"set_keywords","reportProgress":true,"params":{},"hello":"'
+            .. state.token .. '"}')
+
+        assert.is_true(seen.hasContext)
+        assert.is_false(seen.before)
+        assert.is_true(seen.after)
+        local progress = false
+        for _, line in ipairs(sent) do
+            if line:find('"progressFor":"r7"', 1, true) then progress = true end
+        end
+        assert.is_true(progress)
     end)
 end)
 

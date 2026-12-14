@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect } from '@jest/globals';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createCallToolHandler } from '../src/tool-handler.js';
@@ -441,6 +441,20 @@ describe('preview save_to', () => {
       path.join(folder, '1-855x570.jpg'), 'Photo not found: 2', path.join(folder, '3-855x570.jpg'),
     ]);
     expect(readFileSync(path.join(folder, '3-855x570.jpg'), 'utf8')).toBe('C');
+  });
+
+  it('reports a file it cannot write on that preview and still returns the files already written', async () => {
+    for (let n = 1; n < 1000; n++) writeFileSync(path.join(folder, n === 1 ? '3-855x570.jpg' : `3-855x570-${n}.jpg`), '');
+    const handler = makeHandler({ call: async () => ({ id: '1', result: {
+      previews: [preview(1, 'A'), preview(3, 'C')], complete: true, remaining_ids: [], bytes: 2,
+    } }) });
+    const result = await handler('get_photo_previews', { photo_ids: [1, 3], save_to: folder });
+    expect(result.isError).toBeFalsy();
+    const body = JSON.parse(result.content[0].text) as { previews: Array<Record<string, unknown>> };
+    expect(body.previews[0].path).toBe(path.join(folder, '1-855x570.jpg'));
+    expect(body.previews[1].path).toBeUndefined();
+    expect(body.previews[1].image).toBeUndefined();
+    expect(body.previews[1].error).toBe('save_to: save_to already holds 999 files named 3-855x570');
   });
 
   it('refuses a relative folder without calling Lightroom', async () => {
