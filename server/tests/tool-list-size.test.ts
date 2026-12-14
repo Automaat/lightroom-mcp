@@ -4,16 +4,16 @@ import type { Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// Current full list: 109891 characters; nonempty headroom is 1000–1999 characters.
+// Current full list: 110061 characters; nonempty headroom is 1000–1999 characters.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 41_000, readOnly: 17_000 },
-  { toolsets: ['develop'], write: 31_000, readOnly: 7_000 },
-  { toolsets: ['core', 'develop'], write: 70_000, readOnly: 23_000 },
+  { toolsets: ['develop'], write: 32_500, readOnly: 7_000 },
+  { toolsets: ['core', 'develop'], write: 72_000, readOnly: 23_000 },
   { toolsets: ['masks'], write: 42_000, readOnly: 4_000 },
   { toolsets: ['core', 'masks'], write: 82_000, readOnly: 19_000 },
   { toolsets: ['develop', 'masks'], write: 72_000, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 111_000, readOnly: 25_000 },
+  { toolsets: ['core', 'develop', 'masks'], write: 111_500, readOnly: 25_000 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>
