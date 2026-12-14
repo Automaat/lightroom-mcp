@@ -91,6 +91,16 @@ codex mcp add lightroom -- npx -y @mskalski/lightroom-mcp
 
 The Lightroom plugin installs itself the first time Codex talks to the server.
 
+To add Develop and mask tools, pass `--toolsets` in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.lightroom]
+command = "npx"
+args = ["-y", "@mskalski/lightroom-mcp", "--toolsets", "core,develop,masks"]
+```
+
+Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); ...`, showing what it enabled and where each value came from.
+
 </details>
 
 <details>
@@ -170,9 +180,11 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
-Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1` to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
+Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
+
+Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
 
 The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
 
@@ -191,6 +203,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
 | `get_ai_metadata` | Read private AI scores and reasons for up to 1000 photos in one batch. |
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
+| `get_catalog_info` | Path and name of the open catalog and the Lightroom version (`major`, `minor`, `revision`, `build`). |
 | `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
 | `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
 | `resolve_photo_ids` | Map up to 5000 file names to photo IDs in one call, across the catalog or one folder (optionally with subfolders). Matching ignores ASCII case and Unicode normalization (NFC or NFD); virtual copies are skipped unless `include_virtual_copies` is true. Returns `resolved`, `ambiguous` (names several photos share) and `missing`. |
@@ -212,20 +225,22 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `remove_photos_from_catalog` | Remove up to 100 specified photos from the catalog with `confirm: true` (Lightroom Classic 14.3+). Files stay on disk; catalog edits and metadata are lost. Selects in the photos' folders (All Photographs if one is not found), retrying for up to 30 s on large catalogs. Restores module, sources and surviving selection; Library remains in grid view. Include all virtual copies when removing a master. |
 | `set_color_label` | Set a red, yellow, green, blue or purple label, or clear it. |
 | `import_photos` | Import a file or folder into the catalog. A JPEG with a non-DNG raw file of exactly the same name stays the raw's sidecar unless `separate_jpegs` is set. Files already in the catalog are counted and left unchanged. |
-| `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
-| `list_export_presets` | List saved export presets and whether `export_photos` can use them. |
+| `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. `settings` sets other export-dialog values (file naming, metadata, color space, bit depth, output sharpening, DNG options), keyed as in `.lrtemplate` files without `LR_`. `photos_per_session` (1-50, default 1) renders several photos in one export session, which is faster; a cancel then waits for the running session. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
+| `list_export_presets` | List saved export presets and whether `export_photos` can use them. `include_settings: true` adds each usable preset's values that `export_photos` `settings` accepts. |
 | `export_photo_metadata` | Write metadata (incl. keyword paths) for many photos, or the selection, to a JSON file. |
 | `list_develop_presets` | Discover presets and plugin checkpoints by name (`query`) or exact `folder`, with `limit` (default 100) and `offset`. Returns `name`, `folder`, `scope`, `uuid`, total `count` and `has_more`; use `get_develop_preset` for `file`. |
 | `get_develop_preset` | Read settings and backing-file metadata for one exact preset. |
 | `compare_develop_presets` | Diff an approved historical preset against a candidate. |
-| `create_develop_preset` | Capture explicit settings from a photo as a versioned plugin checkpoint. |
+| `create_develop_preset` | Capture explicit settings from a photo, or build them from a `values` object checked like `set_develop_settings`, as a versioned plugin checkpoint. |
 | `export_develop_preset` | Copy a custom/checkpoint preset backing file without overwriting. |
-| `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). |
-| `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). |
+| `export_develop_settings` | Write the Develop settings of up to 3000 photos, or only the listed `keys`, to one JSON file, keyed by SDK name. Returns counts and missing IDs, not the settings. Refuses an existing file unless `overwrite` is true. |
+| `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
+| `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
 | `set_lens_blur` | Set Lens Blur controls after enabling depth computation; validates runtime ranges and saved readback, then restores the view. |
+| `get_develop_range` | Read Lightroom's minimum, maximum and current value for 1–50 Develop sliders on one photo, since ranges differ between raw and non-raw photos (white balance is in kelvin on a raw photo, -100 to 100 otherwise). An unknown name gets its own error; a `*2012` name Lightroom rejects is retried without the suffix. Briefly opens the photo in Develop and restores the view. |
 | `set_process_version` | Set photos to Version 1–6 with confirmation; refuses masked-photo downgrades and reports previous/actual versions. |
 | `set_crop` | Set a straight crop from left/top/right/bottom edges as the photo is displayed (0–1 of the full frame after Transform, or of the current crop with `relative_to: "current"`). Edges must be at least 0.01 apart. Converts to Lightroom's stored frame for rotated photos, sets the crop angle to 0, restores the previous crop if Lightroom does not keep it (one `set_crop` per photo at a time), and returns the crop size in pixels. |
 | `set_upright_guides` | Turn on Guided Upright from 2–4 guides drawn along edges that should be vertical or horizontal (points as displayed, with no Transform: Upright off, Transform sliders at 0, no crop). Replaces existing guides and briefly opens Develop so Lightroom computes the correction. Fails and restores the previous Upright settings, including the previous Guided correction, if the guides do not read back or no correction is computed. `get_photo_metadata` shows the saved guides (stored frame) and whether a Guided correction is saved in a read-only `upright` group. Lightroom keeps guides in the frame before lens corrections, so with a lens profile on, guides measured on a corrected preview are drawn further from the centre (about 0.8% on the tested Sony FE 35mm F1.4 GM, where the correction stayed within about 0.1°). `items` applies guides to up to 50 photos in one Develop session, continuing past failures. A Guided request that gets no correction is repeated before the call fails (2 of 140 live writes needed the second request); it works with Lightroom's window visible behind other apps. |
@@ -235,7 +250,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `apply_develop_snapshot` | Restore a saved develop snapshot. |
 | `delete_develop_snapshot` | Delete one saved develop snapshot. |
 | `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
-| `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Recover edits through Lightroom History. |
+| `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
 | `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
@@ -272,6 +287,12 @@ preview without writes or AI recomputation. Replies include per-setting totals
 and detail for at most five targets. `detail_truncated` flags omitted detail;
 `missing_count` and one-based `missing_indices` identify missing inputs when
 `missing_truncated` limits their path detail.
+
+`apply_develop_preset` and `copy_develop_settings` write 10 photos per catalog
+transaction and report progress between transactions. A cancel stops at the
+next boundary and skips the AI mask pass; the reply has `complete: false` and
+`remaining_ids`. Apply the preset again only to `remaining_ids`: applying it
+again to a photo it already changed stacks that photo's masks.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
@@ -314,6 +335,8 @@ Use a representative photo or virtual copy rather than a master edit:
 3. Create a uniquely named checkpoint such as `John Warm v4` with `create_develop_preset`.
 4. Compare it with the approved preset using `compare_develop_presets`.
 5. Repeat the render/inspect cycle; export the accepted checkpoint with `export_develop_preset`.
+
+To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
 
 `create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
 
@@ -380,10 +403,19 @@ Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` respo
 ## CLI reference
 
 ```
-lightroom-mcp [stdio]            Run MCP over stdio (default)
+lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
 lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
 lightroom-mcp --help | --version
 ```
+
+Options override the matching env var:
+
+| Option | Env var | Purpose |
+| --- | --- | --- |
+| `--toolsets <list>` or `--toolsets=<list>` | `LIGHTROOM_MCP_TOOLSETS` | Same values as the env var. |
+| `--read-only` or `--read-only=<value>` | `LIGHTROOM_MCP_READ_ONLY` | Bare flag means `true`; values as for the env var. |
+
+At startup the server logs the toolsets, read-only state and ports it uses to stderr, each marked as coming from a flag, an env var or the default.
 
 Env vars:
 
@@ -393,7 +425,8 @@ Env vars:
 | `LIGHTROOM_MCP_RESPONSE_PORT` | `58764` | Plugin response port. |
 | `LIGHTROOM_MCP_TOOLSETS` | `core` | Comma-separated `core`, `develop`, `masks`, or `all`; core is always enabled. |
 | `LIGHTROOM_MCP_READ_ONLY` | `false` | `true` or `1` hides and refuses write tools; `false`, `0`, unset or empty disables the switch. Values are case-sensitive and surrounding whitespace is ignored. Invalid values fail startup. |
-| `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports and imports at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
+| `LIGHTROOM_MCP_ALLOWED_CATALOGS` | unset | Catalog files, folders or `*`/`?` patterns separated by `;` or new lines. When set, write tools, `save_to` and `render: "export"` are refused unless the open catalog matches an entry. Relative entries fail startup. |
+| `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
@@ -439,6 +472,7 @@ Repo layout:
 - **Plugin not connected** — the server now self-restarts after a Reload Plug-in that tore down a running instance. If it's still stopped, click **Start Server** in Plug-in Manager; it reconnects within ~1s.
 - **Lightroom never finishes quitting while an MCP client is connected** — fixed by registering an `LrShutdownApp` script (`PluginShutdown.lua`) that stops the server loop before Lightroom closes the listeners. Without it the loop took the closed request listener for a catalog switch and rebound it; the still-running client reconnected at once and kept Lightroom in quit until the client exited. `LrShutdownApp` requires the script to return a table whose `LrShutdownFunction` calls Lightroom's `doneFunction`; the script does that at once, so the shutdown dialog stays at most a brief flash.
 - **Timeout errors** — handler may be scanning a large catalog without filters; add `rating`, `filename`, `keywords`, or date filters to narrow.
+- **Timeout on a Develop or mask tool** — Lightroom may be showing a dialog such as "No sky detected" or AI Updates, which blocks every later Develop call. The plug-in cannot close it; click OK in Lightroom, then retry. The timeout error for a `develop` or `masks` tool ends with this hint.
 - **macOS "cannot be opened because the developer cannot be verified"** (binary path) — `xattr -d com.apple.quarantine /path/to/binary`. Or right-click → Open the first time.
 - **Windows SmartScreen blocks the .exe** — More info → Run anyway.
 

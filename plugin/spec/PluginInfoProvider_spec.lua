@@ -5,7 +5,7 @@ local helper = require 'spec_helper'
 -- module body + resetForReload + PluginInit wiring; none of it binds a
 -- socket at load time (binding happens only inside startServer).
 local HANDLER_MODULES = {
-    'JSON', 'HandlerLensBlur', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerKeywords', 'HandlerMetadata', 'HandlerStyleSummary', 'HandlerAiMetadata',
+    'JSON', 'HandlerLensBlur', 'HandlerDevelopRange', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerCatalog', 'HandlerKeywords', 'HandlerMetadata', 'HandlerStyleSummary', 'HandlerAiMetadata',
     'HandlerOrganization', 'HandlerUndo', 'HandlerImport', 'HandlerRemoveFromCatalog', 'HandlerExport', 'HandlerVirtualCopies', 'HandlerUpright',
     'HandlerSelection', 'HandlerDevelop', 'HandlerSnapshots', 'HandlerMasks', 'HandlerSpots', 'HandlerMaskDelete', 'HandlerMaskAdjustments', 'HandlerMaskRead', 'HandlerMaskCurves', 'HandlerMaskPointColors', 'HandlerMaskInvert', 'HandlerMaskCreate', 'HandlerMaskCombine', 'HandlerGradientMasks', 'HandlerBrushMasks', 'HandlerRangeMasks', 'HandlerAiMasks', 'HandlerMaskBatch', 'HandlerPreview',
 }
@@ -644,6 +644,44 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
         end
         assert.is_true(progress)
     end)
+
+    for _, case in ipairs({
+        { action = "apply_develop_preset", handler = "applyDevelopPreset" },
+        { action = "copy_develop_settings", handler = "copyDevelopSettings" },
+    }) do
+        it("gives " .. case.action .. " a progress scope and a cancel context", function()
+            local binds, sent, seen = {}, {}, {}
+            installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
+            package.loaded.JSON = nil
+            package.loaded.HandlerDevelop = {
+                [case.handler] = function(_, context)
+                    seen.scoped = context ~= nil and context.scope ~= nil
+                    context:report(10, 30, "10 of 30")
+                    binds[1].onMessage(nil, '{"action":"cancel","hello":"' .. _G.LightroomMCP_State.token
+                        .. '","params":{"request_id":"d1"}}')
+                    seen.cancelled = context:isCanceled()
+                    return { complete = false }
+                end,
+            }
+            local mod = loadInfoProvider()
+
+            mod.startServer()
+            local state = _G.LightroomMCP_State
+            state.sendConnected = true
+            state.responseSocket = { send = function(_, line) sent[#sent + 1] = line end }
+
+            binds[1].onMessage(nil, '{"id":"d1","action":"' .. case.action
+                .. '","reportProgress":true,"params":{},"hello":"' .. state.token .. '"}')
+
+            assert.is_true(seen.scoped)
+            assert.is_true(seen.cancelled)
+            local progress = false
+            for _, line in ipairs(sent) do
+                if line:find('"progressFor":"d1"', 1, true) then progress = true end
+            end
+            assert.is_true(progress)
+        end)
+    end
 end)
 
 describe("superseded instance after Reload Plug-in (issue #225)", function()

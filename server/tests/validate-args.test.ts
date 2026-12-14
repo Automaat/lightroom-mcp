@@ -142,6 +142,51 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('get_lens_blur', { photo_id: 914 })).toBeNull();
   });
 
+  it('get_develop_range accepts 1-50 unique slider names', () => {
+    expect(validateToolArgs('get_develop_range', { photo_id: 914, names: ['Temperature', 'Exposure2012'] })).toBeNull();
+    const fifty = Array.from({ length: 50 }, (_, index) => `Slider${index}`);
+    expect(validateToolArgs('get_develop_range', { photo_id: 914, names: fifty })).toBeNull();
+  });
+
+  it.each([
+    [{ photo_id: 914 }],
+    [{ names: ['Tint'] }],
+    [{ photo_id: 914, names: [] }],
+    [{ photo_id: 914, names: ['Tint', 'Tint'] }],
+    [{ photo_id: 914, names: [''] }],
+    [{ photo_id: 914, names: ['two words'] }],
+    [{ photo_id: 914, names: [7] }],
+    [{ photo_id: 914, names: Array.from({ length: 51 }, (_, index) => `Slider${index}`) }],
+    [{ photo_id: 914, names: ['Tint'], value: 5 }],
+  ])('get_develop_range rejects %p', (args) => {
+    expect(validateToolArgs('get_develop_range', args)).not.toBeNull();
+  });
+
+  it('create_develop_preset accepts a source photo with keys, or values', () => {
+    expect(validateToolArgs('create_develop_preset',
+      { photo_id: 914, preset_name: 'Warm v1', settings: ['Exposure2012'] })).toBeNull();
+    expect(validateToolArgs('create_develop_preset', { preset_name: 'Warm v2', values: {
+      Exposure2012: 0.5, WhiteBalance: 'Custom', ConvertToGrayscale: false,
+      ToneCurvePV2012: [0, 0, 128, 140, 255, 255],
+    } })).toBeNull();
+  });
+
+  it.each([
+    [{ preset_name: 'P' }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', photo_id: 914 }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', settings: ['Exposure2012'] }, 'photo_id and settings are both required without values'],
+    [{ preset_name: 'P', values: { Exposure2012: 1 }, photo_id: 914 }, 'provide photo_id and settings, or values, not both'],
+    [{ preset_name: 'P', values: { Exposure2012: 1 }, settings: ['Exposure2012'] },
+      'provide photo_id and settings, or values, not both'],
+    [{ values: { Exposure2012: 1 } }, 'preset_name'],
+    [{ preset_name: 'P', values: { Bogus: 1 } }, 'values has unknown property "Bogus"'],
+    [{ preset_name: 'P', values: { Exposure2012: [0, 0, 255, 255] } }, 'values.Exposure2012'],
+    [{ preset_name: 'P', values: { ToneCurvePV2012: [0, 0, 128, 120, 255] } }, 'values.ToneCurvePV2012'],
+    [{ preset_name: 'P', values: {} }, 'values'],
+  ])('create_develop_preset rejects %p', (args, message) => {
+    expect(validateToolArgs('create_develop_preset', args)).toContain(message);
+  });
+
   it.each([
     ['copy_develop_settings', { source_id: 1, target_ids: [2] }],
     ['apply_develop_preset', { preset_name: 'Heavy', photo_ids: [2] }],
@@ -828,6 +873,26 @@ describe('validateToolArgs', () => {
       file_names: ['a.jpg'], folder_path: '/Photos/2026', include_subfolders: true, include_virtual_copies: true,
     })).toBeNull();
     expect(validateToolArgs('resolve_photo_ids', { file_names: ['a.jpg'], folder_path: '' })).toContain('folder_path');
+  });
+
+  it('bounds export_develop_settings photos and keys', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+    const base = { destination: '/u/develop.json' };
+
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: ids(3000) })).toBeNull();
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: ids(3001) })).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [] })).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', base)).toContain('photo_ids');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: ['Exposure2012', 'Tint'] }))
+      .toBeNull();
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: [] })).toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: ['Tint', 'Tint'] }))
+      .toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { ...base, photo_ids: [1], keys: [''] })).toContain('keys');
+    expect(validateToolArgs('export_develop_settings', { photo_ids: [1], destination: '/u/a\nb.json' }))
+      .toContain('destination');
+    expect(validateToolArgs('export_develop_settings', { photo_ids: [1], destination: '/u/a.txt' }))
+      .toContain('destination');
   });
 
   it('accepts only pick, reject or none as a flag', () => {

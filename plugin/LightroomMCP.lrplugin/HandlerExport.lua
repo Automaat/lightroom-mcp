@@ -10,6 +10,7 @@ local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
 local Log = require 'Log'
 local ExportPresets = require 'ExportPresets'
+local ExportSettings = require 'ExportSettings'
 
 local ExportHandler = {}
 
@@ -27,6 +28,9 @@ local DEFAULT_COLLISION_HANDLING = 'rename'
 local DEFAULT_JPEG_QUALITY = 90
 -- Lightroom's largest exported edge; leaves an edge nobody limited unconstrained.
 local MAX_EXPORT_EDGE = 65000
+-- Upper bound for photos_per_session; a group must finish well inside the
+-- server timeout because a running session cannot be cancelled.
+local MAX_PHOTOS_PER_SESSION = 50
 
 local EXPORT_FORMATS = {
     jpeg = 'JPEG',
@@ -166,6 +170,25 @@ local function settingsForPhoto(baseSettings, photo, index, total)
     return settings
 end
 
+-- Parallel export sessions wrote no file at all (6 calls, empty folder, LrC 15.6).
+local currentRun = nil
+-- An export session can hang without an error and never return. Without a limit
+-- that one call would refuse every later export until the plug-in reloads.
+local STALE_PHOTO_SECONDS = 300
+-- A group renders in one session that returns only when all of it is done, so
+-- the lock waits longer for it: about 1 s a photo was measured for 2560 px
+-- JPEGs from raw files, and this allows 30 s for each photo past the first.
+local STALE_GROUP_PHOTO_SECONDS = 30
+
+local function staleAfter(groupSize)
+    return STALE_PHOTO_SECONDS + STALE_GROUP_PHOTO_SECONDS * (groupSize - 1)
+end
+
+local function exportRunning(now)
+    return currentRun ~= nil
+        and now - currentRun.lastPhotoAt < (currentRun.staleAfter or STALE_PHOTO_SECONDS)
+end
+
 local function runExport(args, context, run)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
@@ -205,10 +228,36 @@ local function runExport(args, context, run)
         error("on_existing must be one of: rename, overwrite, skip")
     end
 
+    local perSession = 1
+    if args.photos_per_session ~= nil then
+        local n = args.photos_per_session
+        if type(n) ~= "number" or n ~= math.floor(n) or n < 1 or n > MAX_PHOTOS_PER_SESSION then
+            error("photos_per_session must be a whole number from 1 to " .. MAX_PHOTOS_PER_SESSION)
+        end
+        perSession = n
+    end
+
+    ExportSettings.requireNoConflict(args)
+    local extraSettings = ExportSettings.validate(args.settings)
+
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
+    if extraSettings then
+        for key, value in pairs(extraSettings) do exportSettings[key] = value end
+        -- Lightroom ignores the quality while a file size limit is on.
+        if extraSettings.LR_jpeg_quality ~= nil and extraSettings.LR_jpeg_useLimitSize == nil then
+            exportSettings.LR_jpeg_useLimitSize = false
+        end
+    end
     exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
 
     applySizeLimit(exportSettings, args)
+    -- settings can complete a preset's size or leave it incomplete (a
+    -- percentage resize with no percentage), so the merged values get the
+    -- preset check too.
+    if extraSettings then
+        local invalid = ExportPresets.invalidSetting(ExportSettings.unprefixed(exportSettings))
+        if invalid then error("settings: " .. invalid, 0) end
+    end
 
     local catalog = LrApplication.activeCatalog()
 
@@ -266,55 +315,90 @@ local function runExport(args, context, run)
         destination = presetFolder or exportSettings.LR_export_destinationType
     end
 
+    -- One session per photo by default, so a batch can be cancelled between
+    -- photos. photos_per_session > 1 hands Lightroom several photos at once,
+    -- which it renders in parallel; cancelling then waits for the running
+    -- group. A size Lightroom cannot apply to a whole session (percentage,
+    -- fractional megapixels) keeps one photo per session.
+    if needsProportionalSize(exportSettings) then perSession = 1 end
+    local renumber = preset ~= nil or extraSettings ~= nil
+
     local exportedCount = 0
     local skippedCount = 0
     local failed = {}
     local remainingIds = {}
     local lastName
-    for index, photo in ipairs(photosToExport) do
+    local index = 1
+    while index <= #photosToExport do
         if context and context:isCanceled() then
             for nextIndex = index, #photosToExport do
                 remainingIds[#remainingIds + 1] = tostring(photosToExport[nextIndex].localIdentifier)
             end
             break
         end
+        local photo = photosToExport[index]
+        local group = {}
+        for i = index, math.min(index + perSession - 1, #photosToExport) do
+            group[#group + 1] = photosToExport[i]
+        end
         run.lastPhotoAt = LrDate.currentTime()
+        run.staleAfter = staleAfter(#group)
         local name = photo:getFormattedMetadata("fileName") or tostring(photo.localIdentifier)
         if context then context:report(exportedCount, #photosToExport, name) end
-        local photoSettings, settingsError = exportSettings, nil
-        if preset then
-            photoSettings, settingsError = settingsForPhoto(exportSettings, photo, index, #photosToExport)
+        local groupSettings, settingsError = exportSettings, nil
+        if renumber then
+            groupSettings, settingsError = settingsForPhoto(exportSettings, photo, index, #photosToExport)
         end
-        if photoSettings then
+        if groupSettings then
             local exportSession = LrExportSession {
-                photosToExport = { photo },
-                exportSettings = photoSettings,
+                photosToExport = group,
+                exportSettings = groupSettings,
             }
             exportSession:doExportOnCurrentTask()
-            local renditionCount = 0
+            local inGroup = {}
+            for _, groupPhoto in ipairs(group) do inGroup[tostring(groupPhoto.localIdentifier)] = true end
+            local rendered = {}
             for _, rendition in exportSession:renditions() do
-                renditionCount = renditionCount + 1
-                local rendered, pathOrMessage = rendition:waitForRender()
-                if rendered and LrFileUtils.exists(pathOrMessage) then
+                -- Matched by id, not object identity: a skipped photo has no
+                -- rendition, so the session's order does not name the photo.
+                local key = rendition.photo and tostring(rendition.photo.localIdentifier)
+                if not key or not inGroup[key] or rendered[key] then
+                    key = nil
+                    for _, groupPhoto in ipairs(group) do
+                        local id = tostring(groupPhoto.localIdentifier)
+                        if not rendered[id] then key = id break end
+                    end
+                end
+                key = key or tostring(group[1].localIdentifier)
+                rendered[key] = true
+                local ok, pathOrMessage = rendition:waitForRender()
+                if ok and LrFileUtils.exists(pathOrMessage) then
                     exportedCount = exportedCount + 1
+                    if context and #group > 1 then context:report(exportedCount, #photosToExport, name) end
                 else
                     failed[#failed + 1] = {
-                        id = tostring(photo.localIdentifier),
-                        reason = rendered and "Lightroom wrote no file" or tostring(pathOrMessage),
+                        id = key,
+                        reason = ok and "Lightroom wrote no file" or tostring(pathOrMessage),
                     }
                 end
             end
-            if renditionCount == 0 then
-                if collisionHandling == 'skip' then
-                    skippedCount = skippedCount + 1
-                else
-                    failed[#failed + 1] = { id = tostring(photo.localIdentifier), reason = "Lightroom rendered no file" }
+            for _, groupPhoto in ipairs(group) do
+                local key = tostring(groupPhoto.localIdentifier)
+                if not rendered[key] then
+                    if collisionHandling == 'skip' then
+                        skippedCount = skippedCount + 1
+                    else
+                        failed[#failed + 1] = { id = key, reason = "Lightroom rendered no file" }
+                    end
                 end
             end
         else
-            failed[#failed + 1] = { id = tostring(photo.localIdentifier), reason = settingsError }
+            for _, groupPhoto in ipairs(group) do
+                failed[#failed + 1] = { id = tostring(groupPhoto.localIdentifier), reason = settingsError }
+            end
         end
         lastName = name
+        index = index + #group
     end
     if context and lastName then context:report(exportedCount, #photosToExport, lastName) end
 
@@ -336,15 +420,9 @@ local function runExport(args, context, run)
     }
 end
 
--- Parallel export sessions wrote no file at all (6 calls, empty folder, LrC 15.6).
-local currentRun = nil
--- An export session can hang without an error and never return. Without a limit
--- that one call would refuse every later export until the plug-in reloads.
-local STALE_PHOTO_SECONDS = 300
-
 function ExportHandler.exportPhotos(args, context)
     local now = LrDate.currentTime()
-    if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
+    if exportRunning(now) then
         error("export_photos is already running; wait for it to finish, then call again")
     end
     local run = { lastPhotoAt = now }
@@ -364,7 +442,7 @@ end
 -- export_photos' lock, since parallel export sessions write nothing.
 function ExportHandler.renderJpeg(photo, edge)
     local now = LrDate.currentTime()
-    if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
+    if exportRunning(now) then
         error("export_photos is running, so the photo cannot be rendered now", 0)
     end
     local run = { lastPhotoAt = now }
@@ -419,7 +497,10 @@ function ExportHandler.listExportPresets(args)
     if args.folder ~= nil and (type(args.folder) ~= "string" or args.folder:match("^%s*$")) then
         error("folder must be a non-empty string")
     end
-    local presets = ExportPresets.list(args.folder)
+    if args.include_settings ~= nil and type(args.include_settings) ~= "boolean" then
+        error("include_settings must be true or false")
+    end
+    local presets = ExportPresets.list(args.folder, args.include_settings == true)
     return {
         presets = presets,
         count = #presets,
@@ -461,9 +542,8 @@ end
 -- given photos -- or the current selection / filmstrip when photo_ids is
 -- omitted -- to disk, where a script can read it without it passing through
 -- the client.
-function ExportHandler.exportPhotoMetadata(args)
-    args = args or {}
-
+-- The absolute .json path of args.destination.
+local function jsonDestination(args)
     local destination = args.destination
     if type(destination) ~= "string" or destination:match("^%s*$") then
         error("destination is required")
@@ -476,26 +556,84 @@ function ExportHandler.exportPhotoMetadata(args)
     if not destination:lower():match("%.json$") then
         error("destination must be a .json file path")
     end
-    destination = absolutePath(destination)
-    if args.photo_ids ~= nil and (type(args.photo_ids) ~= "table" or #args.photo_ids == 0) then
-        error("photo_ids must be a non-empty array when given")
-    end
-    if args.overwrite ~= nil and type(args.overwrite) ~= "boolean" then
-        error("overwrite must be a boolean")
-    end
-    -- Refuse to replace a file unless asked, like export_photos: the path can
-    -- come from text an attacker controls (a caption), and any .json the
-    -- Lightroom process can write would otherwise be clobbered.
-    local function checkDestination()
+    return absolutePath(destination)
+end
+
+-- Refuse to replace a file unless asked, like export_photos: the path can
+-- come from text an attacker controls (a caption), and any .json the
+-- Lightroom process can write would otherwise be clobbered.
+local function destinationCheck(destination, overwrite)
+    return function()
         local existing = LrFileUtils.exists(destination)
         if existing == "directory" then
             error("destination is a directory: " .. destination)
         end
-        if existing and args.overwrite ~= true then
+        if existing and overwrite ~= true then
             error("destination already exists: " .. destination .. " (pass overwrite: true to replace it)")
         end
         return existing
     end
+end
+
+local function requireOverwrite(overwrite)
+    if overwrite ~= nil and type(overwrite) ~= "boolean" then
+        error("overwrite must be a boolean")
+    end
+end
+
+-- Writes text, encoded before the file is opened so an encoding error leaves
+-- nothing behind. The destination is checked again: a file may have appeared
+-- while photos were read.
+local function writeJsonFile(destination, text, checkDestination)
+    local parent = LrPathUtils.parent(destination)
+    if parent and not LrFileUtils.exists(parent) then
+        LrFileUtils.createAllDirectories(parent)
+    end
+    local existedBefore = checkDestination()
+
+    local file, openError = io.open(destination, "w")
+    if not file then
+        error("Could not write " .. destination .. ": " .. tostring(openError))
+    end
+    local written, writeError = file:write(text)
+    local closed, closeError = file:close()
+    if not written or not closed then
+        -- A partial file this call created would make every retry fail with
+        -- "already exists"; one it replaced was given up by overwrite: true.
+        if not existedBefore then
+            LrFileUtils.delete(destination)
+        end
+        error("Could not write " .. destination .. " (the file may be incomplete): "
+            .. tostring(writeError or closeError))
+    end
+end
+
+-- Resolves photo_ids outside any read gate (findPhotoByPath is a catalog
+-- query), once each: the same photo can be named twice, by id and by path.
+local function uniquePhotos(catalog, photoIds)
+    local photos, missingIds, seen = {}, {}, {}
+    for _, entry in ipairs(PhotoLookup.resolveMany(catalog, photoIds)) do
+        if entry.photo then
+            if not seen[entry.photo] then
+                seen[entry.photo] = true
+                table.insert(photos, entry.photo)
+            end
+        else
+            table.insert(missingIds, tostring(entry.id))
+        end
+    end
+    return photos, missingIds
+end
+
+function ExportHandler.exportPhotoMetadata(args)
+    args = args or {}
+
+    local destination = jsonDestination(args)
+    if args.photo_ids ~= nil and (type(args.photo_ids) ~= "table" or #args.photo_ids == 0) then
+        error("photo_ids must be a non-empty array when given")
+    end
+    requireOverwrite(args.overwrite)
+    local checkDestination = destinationCheck(destination, args.overwrite)
     checkDestination()
 
     local catalog = LrApplication.activeCatalog()
@@ -505,18 +643,7 @@ function ExportHandler.exportPhotoMetadata(args)
     local photos = {}
     local missingIds = {}
     if args.photo_ids then
-        -- The same photo can be named twice, by id and by path.
-        local seen = {}
-        for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
-            if entry.photo then
-                if not seen[entry.photo] then
-                    seen[entry.photo] = true
-                    table.insert(photos, entry.photo)
-                end
-            else
-                table.insert(missingIds, tostring(entry.id))
-            end
-        end
+        photos, missingIds = uniquePhotos(catalog, args.photo_ids)
     else
         photos = catalog:getTargetPhotos() or {}
         if #photos > MAX_METADATA_PHOTOS then
@@ -591,33 +718,97 @@ function ExportHandler.exportPhotoMetadata(args)
         end
     end)
 
-    local parent = LrPathUtils.parent(destination)
-    if parent and not LrFileUtils.exists(parent) then
-        LrFileUtils.createAllDirectories(parent)
-    end
-
-    -- Encoded before the file is opened, so an encoding error leaves nothing
-    -- behind, and checked again: a file may have appeared while photos were read.
-    local text = JSON:encode({ version = 1, count = #records, photos = records })
-    local existedBefore = checkDestination()
-
-    local file, openError = io.open(destination, "w")
-    if not file then
-        error("Could not write " .. destination .. ": " .. tostring(openError))
-    end
-    local written, writeError = file:write(text)
-    local closed, closeError = file:close()
-    if not written or not closed then
-        -- A partial file this call created would make every retry fail with
-        -- "already exists"; one it replaced was given up by overwrite: true.
-        if not existedBefore then
-            LrFileUtils.delete(destination)
-        end
-        error("Could not write " .. destination .. " (the file may be incomplete): "
-            .. tostring(writeError or closeError))
-    end
+    writeJsonFile(destination, JSON:encode({ version = 1, count = #records, photos = records }),
+        checkDestination)
 
     Log.info(string.format("Exported metadata for %d photos to: %s", #records, destination))
+
+    return {
+        success = true,
+        exported = #records,
+        destination = destination,
+        missing = missingIds,
+    }
+end
+
+
+local MAX_DEVELOP_EXPORT_PHOTOS = 3000
+local MAX_DEVELOP_EXPORT_KEYS = 500
+
+-- tostring gives nan/inf, which no JSON reader accepts.
+local function jsonSafe(value)
+    if type(value) == "number" then
+        if value ~= value then return "NaN" end
+        if value == math.huge then return "Infinity" end
+        if value == -math.huge then return "-Infinity" end
+        return value
+    end
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for k, v in pairs(value) do copy[k] = jsonSafe(v) end
+    return copy
+end
+
+local function requireKeys(keys)
+    if keys == nil then return nil end
+    if type(keys) ~= "table" or #keys == 0 or #keys > MAX_DEVELOP_EXPORT_KEYS then
+        error(string.format("keys must be an array of 1 to %d setting names", MAX_DEVELOP_EXPORT_KEYS))
+    end
+    for _, key in ipairs(keys) do
+        if type(key) ~= "string" or key == "" then
+            error("keys must hold non-empty setting names")
+        end
+    end
+    return keys
+end
+
+-- Writes the develop settings of many photos to one JSON file, keyed as
+-- photo:getDevelopSettings() returns them (the names set_develop_settings
+-- takes), so a script reads hundreds of photos without them passing through
+-- the client. keys keeps only the named settings; a key a photo lacks is left
+-- out of that photo's settings.
+function ExportHandler.exportDevelopSettings(args)
+    args = args or {}
+
+    local destination = jsonDestination(args)
+    if type(args.photo_ids) ~= "table" or #args.photo_ids == 0
+        or #args.photo_ids > MAX_DEVELOP_EXPORT_PHOTOS then
+        error(string.format("photo_ids must be an array of 1 to %d photo IDs or paths", MAX_DEVELOP_EXPORT_PHOTOS))
+    end
+    local keys = requireKeys(args.keys)
+    requireOverwrite(args.overwrite)
+    local checkDestination = destinationCheck(destination, args.overwrite)
+    checkDestination()
+
+    local catalog = LrApplication.activeCatalog()
+    local photos, missingIds = uniquePhotos(catalog, args.photo_ids)
+    if #photos == 0 then
+        error("No photos found to export develop settings for (not found: "
+            .. table.concat(missingIds, ", ") .. ")")
+    end
+
+    local formatted = catalog:batchGetFormattedMetadata(photos, { 'fileName' }) or {}
+    -- Each record is encoded on its own so empty settings still read as an
+    -- object: JSON:encode writes an empty table as [].
+    local records = {}
+    catalog:withReadAccessDo(function()
+        for _, photo in ipairs(photos) do
+            local all = photo:getDevelopSettings() or {}
+            local settings = all
+            if keys then
+                settings = {}
+                for _, key in ipairs(keys) do settings[key] = all[key] end
+            end
+            local encoded = next(settings) == nil and "{}" or JSON:encode(jsonSafe(settings))
+            table.insert(records, string.format('{"id":%s,"filename":%s,"settings":%s}',
+                JSON:encode(photo.localIdentifier), JSON:encode((formatted[photo] or {}).fileName), encoded))
+        end
+    end)
+
+    writeJsonFile(destination, string.format('{"version":1,"count":%d,"photos":[%s]}',
+        #records, table.concat(records, ",")), checkDestination)
+
+    Log.info(string.format("Exported develop settings for %d photos to: %s", #records, destination))
 
     return {
         success = true,
