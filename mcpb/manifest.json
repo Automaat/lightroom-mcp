@@ -228,6 +228,10 @@
       "description": "Set Lens Blur controls with ordered activation and saved readback (Lightroom Classic 13.3+)."
     },
     {
+      "name": "get_develop_range",
+      "description": "Read Lightroom's min, max and current value of Develop sliders on one photo."
+    },
+    {
       "name": "set_process_version",
       "description": "Set photos to Lightroom Version 1 through Version 6 with confirmation"
     },

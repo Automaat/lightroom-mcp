@@ -62,6 +62,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_develop_settings',
   'get_lens_blur',
   'set_lens_blur',
+  'get_develop_range',
   'set_process_version',
   'list_develop_snapshots',
   'create_virtual_copies',
@@ -110,8 +111,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 77 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(77);
+  it('contains exactly 78 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(78);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -347,6 +348,7 @@ describe('tool required fields', () => {
     ['match_photo_style', ['reference_id', 'target_ids']],
     ['get_lens_blur', ['photo_id']],
     ['set_lens_blur', ['photo_id']],
+    ['get_develop_range', ['photo_id', 'names']],
     ['set_process_version', ['photo_ids', 'version', 'confirm']],
     ['list_develop_snapshots', ['photo_id']],
     ['create_develop_snapshot', ['photo_id', 'name']],

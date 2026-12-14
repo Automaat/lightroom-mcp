@@ -142,6 +142,26 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('get_lens_blur', { photo_id: 914 })).toBeNull();
   });
 
+  it('get_develop_range accepts 1-50 unique slider names', () => {
+    expect(validateToolArgs('get_develop_range', { photo_id: 914, names: ['Temperature', 'Exposure2012'] })).toBeNull();
+    const fifty = Array.from({ length: 50 }, (_, index) => `Slider${index}`);
+    expect(validateToolArgs('get_develop_range', { photo_id: 914, names: fifty })).toBeNull();
+  });
+
+  it.each([
+    [{ photo_id: 914 }],
+    [{ names: ['Tint'] }],
+    [{ photo_id: 914, names: [] }],
+    [{ photo_id: 914, names: ['Tint', 'Tint'] }],
+    [{ photo_id: 914, names: [''] }],
+    [{ photo_id: 914, names: ['two words'] }],
+    [{ photo_id: 914, names: [7] }],
+    [{ photo_id: 914, names: Array.from({ length: 51 }, (_, index) => `Slider${index}`) }],
+    [{ photo_id: 914, names: ['Tint'], value: 5 }],
+  ])('get_develop_range rejects %p', (args) => {
+    expect(validateToolArgs('get_develop_range', args)).not.toBeNull();
+  });
+
   it('create_develop_preset accepts a source photo with keys, or values', () => {
     expect(validateToolArgs('create_develop_preset',
       { photo_id: 914, preset_name: 'Warm v1', settings: ['Exposure2012'] })).toBeNull();
