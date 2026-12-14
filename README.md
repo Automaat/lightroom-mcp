@@ -237,7 +237,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `apply_develop_snapshot` | Restore a saved develop snapshot. |
 | `delete_develop_snapshot` | Delete one saved develop snapshot. |
 | `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
-| `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Recover edits through Lightroom History. |
+| `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
 | `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
@@ -437,6 +437,7 @@ Repo layout:
 ## Troubleshooting
 
 - **`failed to open localhost:58763` after Reload Plug-in** — old async task still owns the port. Quit Lightroom (Cmd+Q on macOS / Alt+F4 on Windows) and reopen.
+- **`failed to open localhost:58763` on Windows with nothing else using the port** — Windows may reserve the port: Hyper-V and WinNAT reserve port ranges that can move between boots. Run `netsh int ipv4 show excludedportrange protocol=tcp`; if a listed range covers 58763 or 58764, pick two free ports outside it. Enter them in **Plug-in Manager → Lightroom MCP**, click **Stop Server**, then **Start Server**, and set `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT` to the same values in your MCP client config.
 - **Server not running right after Lightroom starts** — Lightroom Classic runs the plugin's start-up script only once its window is first brought to the front, even with `LrForceInitPlugin`. Seen on LrC 15.6 macOS: launched in the background (`open -g`), the plugin did nothing for 90 s and started the moment the window was activated. A Lightroom opened hidden (a login item set to hide, `open -g`, a script) therefore has no server until you switch to it once. The plugin log shows `Plugin initialized, auto-start on` when the script runs.
 - **Plugin not connected** — the server now self-restarts after a Reload Plug-in that tore down a running instance. If it's still stopped, click **Start Server** in Plug-in Manager; it reconnects within ~1s.
 - **Lightroom never finishes quitting while an MCP client is connected** — fixed by registering an `LrShutdownApp` script (`PluginShutdown.lua`) that stops the server loop before Lightroom closes the listeners. Without it the loop took the closed request listener for a catalog switch and rebound it; the still-running client reconnected at once and kept Lightroom in quit until the client exited. `LrShutdownApp` requires the script to return a table whose `LrShutdownFunction` calls Lightroom's `doneFunction`; the script does that at once, so the shutdown dialog stays at most a brief flash.
