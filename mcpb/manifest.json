@@ -32,7 +32,8 @@
         "LIGHTROOM_MCP_REQUEST_PORT": "${user_config.request_port}",
         "LIGHTROOM_MCP_RESPONSE_PORT": "${user_config.response_port}",
         "LIGHTROOM_MCP_TOOLSETS": "${user_config.toolsets}",
-        "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}"
+        "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}",
+        "LIGHTROOM_MCP_TIMEOUT_MS": "${user_config.timeout_ms}"
       }
     }
   },
@@ -346,6 +347,13 @@
       "title": "Enabled toolsets",
       "description": "Core catalog tools are always enabled. Add develop, masks, develop,masks, or all. Restart the server after changing this setting.",
       "default": "core",
+      "required": false
+    },
+    "timeout_ms": {
+      "type": "string",
+      "title": "Tool call timeout (ms)",
+      "description": "How long to wait for Lightroom to answer a tool call, 5000 to 1800000 ms. Bulk metadata writes wait at least 120000, exports and imports at least 300000. Raise it for large catalogs or when Automatically write changes into XMP is on. Restart the server after changing this setting.",
+      "default": "30000",
       "required": false
     },
     "request_port": {

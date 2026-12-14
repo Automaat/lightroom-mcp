@@ -363,6 +363,16 @@ local LONG_ACTIONS = {
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     create_mask_batch = true, reset_develop_adjustments = true,
 }
+-- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
+-- context so a call the server gave up on stops at the next chunk instead of
+-- holding the catalog for the rest of the batch, but no progress dialog: most
+-- of these calls touch a handful of photos.
+local CHUNKED_ACTIONS = {
+    set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
+}
+local function isCancellable(action)
+    return LONG_ACTIONS[action] or CHUNKED_ACTIONS[action]
+end
 
 local function dispatchAction(request)
     if shutdownRequested() then return end
@@ -419,6 +429,17 @@ local function dispatchAction(request)
         end
         context.scope = scope
         activeRequests[id] = context
+    elseif CHUNKED_ACTIONS[action] then
+        context = activeRequests[id] or { cancelled = false }
+        context.lastProgress = -1
+        function context:isCanceled() return self.cancelled end
+        function context:report(progress, total, message)
+            if request.reportProgress and progress > self.lastProgress then
+                self.lastProgress = progress
+                sendResponse({ progressFor = id, progress = { progress = progress, total = total, message = tostring(message) } })
+            end
+        end
+        activeRequests[id] = context
     end
     local execOk, resultOrErr = LrTasks.pcall(function()
         return handler(params, context)
@@ -426,7 +447,7 @@ local function dispatchAction(request)
     activeRequests[id] = nil
     if context then
         if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
-        context.scope:done()
+        if context.scope then context.scope:done() end
     end
     if execOk then
         sendResponse({ id = id, result = resultOrErr })
@@ -488,7 +509,7 @@ local function consumeMessage(message)
         if target and activeRequests[target] then activeRequests[target].cancelled = true end
         return nil
     end
-    if LONG_ACTIONS[request.action] and request.id then activeRequests[request.id] = { cancelled = false } end
+    if isCancellable(request.action) and request.id then activeRequests[request.id] = { cancelled = false } end
     return request
 end
 
