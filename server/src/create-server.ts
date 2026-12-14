@@ -3,17 +3,31 @@ import type { ToolCaller } from "./broker.js";
 import { createCallToolHandler, SAVE_TO_TOOLS, type ToolHandlerDeps } from "./tool-handler.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
-import { listToolsHandler } from "./list-tools-handler.js";
+import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
 import { getSkillPrompt, SKILL_PROMPT } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
+import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 
 export type ServerDeps = ToolHandlerDeps | { callTool: ToolCaller };
 
-export function createMcpServer(deps: ServerDeps, options: { toolsets?: readonly Toolset[]; readOnly?: boolean } = {}): Server {
+export interface ServerOptions {
+  toolsets?: readonly Toolset[];
+  readOnly?: boolean;
+  allowedCatalogs?: CatalogGuard | null;
+}
+
+export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): Server {
   const enabledToolsets = new Set<Toolset>(["core", ...(options.toolsets ?? parseToolsets())]);
   const readOnly = options.readOnly ?? parseReadOnly(process.env.LIGHTROOM_MCP_READ_ONLY);
+  const allowedCatalogs = options.allowedCatalogs === undefined
+    ? parseAllowedCatalogs(process.env[ALLOWED_CATALOGS_ENV])
+    : options.allowedCatalogs;
+  const writeTools = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
+  const writes = (name: string, args: unknown): boolean => writeTools.has(name)
+    || (typeof args === "object" && args !== null
+      && (READ_ONLY_REFUSED_ARGUMENTS[name] ?? []).some((key) => key in args));
   const tools = listToolsHandler(enabledToolsets, readOnly);
   const allowedTools = new Set(tools.tools.map((tool) => tool.name));
   const knownTools = new Set(TOOL_CONTRACTS.map((tool) => tool.name));
@@ -34,20 +48,24 @@ export function createMcpServer(deps: ServerDeps, options: { toolsets?: readonly
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
     if (readOnly && !allowedTools.has(name)) {
-      return { isError: true, content: [{ type: "text", text: `Tool "${name}" is unavailable with LIGHTROOM_MCP_READ_ONLY enabled and the selected LIGHTROOM_MCP_TOOLSETS. Only listed read tools can be called. Change the settings and restart the server to enable other tools.` }] };
+      return { isError: true, content: [{ type: "text", text: `Tool "${name}" is unavailable in read-only mode (LIGHTROOM_MCP_READ_ONLY or --read-only) with the selected toolsets. Only listed read tools can be called. Change the settings and restart the server to enable other tools.` }] };
     }
     if (readOnly && SAVE_TO_TOOLS.has(name) && typeof args === "object" && args !== null && "save_to" in args) {
-      return { isError: true, content: [{ type: "text", text: "save_to writes files, which LIGHTROOM_MCP_READ_ONLY does not allow; call without save_to to get the image." }] };
+      return { isError: true, content: [{ type: "text", text: "save_to writes files, which read-only mode does not allow; call without save_to to get the image." }] };
     }
     if (readOnly && name === "get_photo_preview" && typeof args === "object" && args !== null && "render" in args) {
-      return { isError: true, content: [{ type: "text", text: "render \"export\" adds an export to the photo's History, which LIGHTROOM_MCP_READ_ONLY does not allow." }] };
+      return { isError: true, content: [{ type: "text", text: "render \"export\" adds an export to the photo's History, which read-only mode does not allow." }] };
     }
     if (!knownTools.has(name)) {
       return { isError: true, content: [{ type: "text", text: `Unknown tool "${name}".` }] };
     }
     const toolset = hiddenTools.get(name);
     if (toolset) {
-      return { isError: true, content: [{ type: "text", text: `Tool "${name}" is disabled. Enable "${toolset}" in LIGHTROOM_MCP_TOOLSETS and restart the server.` }] };
+      return { isError: true, content: [{ type: "text", text: `Tool "${name}" is disabled. Enable "${toolset}" in LIGHTROOM_MCP_TOOLSETS or --toolsets and restart the server.` }] };
+    }
+    if (allowedCatalogs && writes(name, args)) {
+      const refused = await refuseOutsideAllowedCatalogs(allowedCatalogs, callTool, name, ctx.mcpReq.signal);
+      if (refused) return refused;
     }
     const progressToken = request.params._meta?.progressToken;
     return callTool(name, args ?? {}, {
