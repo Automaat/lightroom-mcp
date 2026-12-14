@@ -91,6 +91,16 @@ codex mcp add lightroom -- npx -y @mskalski/lightroom-mcp
 
 The Lightroom plugin installs itself the first time Codex talks to the server.
 
+To add Develop and mask tools, pass `--toolsets` in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.lightroom]
+command = "npx"
+args = ["-y", "@mskalski/lightroom-mcp", "--toolsets", "core,develop,masks"]
+```
+
+Some clients, Codex Desktop among them, do not pass the `env` block to the server, so `LIGHTROOM_MCP_TOOLSETS` set there has no effect. Flags work in every client. At startup the server logs one stderr line, such as `Effective config: toolsets core,develop,masks (flag --toolsets); read-only false (default); ...`, showing what it enabled and where each value came from.
+
 </details>
 
 <details>
@@ -170,9 +180,9 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to `develop`, `masks`, `develop,masks`, or `all` to add those tools. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
-Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1` to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
+Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
 Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
 
@@ -214,8 +224,8 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `remove_photos_from_catalog` | Remove up to 100 specified photos from the catalog with `confirm: true` (Lightroom Classic 14.3+). Files stay on disk; catalog edits and metadata are lost. Selects in the photos' folders (All Photographs if one is not found), retrying for up to 30 s on large catalogs. Restores module, sources and surviving selection; Library remains in grid view. Include all virtual copies when removing a master. |
 | `set_color_label` | Set a red, yellow, green, blue or purple label, or clear it. |
 | `import_photos` | Import a file or folder into the catalog. A JPEG with a non-DNG raw file of exactly the same name stays the raw's sidecar unless `separate_jpegs` is set. Files already in the catalog are counted and left unchanged. |
-| `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
-| `list_export_presets` | List saved export presets and whether `export_photos` can use them. |
+| `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. `settings` sets other export-dialog values (file naming, metadata, color space, bit depth, output sharpening, DNG options), keyed as in `.lrtemplate` files without `LR_`. `photos_per_session` (1-50, default 1) renders several photos in one export session, which is faster; a cancel then waits for the running session. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
+| `list_export_presets` | List saved export presets and whether `export_photos` can use them. `include_settings: true` adds each usable preset's values that `export_photos` `settings` accepts. |
 | `export_photo_metadata` | Write metadata (incl. keyword paths) for many photos, or the selection, to a JSON file. |
 | `list_develop_presets` | Discover presets and plugin checkpoints by name (`query`) or exact `folder`, with `limit` (default 100) and `offset`. Returns `name`, `folder`, `scope`, `uuid`, total `count` and `has_more`; use `get_develop_preset` for `file`. |
 | `get_develop_preset` | Read settings and backing-file metadata for one exact preset. |
@@ -382,10 +392,19 @@ Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` respo
 ## CLI reference
 
 ```
-lightroom-mcp [stdio]            Run MCP over stdio (default)
+lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
 lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
 lightroom-mcp --help | --version
 ```
+
+Options override the matching env var:
+
+| Option | Env var | Purpose |
+| --- | --- | --- |
+| `--toolsets <list>` or `--toolsets=<list>` | `LIGHTROOM_MCP_TOOLSETS` | Same values as the env var. |
+| `--read-only` or `--read-only=<value>` | `LIGHTROOM_MCP_READ_ONLY` | Bare flag means `true`; values as for the env var. |
+
+At startup the server logs the toolsets, read-only state and ports it uses to stderr, each marked as coming from a flag, an env var or the default.
 
 Env vars:
 
