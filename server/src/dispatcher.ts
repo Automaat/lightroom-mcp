@@ -46,6 +46,13 @@ export interface DispatcherOptions {
    */
   isWriteAction?: (action: string) => boolean;
   /**
+   * Whether the plug-in stops an action on cancel without losing its result,
+   * so a timed-out request is worth cancelling. Others (an export that
+   * returns remaining ids, a single transaction) are left to finish.
+   * Absent: nothing is cancelled on timeout.
+   */
+  cancelsOnTimeout?: (action: string) => boolean;
+  /**
    * How long a timed-out request is remembered while waiting for its late
    * reply. After this the plug-in is assumed to have dropped it.
    */
@@ -76,6 +83,7 @@ export class Dispatcher {
   private readonly timeoutMs: number;
   private readonly actionTimeoutsMs: Record<string, number>;
   private readonly isWriteAction: (action: string) => boolean;
+  private readonly cancelsOnTimeout: (action: string) => boolean;
   private readonly lingerMs: number;
   private readonly now: () => number;
   private readonly send: (line: string) => boolean;
@@ -88,6 +96,7 @@ export class Dispatcher {
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.actionTimeoutsMs = opts.actionTimeoutsMs ?? {};
     this.isWriteAction = opts.isWriteAction ?? (() => false);
+    this.cancelsOnTimeout = opts.cancelsOnTimeout ?? (() => false);
     this.lingerMs = opts.lingerMs ?? DEFAULT_LINGER_MS;
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((msg: string) => console.error(msg));
@@ -143,14 +152,13 @@ export class Dispatcher {
         throw new Error(
           `Lightroom is busy: an earlier ${blocking.action} call timed out ${seconds(this.now() - blocking.timedOutAt)}s ago ` +
           `and Lightroom has not finished it yet, so ${action} was not sent (it would queue behind it). ` +
-          `${BUSY_HINT} Retry once a small read (for example search_photos with limit 1) answers promptly.`,
+          `${BUSY_HINT} Retry after Lightroom answers that call or ${seconds(this.lingerMs)}s after it timed out; ` +
+          `a prompt answer to a read does not mean the write has finished.`,
         );
       }
     }
     const cancel = () => {
-      if (this.pending.has(id)) {
-        this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
-      }
+      if (this.pending.has(id)) this.sendCancel(id);
     };
     const responsePromise = new Promise<PluginResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -161,10 +169,9 @@ export class Dispatcher {
         if (action === "ping") return;
         const now = this.now();
         this.lingering.set(id, { action, startedAt: entry?.startedAt ?? now, timedOutAt: now });
-        // Ask the plug-in to stop: chunked writes stop at the next chunk
-        // instead of holding the catalog for the rest of a batch nobody is
-        // waiting for. Best effort; a plug-in without cancel support ignores it.
-        this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
+        // Chunked writes stop at the next chunk instead of holding the catalog
+        // for the rest of a batch nobody is waiting for.
+        if (this.cancelsOnTimeout(action)) this.sendCancel(id);
       }, timeoutMs);
       this.pending.set(id, { action, startedAt: this.now(), resolve, reject, timer, onProgress: options?.onProgress,
         cleanup: () => options?.signal?.removeEventListener("abort", cancel) });
@@ -193,6 +200,15 @@ export class Dispatcher {
     return responsePromise;
   }
 
+  /** Best effort: runs from timers and abort listeners, where a throw would kill the process. */
+  private sendCancel(id: string): void {
+    try {
+      this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
+    } catch (err) {
+      this.log(`Could not send cancel for ${id}: ${(err as Error).message}`);
+    }
+  }
+
   private oldestLingering(match: (entry: LingeringRequest) => boolean): LingeringRequest | undefined {
     const now = this.now();
     let oldest: LingeringRequest | undefined;
@@ -213,9 +229,11 @@ export class Dispatcher {
     const backlog = earlier
       ? ` An earlier ${earlier.action} call that timed out ${seconds(this.now() - earlier.timedOutAt)}s ago has not finished either.`
       : "";
-    const write = this.isWriteAction(action)
-      ? " The plug-in was asked to stop; some photos may already have been changed, so check before retrying, and retry with fewer photos."
-      : "";
+    const write = !this.isWriteAction(action)
+      ? ""
+      : this.cancelsOnTimeout(action)
+        ? " The plug-in was asked to stop at the next chunk; some photos may already have been changed, so check before retrying, and retry with fewer photos."
+        : " Lightroom may still finish it, and some photos may already have been changed, so check before retrying.";
     return `${head}: Lightroom did not answer ${action} in time. ${BUSY_HINT}${backlog}${write}`;
   }
 

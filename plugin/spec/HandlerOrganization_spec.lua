@@ -902,4 +902,21 @@ describe("HandlerOrganization.setKeywords chunked writes", function()
         assert.is_not_nil(metas[50].__addedKeywords)
         assert.is_nil(metas[51].__addedKeywords)
     end)
+
+    it("reports a busy catalog when creating a missing keyword is blocked", function()
+        local CatalogWrite = require 'CatalogWrite'
+        local catalog, Handler = setup({ photos = photos(2) })
+        local names = {}
+        catalog.withWriteAccessDo = function(_, name, _, timeoutParams)
+            names[#names + 1] = name
+            assert.is_table(timeoutParams)
+            error("LrCatalog:withWriteAccessDo: could not execute action '" .. name .. "'. "
+                .. "It was blocked by another write access call, and no timeout parameters were provided.")
+        end
+
+        assert.has_error(function()
+            Handler.setKeywords({ photo_ids = ids(2), add_keywords = { "brand-new" } })
+        end, CatalogWrite.BUSY_MESSAGE)
+        assert.are.same({ "Create Keywords" }, names)
+    end)
 end)

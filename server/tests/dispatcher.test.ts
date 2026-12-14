@@ -259,6 +259,7 @@ describe('Dispatcher', () => {
         getToken: () => 'test-token',
         timeoutMs: 1000,
         isWriteAction: (action) => action.startsWith('set_'),
+        cancelsOnTimeout: (action) => action === 'set_keywords' || action === 'set_location',
         lingerMs: 60_000,
         now: () => clock,
         log: (msg) => messages.push(msg),
@@ -286,9 +287,40 @@ describe('Dispatcher', () => {
       const p = d.call('set_keywords', { photo_ids: [1] });
       const id = parseSent(out[0]).id;
       const err = (await expire(p)) as Error;
-      expect(err.message).toContain('some photos may already have been changed');
+      expect(err.message).toContain('asked to stop at the next chunk; some photos may already have been changed');
       const cancel = JSON.parse(out[1]) as { action: string; params: { request_id: string }; hello: string };
       expect(cancel).toEqual({ hello: 'test-token', action: 'cancel', params: { request_id: id } });
+    });
+
+    it('leaves a timed-out action without chunked cancel to finish', async () => {
+      const err = (await expire(d.call('set_rating_and_flag', {}))) as Error;
+      expect(out).toHaveLength(1);
+      expect(err.message).toContain('Lightroom may still finish it, and some photos may already have been changed');
+      expect(err.message).not.toContain('asked to stop');
+      expect(d.lingeringCount()).toBe(1);
+    });
+
+    it('logs instead of throwing when the token cannot be read for a timeout cancel', async () => {
+      let reads = 0;
+      const flaky = new Dispatcher({
+        send: (line) => {
+          out.push(line);
+          return true;
+        },
+        getToken: () => {
+          reads += 1;
+          if (reads > 1) throw new Error('Token file /x/token is empty');
+          return 'test-token';
+        },
+        timeoutMs: 1000,
+        cancelsOnTimeout: () => true,
+        now: () => clock,
+        log: (msg) => messages.push(msg),
+      });
+      const err = (await expire(flaky.call('set_keywords', {}))) as Error;
+      expect(err.message).toMatch(/^Plugin response timeout \(1s\)/);
+      expect(out).toHaveLength(1);
+      expect(messages.at(-1)).toMatch(/^Could not send cancel for req_\S+: Token file \/x\/token is empty$/);
     });
 
     it('does not send cancel or remember a timed-out ping', async () => {
@@ -303,6 +335,9 @@ describe('Dispatcher', () => {
       clock += 5000;
       await expect(d.call('set_location', {})).rejects.toThrow(
         /^Lightroom is busy: an earlier set_keywords call timed out 5s ago .* set_location was not sent/,
+      );
+      await expect(d.call('set_location', {})).rejects.toThrow(
+        /Retry after Lightroom answers that call or 60s after it timed out; a prompt answer to a read does not mean the write has finished\.$/,
       );
       // Only the original request and its cancel went out.
       expect(out).toHaveLength(2);

@@ -556,6 +556,41 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
 
         assert.are.equal(0, state.inFlightRequests)
     end)
+
+    it("gives a chunked write a cancel context that a cancel frame reaches mid-call", function()
+        local binds, sent, seen = {}, {}, {}
+        installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
+        package.loaded.JSON = nil
+        package.loaded.HandlerOrganization = {
+            setKeywords = function(_, context)
+                seen.hasContext = context ~= nil
+                seen.before = context:isCanceled()
+                context:report(50, 200, "Set Keywords: 50 of 200")
+                binds[1].onMessage(nil, '{"action":"cancel","hello":"' .. _G.LightroomMCP_State.token
+                    .. '","params":{"request_id":"r7"}}')
+                seen.after = context:isCanceled()
+                return { updated = 50, cancelled = true }
+            end,
+        }
+        local mod = loadInfoProvider()
+
+        mod.startServer()
+        local state = _G.LightroomMCP_State
+        state.sendConnected = true
+        state.responseSocket = { send = function(_, line) sent[#sent + 1] = line end }
+
+        binds[1].onMessage(nil, '{"id":"r7","action":"set_keywords","reportProgress":true,"params":{},"hello":"'
+            .. state.token .. '"}')
+
+        assert.is_true(seen.hasContext)
+        assert.is_false(seen.before)
+        assert.is_true(seen.after)
+        local progress = false
+        for _, line in ipairs(sent) do
+            if line:find('"progressFor":"r7"', 1, true) then progress = true end
+        end
+        assert.is_true(progress)
+    end)
 end)
 
 describe("superseded instance after Reload Plug-in (issue #225)", function()

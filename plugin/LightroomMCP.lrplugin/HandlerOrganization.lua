@@ -133,7 +133,7 @@ local function createMissingLevels(catalog, pathsToEnsure)
         end)
 
         if #missing > 0 then
-            catalog:withWriteAccessDo("Create Keywords", function()
+            CatalogWrite.write(catalog, "Create Keywords", function()
                 for _, level in ipairs(missing) do
                     catalog:createKeyword(level.name, {}, true, level.parent, true)
                 end

@@ -32,22 +32,18 @@ import {
   lightroomModulesDir,
 } from "./install-plugin.js";
 
-const REQUEST_TIMEOUT_MS = (() => {
-  try {
-    return parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
-  } catch (err) {
-    console.error((err as Error).message);
-    process.exit(1);
-  }
-})();
 // Batch export/import render files and can run for minutes; the default
 // timeout would report a spurious failure mid-export. See issue #128.
-const LONG_RUNNING_TIMEOUT_MS = Math.max(300_000, REQUEST_TIMEOUT_MS);
+const LONG_RUNNING_FLOOR_MS = 300_000;
 // Bulk metadata writes run in chunks of 50 photos with a yield between them
 // (CatalogWrite.lua). Up to 1000 photos per call, each chunk also queuing XMP
 // sidecar writes when "Automatically write changes into XMP" is on, so give
 // them longer than a read before giving up and asking the plug-in to stop.
-const BULK_WRITE_TIMEOUT_MS = Math.max(120_000, REQUEST_TIMEOUT_MS);
+const BULK_WRITE_FLOOR_MS = 120_000;
+// The plug-in stops these at a chunk boundary on cancel (CatalogWrite.lua),
+// so a timed-out call is cancelled. Others are left to finish: an export
+// cancelled on timeout would drop the remaining_ids its late reply carries.
+const CHUNKED_WRITE_ACTIONS = new Set(["set_keywords", "set_location", "set_gps", "set_metadata"]);
 const WRITE_ACTIONS = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
 // Keep this interval in sync with HEARTBEAT_INTERVAL_SECONDS in
 // PluginInfoProvider.lua. See heartbeat.ts for what this drives.
@@ -69,28 +65,31 @@ const PLUGIN_RESTARTED_MESSAGE =
   "The Lightroom plug-in restarted during this call, so its result is unknown. Check the catalog before retrying.";
 const PLUGIN_CONNECTION_LOST_MESSAGE =
   "The connection to the Lightroom plug-in was lost during this call, so its result is unknown. Check the catalog before retrying.";
-const ACTION_TIMEOUTS_MS: Record<string, number> = {
-  get_photo_previews: 30_000,
-  set_keywords: BULK_WRITE_TIMEOUT_MS,
-  set_location: BULK_WRITE_TIMEOUT_MS,
-  set_gps: BULK_WRITE_TIMEOUT_MS,
-  set_metadata: BULK_WRITE_TIMEOUT_MS,
-  export_photos: LONG_RUNNING_TIMEOUT_MS,
-  export_photo_metadata: LONG_RUNNING_TIMEOUT_MS,
-  import_photos: LONG_RUNNING_TIMEOUT_MS,
-  set_process_version: LONG_RUNNING_TIMEOUT_MS,
-  set_lens_blur: LONG_RUNNING_TIMEOUT_MS,
-  apply_denoise: LONG_RUNNING_TIMEOUT_MS,
-  reset_develop_adjustments: LONG_RUNNING_TIMEOUT_MS,
-  create_virtual_copies: LONG_RUNNING_TIMEOUT_MS,
-  apply_auto_adjustments: LONG_RUNNING_TIMEOUT_MS,
-  create_mask: LONG_RUNNING_TIMEOUT_MS,
-  create_mask_batch: LONG_RUNNING_TIMEOUT_MS,
-  combine_mask: LONG_RUNNING_TIMEOUT_MS,
-  remove_photos_from_catalog: LONG_RUNNING_TIMEOUT_MS,
-  ping: PING_TIMEOUT_MS,
-};
-const SHUTDOWN_GRACE_MS = Math.max(REQUEST_TIMEOUT_MS, ...Object.values(ACTION_TIMEOUTS_MS)) + 5_000;
+function actionTimeoutsMs(requestTimeoutMs: number): Record<string, number> {
+  const longRunning = Math.max(LONG_RUNNING_FLOOR_MS, requestTimeoutMs);
+  const bulkWrite = Math.max(BULK_WRITE_FLOOR_MS, requestTimeoutMs);
+  return {
+    get_photo_previews: 30_000,
+    set_keywords: bulkWrite,
+    set_location: bulkWrite,
+    set_gps: bulkWrite,
+    set_metadata: bulkWrite,
+    export_photos: longRunning,
+    export_photo_metadata: longRunning,
+    import_photos: longRunning,
+    set_process_version: longRunning,
+    set_lens_blur: longRunning,
+    apply_denoise: longRunning,
+    reset_develop_adjustments: longRunning,
+    create_virtual_copies: longRunning,
+    apply_auto_adjustments: longRunning,
+    create_mask: longRunning,
+    create_mask_batch: longRunning,
+    combine_mask: longRunning,
+    remove_photos_from_catalog: longRunning,
+    ping: PING_TIMEOUT_MS,
+  };
+}
 const SHUTDOWN_EXIT_MARGIN_MS = 1_000;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -121,7 +120,9 @@ async function main() {
   let readOnly: boolean;
   let REQUEST_PORT: number;
   let RESPONSE_PORT: number;
+  let requestTimeoutMs: number;
   try {
+    requestTimeoutMs = parseRequestTimeout(process.env.LIGHTROOM_MCP_TIMEOUT_MS);
     toolsets = parseToolsets(process.env.LIGHTROOM_MCP_TOOLSETS);
     readOnly = parseReadOnly(process.env.LIGHTROOM_MCP_READ_ONLY);
     REQUEST_PORT = requestPort();
@@ -136,7 +137,7 @@ async function main() {
   const bridge = new Bridge({
     ipcPath: brokerPath(REQUEST_PORT, RESPONSE_PORT),
     acquireLock: () => acquireInstanceLock(REQUEST_PORT, RESPONSE_PORT),
-    startLeader: () => startLeader(REQUEST_PORT, RESPONSE_PORT),
+    startLeader: () => startLeader(REQUEST_PORT, RESPONSE_PORT, requestTimeoutMs),
     readToken: tryReadToken,
     holderUnresponsive: () => lockHolderUnresponsive(REQUEST_PORT, RESPONSE_PORT),
     lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
@@ -155,13 +156,14 @@ async function main() {
   // the instance lock, so every future bridge instance fails with "Another
   // Lightroom MCP bridge is already running". Stdin EOF is the one reliable
   // cross-platform signal that the client is gone.
+  const shutdownGraceMs = Math.max(requestTimeoutMs, ...Object.values(actionTimeoutsMs(requestTimeoutMs))) + 5_000;
   let shuttingDown = false;
   const exitOnClientGone = (reason: string) => () => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.error(`Shutting down: ${reason}`);
-    setTimeout(() => process.exit(0), SHUTDOWN_GRACE_MS + SHUTDOWN_EXIT_MARGIN_MS).unref();
-    void bridge.shutdown(SHUTDOWN_GRACE_MS).finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), shutdownGraceMs + SHUTDOWN_EXIT_MARGIN_MS).unref();
+    void bridge.shutdown(shutdownGraceMs).finally(() => process.exit(0));
   };
   process.stdin.once("end", exitOnClientGone("stdin ended (client exited)"));
   process.stdin.once("close", exitOnClientGone("stdin closed (client exited)"));
@@ -179,7 +181,7 @@ function tryReadToken(): string | null {
   }
 }
 
-function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number): Leader {
+function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeoutMs: number): Leader {
   let requestSocket: PluginSocket;
   let responseSocket: PluginSocket | null = null;
   let responseConnectTimer: NodeJS.Timeout | null = null;
@@ -190,9 +192,10 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number): Leader {
   const dispatcher = new Dispatcher({
     send: (line) => requestSocket.send(line),
     getToken: () => readToken(),
-    timeoutMs: REQUEST_TIMEOUT_MS,
-    actionTimeoutsMs: ACTION_TIMEOUTS_MS,
+    timeoutMs: requestTimeoutMs,
+    actionTimeoutsMs: actionTimeoutsMs(requestTimeoutMs),
     isWriteAction: (action) => WRITE_ACTIONS.has(action),
+    cancelsOnTimeout: (action) => CHUNKED_WRITE_ACTIONS.has(action),
   });
   const liveness = new PluginLiveness();
   let recoveryTimer: NodeJS.Timeout | null = null;
