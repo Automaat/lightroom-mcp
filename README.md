@@ -193,6 +193,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
 | `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
 | `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
+| `resolve_photo_ids` | Map up to 5000 file names to photo IDs in one call, across the catalog or one folder (optionally with subfolders). Matching ignores ASCII case and Unicode normalization (NFC or NFD); virtual copies are skipped unless `include_virtual_copies` is true. Returns `resolved`, `ambiguous` (names several photos share) and `missing`. |
 | `list_collections` | All collections and collection sets. |
 | `create_smart_collection` | Save `search_photos` filters as a smart collection; requires a filter and supports parent collection set paths. |
 | `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |

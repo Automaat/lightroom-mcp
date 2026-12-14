@@ -816,6 +816,20 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('export_photo_metadata', { destination: '/u/zdjęcia 東京.json' })).toBeNull();
   });
 
+  it('bounds resolve_photo_ids file names', () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `IMG_${i}.JPG`);
+
+    expect(validateToolArgs('resolve_photo_ids', { file_names: names(5000) })).toBeNull();
+    expect(validateToolArgs('resolve_photo_ids', { file_names: names(5001) })).toContain('file_names');
+    expect(validateToolArgs('resolve_photo_ids', { file_names: [] })).toContain('file_names');
+    expect(validateToolArgs('resolve_photo_ids', { file_names: [''] })).toContain('file_names');
+    expect(validateToolArgs('resolve_photo_ids', {})).toContain('file_names');
+    expect(validateToolArgs('resolve_photo_ids', {
+      file_names: ['a.jpg'], folder_path: '/Photos/2026', include_subfolders: true, include_virtual_copies: true,
+    })).toBeNull();
+    expect(validateToolArgs('resolve_photo_ids', { file_names: ['a.jpg'], folder_path: '' })).toContain('folder_path');
+  });
+
   it('accepts only pick, reject or none as a flag', () => {
     const base = { photo_ids: [914] };
 

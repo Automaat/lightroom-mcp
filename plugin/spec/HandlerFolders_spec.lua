@@ -103,3 +103,80 @@ describe("HandlerFolders", function()
         assert.has_error(function() handler.listFolders({}) end, "Catalog has photos but returned no root folders")
     end)
 end)
+
+describe("HandlerFolders.resolvePhotoIds", function()
+    local function photo(id, fileName, extra)
+        local meta = { id = id, path = "/p/" .. id .. "/" .. fileName, fileName = fileName }
+        for k, v in pairs(extra or {}) do meta[k] = v end
+        return helper.fakePhoto(meta)
+    end
+
+    it("matches names ignoring case and Unicode form, outside any read gate", function()
+        -- Lightroom keeps "Église.JPG" decomposed (NFD); the caller types it composed.
+        local photos = { photo(1, "DSC_0001.ARW"), photo(2, "E\204\129glise.JPG"), photo(3, "other.jpg") }
+        local catalog, handler = setup({ photos = photos })
+
+        local r = handler.resolvePhotoIds({ file_names = { "dsc_0001.arw", "\195\169glise.jpg", "nope.jpg" } })
+
+        assert.are.same({ ["dsc_0001.arw"] = 1, ["\195\169glise.jpg"] = 2 }, r.resolved)
+        assert.are.same({ "nope.jpg" }, r.missing)
+        assert.is_nil(r.ambiguous)
+        assert.are.equal(0, catalog.getReadAccessCount())
+    end)
+
+    it("reports a name several photos share as ambiguous, and a folder narrows it", function()
+        local a, b, c = photo(1, "IMG_1.JPG"), photo(2, "IMG_1.JPG"), photo(3, "IMG_1.JPG")
+        local child = helper.fakeFolder("/root/child", { b })
+        local root = helper.fakeFolder("/root", { a }, { child })
+        local other = helper.fakeFolder("/other", { c })
+        local _, handler = setup({ photos = { a, b, c }, folders = { root, other } })
+
+        local all = handler.resolvePhotoIds({ file_names = { "IMG_1.JPG" } })
+        assert.is_nil(all.resolved)
+        assert.are.same({ ["IMG_1.JPG"] = { 1, 2, 3 } }, all.ambiguous)
+        assert.are.same({}, all.missing)
+
+        assert.are.same({ ["IMG_1.JPG"] = 1 },
+            handler.resolvePhotoIds({ file_names = { "IMG_1.JPG" }, folder_path = "/root" }).resolved)
+        assert.are.same({ ["IMG_1.JPG"] = { 1, 2 } }, handler.resolvePhotoIds({
+            file_names = { "IMG_1.JPG" }, folder_path = "/root", include_subfolders = true,
+        }).ambiguous)
+    end)
+
+    it("skips virtual copies unless asked for", function()
+        local master = photo(1, "a.jpg", { isVirtualCopy = false })
+        local copy = photo(2, "a.jpg", { isVirtualCopy = true })
+        local _, handler = setup({ photos = { master, copy } })
+
+        assert.are.same({ ["a.jpg"] = 1 }, handler.resolvePhotoIds({ file_names = { "a.jpg" } }).resolved)
+        assert.are.same({ ["a.jpg"] = { 1, 2 } },
+            handler.resolvePhotoIds({ file_names = { "a.jpg" }, include_virtual_copies = true }).ambiguous)
+    end)
+
+    it("answers every spelling it was given, once each", function()
+        local _, handler = setup({ photos = { photo(1, "A.jpg") } })
+
+        local r = handler.resolvePhotoIds({ file_names = { "a.jpg", "A.JPG", "a.jpg" } })
+
+        assert.are.same({ ["a.jpg"] = 1, ["A.JPG"] = 1 }, r.resolved)
+        assert.are.same({}, r.missing)
+    end)
+
+    it("validates arguments and refuses an unknown folder", function()
+        local many = {}
+        for i = 1, 5001 do many[i] = i .. ".jpg" end
+        local _, handler = setup({ photos = { photo(1, "a.jpg") }, folders = { helper.fakeFolder("/root") } })
+
+        for _, case in ipairs({
+            { {}, "file_names must be an array of 1 to 5000 file names" },
+            { { file_names = {} }, "file_names must be an array of 1 to 5000 file names" },
+            { { file_names = many }, "file_names must be an array of 1 to 5000 file names" },
+            { { file_names = { "" } }, "file_names must hold non-empty strings" },
+            { { file_names = { 7 } }, "file_names must hold non-empty strings" },
+            { { file_names = { "a.jpg" }, folder_path = "" }, "folder_path must be a non-empty string when given" },
+            { { file_names = { "a.jpg" }, folder_path = "/nope" }, "Folder not found: /nope" },
+        }) do
+            assert.has_error(function() handler.resolvePhotoIds(case[1]) end, case[2])
+        end
+    end)
+end)

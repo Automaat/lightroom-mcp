@@ -95,6 +95,10 @@
       "description": "List photos in a folder, optionally including subfolders."
     },
     {
+      "name": "resolve_photo_ids",
+      "description": "Map many file names to photo IDs in one call."
+    },
+    {
       "name": "list_collections",
       "description": "List all collections and collection sets."
     },

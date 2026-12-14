@@ -28,6 +28,7 @@ const EXPECTED_TOOL_NAMES = [
   'get_ai_metadata',
   'list_folders',
   'get_folder_photos',
+  'resolve_photo_ids',
   'list_collections',
   'create_collection',
   'create_smart_collection',
@@ -108,8 +109,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 76 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(76);
+  it('contains exactly 77 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(77);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -337,6 +338,7 @@ describe('tool required fields', () => {
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
+    ['resolve_photo_ids', ['file_names']],
     ['compare_develop_presets', ['base', 'candidate']],
     ['create_develop_preset', ['photo_id', 'preset_name', 'settings']],
     ['export_develop_preset', ['destination_dir']],

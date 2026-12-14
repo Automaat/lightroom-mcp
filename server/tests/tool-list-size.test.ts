@@ -4,7 +4,7 @@ import type { Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// Current full list: 108483 characters; nonempty headroom is 1000–1999 characters.
+// Current full list: 109436 characters; nonempty headroom is 1000–1999 characters.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 40_000, readOnly: 17_000 },
