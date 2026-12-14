@@ -428,7 +428,7 @@ describe('develop setting schema', () => {
   it('accepts mixed valid settings and copy keys', () => {
     expect(validateToolArgs('set_develop_settings', {
       photo_id: 914,
-      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot',
+      settings: { Exposure2012: 0.5, WhiteBalance: 'As Shot', IncrementalTemperature: -20,
         ToneCurvePV2012: [0, 0, 64, 48, 192, 210, 255, 255] },
     })).toBeNull();
     expect(validateToolArgs('copy_develop_settings', {

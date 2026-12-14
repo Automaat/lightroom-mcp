@@ -248,6 +248,8 @@ local function readPhotoMetadata(photo, sections)
             whiteBalance = developSettings.WhiteBalance,
             temperature = developSettings.Temperature,
             tint = developSettings.Tint,
+            incrementalTemperature = developSettings.IncrementalTemperature,
+            incrementalTint = developSettings.IncrementalTint,
             exposure = developSettings.Exposure2012,
             contrast = developSettings.Contrast2012,
             highlights = developSettings.Highlights2012,

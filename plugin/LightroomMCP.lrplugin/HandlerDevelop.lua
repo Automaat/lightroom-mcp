@@ -30,6 +30,8 @@ local ALLOWED_DEVELOP_SETTING_KEYS = {
     "WhiteBalance",
     "Temperature",
     "Tint",
+    "IncrementalTemperature",
+    "IncrementalTint",
     "Exposure2012",
     "Contrast2012",
     "Highlights2012",
@@ -138,6 +140,7 @@ local function addRange(low, high, keys)
 end
 addRange(-100, 50000, "Temperature")
 addRange(-150, 150, "Tint")
+addRange(-100, 100, "IncrementalTemperature IncrementalTint")
 addRange(-5, 5, "Exposure2012")
 addRange(-100, 100, [[
     Contrast2012 Highlights2012 Shadows2012 Whites2012 Blacks2012 Texture Clarity2012 Dehaze Vibrance Saturation
@@ -372,6 +375,18 @@ local function requireDevelopSettingsObject(settings)
     end
     requireOrderedCrop(settings, "CropLeft", "CropRight")
     requireOrderedCrop(settings, "CropTop", "CropBottom")
+end
+
+-- Lightroom resets the incremental keys to 0 on an "As Shot" non-raw photo
+-- unless WhiteBalance changes with them, as moving the slider does.
+local function withIncrementalWhiteBalance(settings)
+    if settings.WhiteBalance ~= nil then return settings end
+    local temperature, tint = settings.IncrementalTemperature, settings.IncrementalTint
+    if (temperature == nil or temperature == 0) and (tint == nil or tint == 0) then return settings end
+    local result = {}
+    for key, value in pairs(settings) do result[key] = value end
+    result.WhiteBalance = "Custom"
+    return result
 end
 
 local function requireDevelopSettingWhitelist(settings)
@@ -691,6 +706,7 @@ function DevelopHandler.createDevelopPreset(args)
         requireCapturedSettingValue(key, value)
         presetSettings[key] = value
     end
+    presetSettings = withIncrementalWhiteBalance(presetSettings)
 
     local preset = LrApplication.addDevelopPresetForPlugin(_PLUGIN, args.preset_name, presetSettings)
     if not preset then error("Lightroom did not create the plugin preset") end
@@ -988,6 +1004,7 @@ function DevelopHandler.copyDevelopSettings(args)
         for _, key in ipairs(args.settings) do
             toApply[key] = sourceSettings[key]
         end
+        toApply = withIncrementalWhiteBalance(toApply)
     end
     if type(toApply.MaskGroupBasedCorrections) == "table" and #toApply.MaskGroupBasedCorrections > 0 then
         local safe, reason = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, source)
@@ -1047,6 +1064,7 @@ local function isStyleSetting(key)
         and not key:match('^Crop') and not key:match('^Perspective')
         and not key:match('^Lens')
         and key ~= 'WhiteBalance' and key ~= 'Temperature' and key ~= 'Tint'
+        and key ~= 'IncrementalTemperature' and key ~= 'IncrementalTint'
 end
 
 local function sameSetting(left, right)
@@ -1155,7 +1173,7 @@ local function setDevelopSettingsBatch(args)
             local key = tostring(entry.photo.localIdentifier)
             if byPhoto[key] then error(itemName(i) .. " names the same photo as " .. itemName(byPhoto[key])) end
             byPhoto[key] = i
-            photos[#photos + 1] = { photo = entry.photo, settings = items[i].settings }
+            photos[#photos + 1] = { photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings) }
         else
             missing[#missing + 1] = tostring(entry.id)
         end
@@ -1188,7 +1206,7 @@ function DevelopHandler.setDevelopSettings(args)
     end
 
     catalog:withWriteAccessDo("Set Develop Settings", function()
-        photo:applyDevelopSettings(args.settings, "Set Develop Settings")
+        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
         applied = true
     end)
 

@@ -71,7 +71,8 @@ describe("HandlerMetadata.getPhotoMetadata", function()
 
     it("preserves all other fields and reads duplicate sections only once", function()
         local photo = helper.fakePhoto({ id = "1", rating = 3,
-            developSettings = { Exposure2012 = 0.5, Contrast2012 = 42 } })
+            developSettings = { Exposure2012 = 0.5, Contrast2012 = 42,
+                IncrementalTemperature = 12, IncrementalTint = -3 } })
         local reads = 0
         local getDevelopSettings = photo.getDevelopSettings
         photo.getDevelopSettings = function(self)
@@ -84,7 +85,8 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local duplicate = Handler.getPhotoMetadata({ photo_id = "1",
             sections = { "developSettings", "developSettings" } })
         assert.are.same(full, duplicate)
-        assert.are.same({ exposure = 0.5, contrast = 42 }, full.developSettings)
+        assert.are.same({ exposure = 0.5, contrast = 42, incrementalTemperature = 12, incrementalTint = -3 },
+            full.developSettings)
         full.developSettings = nil
         assert.are.same(default, full)
         assert.are.equal(2, reads)
