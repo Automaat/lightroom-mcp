@@ -4,6 +4,7 @@ import {
   deleteMasksValidationSchema,
   developSettingKeysValidationSchema,
   developSettingsValidationSchema,
+  exportSettingsValidationSchema,
   POINT_CURVE_SETTING_KEYS,
   TOOL_CONTRACTS,
 } from "./tool-contracts.js";
@@ -28,7 +29,9 @@ const validators = new Map<string, ValidateFunction>(
       ? developSettingsValidationSchema
       : ["copy_develop_settings", "create_develop_preset"].includes(contract.name)
         ? { ...(contract.inputSchema.properties?.settings as object), ...developSettingKeysValidationSchema }
-        : null;
+        : contract.name === "export_photos"
+          ? exportSettingsValidationSchema
+          : null;
     const properties: Record<string, object> = { ...contract.inputSchema.properties, ...(settings ? { settings } : {}) };
     if (contract.name === "create_develop_preset") properties.values = developSettingsValidationSchema;
     if (contract.name === "set_develop_settings") {

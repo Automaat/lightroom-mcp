@@ -1437,7 +1437,7 @@ local function denoiseSetup(opts)
         settingsOf[photo].FilterList = { Filters = { { Name = "Enhance", CompressedSettings = "d" .. amount } } }
     end
     for _, spec in ipairs(opts.photos) do
-        local settings = {}
+        local settings = spec.settings or {}
         local p = helper.fakePhoto({ id = spec.id, path = "/" .. spec.id .. ".rw2", developSettings = settings })
         settingsOf[p] = settings
         if spec.denoise then
@@ -1468,6 +1468,10 @@ local function denoiseSetup(opts)
             calls.resets = calls.resets or {}
             calls.resets[#calls.resets + 1] = active.localIdentifier
             if opts.onReset then opts.onReset(clock) end
+            if #calls.resets <= (opts.ignoredResets or 0) then return end
+            local settings = settingsOf[active]
+            for key in pairs(settings) do settings[key] = nil end
+            for key, value in pairs(opts.resetDefaults or {}) do settings[key] = value end
         end,
         getEnhancePanelState = function()
             if module ~= "develop" or opts.panelUnavailable then return nil end
@@ -1598,6 +1602,78 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
         assert.are.equal("duplicate", result.results[3].reason)
         assert.are.equal("library", calls.modules[#calls.modules])
         assert.are.equal("1", calls.selections[#calls.selections])
+    end)
+
+    local function editedSettings()
+        return {
+            CropLeft = 0.1, CropTop = 0, CropRight = 0.9, CropBottom = 1, HasCrop = true,
+            PerspectiveUpright = 1, Contrast2012 = 6, Highlights2012 = -55, Temperature = 5200,
+            MaskGroupBasedCorrections = { { What = "Correction" } },
+        }
+    end
+
+    it("verifies that the reset cleared the edits", function()
+        local settings = editedSettings()
+        local Handler, calls = denoiseSetup({ photos = { { id = "1", settings = settings } } })
+        local result = Handler.resetDevelopAdjustments({ photo_ids = { "1" }, confirm = true })
+        assert.is_true(result.success)
+        assert.are.same({ reset = 1, unchanged = 0 }, { reset = result.reset, unchanged = result.unchanged })
+        assert.are.equal("reset", result.results[1].status)
+        assert.are.same({ "1" }, calls.resets)
+        assert.is_nil(next(settings))
+    end)
+
+    it("reopens the photo and resets again when the first reset changes nothing", function()
+        local settings = editedSettings()
+        local Handler, calls = denoiseSetup({ photos = { { id = "1", settings = settings } }, ignoredResets = 1 })
+        local result = Handler.resetDevelopAdjustments({ photo_ids = { "1" }, confirm = true })
+        assert.is_true(result.success)
+        assert.are.equal("reset", result.results[1].status)
+        assert.are.same({ "1", "1" }, calls.resets)
+        assert.is_nil(settings.CropLeft)
+    end)
+
+    it("reports unchanged and fails when Lightroom keeps the edits", function()
+        local Handler, calls = denoiseSetup({
+            photos = { { id = "1", settings = editedSettings() }, { id = "2", settings = editedSettings() } },
+            ignoredResets = 2,
+        })
+        local result = Handler.resetDevelopAdjustments({ photo_ids = { "1", "2" }, confirm = true })
+        assert.is_false(result.success)
+        assert.is_true(result.complete)
+        assert.are.equal(1, result.unchanged)
+        assert.are.equal(1, result.reset)
+        assert.are.same({
+            id = "1", status = "unchanged",
+            reason = "Lightroom kept Crop, PerspectiveUpright, Contrast2012, Highlights2012, Masks",
+        }, result.results[1])
+        assert.are.equal("reset", result.results[2].status)
+        assert.are.same({ "1", "1", "2" }, calls.resets)
+    end)
+
+    it("counts a photo already at its defaults as reset", function()
+        local Handler, calls = denoiseSetup({
+            photos = { { id = "1", settings = {
+                Exposure2012 = 0, CropLeft = 0, CropRight = 1, HasCrop = false, PerspectiveScale = 100,
+                ConvertToGrayscale = false, MaskGroupBasedCorrections = {},
+                Temperature = 5600, LensProfileEnable = 1, SharpenRadius = 1,
+            } } },
+            ignoredResets = 2,
+        })
+        local result = Handler.resetDevelopAdjustments({ photo_ids = { "1" }, confirm = true })
+        assert.is_true(result.success)
+        assert.are.equal("reset", result.results[1].status)
+        assert.are.same({ "1" }, calls.resets)
+    end)
+
+    it("counts a slider moved to another Raw Defaults value as reset", function()
+        local Handler, calls = denoiseSetup({
+            photos = { { id = "1", settings = { Contrast2012 = 30, ConvertToGrayscale = true } } },
+            resetDefaults = { Contrast2012 = 10 },
+        })
+        local result = Handler.resetDevelopAdjustments({ photo_ids = { "1" }, confirm = true })
+        assert.is_true(result.success)
+        assert.are.same({ "1" }, calls.resets)
     end)
 
     it("returns the unprocessed ids when the budget expires", function()
