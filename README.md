@@ -211,7 +211,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `create_smart_collection` | Save `search_photos` filters as a smart collection; requires a filter and supports parent collection set paths. |
 | `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |
 | `add_to_collection` | Add photos to a collection, by name or by its `list_collections` path. |
-| `get_collection_photos` | Photos in a collection, regular or smart (paginated). |
+| `get_collection_photos` | Photos in a collection, regular or smart (paginated). Set `include_revision: true` to request `uuid`, `lastEditTime` (seconds since 2001-01-01 UTC) and `editCount` when available. Rapid edits can share a count. This option does not enable file paths. |
 | `remove_from_collection` | Remove photos from a collection (they stay in the catalog). |
 | `delete_collection` | Delete a collection (its photos stay in the catalog). |
 | `delete_collection_set` | Delete a collection set; one with contents needs `delete_contents: true` (photos stay in the catalog). |

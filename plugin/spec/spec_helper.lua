@@ -60,7 +60,7 @@ for _, key in ipairs({
     "fileName", "fileSize", "fileFormat", "path", "dimensions",
     "rating", "colorNameForLabel", "pickStatus", "keywords",
     "uuid", "isVirtualCopy", "isExported", "croppedDimensions", "dateTimeOriginalISO8601",
-    "masterPhoto", "virtualCopies", "orientation",
+    "masterPhoto", "virtualCopies", "orientation", "lastEditTime", "editCount",
     "isInStackInFolder", "stackInFolderIsCollapsed", "stackPositionInFolder",
     "topOfStackInFolderContainingPhoto", "stackInFolderMembers",
     -- EXIF
