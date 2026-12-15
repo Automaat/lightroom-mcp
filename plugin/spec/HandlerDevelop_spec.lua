@@ -40,6 +40,7 @@ local function setup(opts)
     helper.installImport({
         LrApplication = {
             activeCatalog = function() return catalog end,
+            versionTable = function() return opts.runtime or { major = 15, minor = 6 } end,
             developPresetFolders = function() return opts.folders or {} end,
             getDevelopPresetsForPlugin = function() return pluginPresets end,
             addDevelopPresetForPlugin = function(_, name, settings)
@@ -2113,12 +2114,17 @@ local function processVersionSetup(opts)
     local versions, calls, now = { [photos[1]] = "Version 5", [photos[2]] = "Version 6" }, {}, 0
     local catalog, Handler = setup({
         photos = photos,
+        runtime = opts.runtime,
         applicationView = {
             getCurrentModuleName = function() return module end,
             switchToModule = function(name) module = name end,
         },
         developController = {
-            getProcessVersion = function() return versions[active] end,
+            getProcessVersion = function()
+                if opts.unknown then return "Unknown" end
+                if opts.localized then return (versions[active]:gsub("Version ", "版本 ")) end
+                return versions[active]
+            end,
             setProcessVersion = function(version)
                 calls[#calls + 1] = active.localIdentifier
                 if opts.fail then error("version change failed") end
@@ -2129,6 +2135,19 @@ local function processVersionSetup(opts)
         date = { currentTime = function() return now end },
         tasks = { pcall = pcall, sleep = function(seconds) now = now + seconds end },
     })
+    if opts.fallback then
+        for index, photo in ipairs(photos) do
+            local raw = index == 1 and "11.0" or "15.4"
+            photo.getDevelopSettings = function() return { ProcessVersion = raw } end
+            photo.applyDevelopSettings = function(_, settings)
+                if opts.fallbackFails then error("photo write failed") end
+                if not opts.fallbackIgnored then
+                    raw = settings.ProcessVersion
+                    versions[photo] = raw == "15.4" and "Version 6" or "Version 5"
+                end
+            end
+        end
+    end
     catalog.getTargetPhoto = function() return active end
     catalog.getTargetPhotos = function() return selected end
     catalog.getActiveSources = function() return sources end
@@ -2631,5 +2650,65 @@ describe("HandlerDevelop.setCrop", function()
             .. " bottom 0.92070, angle 0); the previous crop was restored")
         assert.are.equal(2, #writes)
         assert.are.equal("Set Crop (restore)", writes[2].history)
+    end)
+end)
+
+
+describe("localized process versions on Windows", function()
+    local originalWin
+    before_each(function() originalWin = _G.WIN_ENV; _G.WIN_ENV = true end)
+    after_each(function() _G.WIN_ENV = originalWin end)
+
+    it("recognizes a localized unchanged version without writing", function()
+        local Handler, calls = processVersionSetup({ localized = true })
+        local result = Handler.setProcessVersion({ photo_ids = { "2" }, version = "Version 6", confirm = true })
+        assert.are.equal(1, result.unchanged)
+        assert.are.equal(0, #calls)
+    end)
+
+    it("passes the canonical enum to the setter and confirms a localized getter", function()
+        local Handler = processVersionSetup({ localized = true })
+        local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
+        assert.are.equal(1, result.changed)
+        assert.are.equal("Version 6", result.results[1].new_version)
+    end)
+
+    it("falls back after a verified controller no-op on 16.0 and verifies both versions", function()
+        local Handler = processVersionSetup({ localized = true, ignored = true, fallback = true, runtime = { major = 16, minor = 0 } })
+        for _, version in ipairs({ "Version 6", "Version 5" }) do
+            local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = version, confirm = true })
+            assert.are.equal(1, result.changed)
+            assert.are.equal("photo_settings_fallback", result.results[1].method)
+            assert.are.equal(version == "Version 6" and "15.4" or "11.0", result.results[1].new_process_version)
+        end
+    end)
+
+    it("does not fall back on unverified runtimes or a thrown controller error", function()
+        for _, opts in ipairs({
+            { ignored = true, runtime = { major = 16, minor = 1 } },
+            { fail = true, runtime = { major = 16, minor = 0 } },
+        }) do
+            opts.fallback = true
+            local Handler = processVersionSetup(opts)
+            local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
+            assert.are.equal(1, result.failed)
+            assert.is_nil(result.results[1].method)
+        end
+    end)
+
+    it("reports failed and ignored photo writes as failures", function()
+        for _, flag in ipairs({ "fallbackFails", "fallbackIgnored" }) do
+            local opts = { ignored = true, fallback = true, runtime = { major = 16, minor = 0 }, [flag] = true }
+            local Handler = processVersionSetup(opts)
+            local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
+            assert.are.equal(1, result.failed)
+        end
+    end)
+
+    it("refuses an unknown localized value", function()
+        local Handler, calls = processVersionSetup({ unknown = true })
+        local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
+        assert.are.equal(1, result.failed)
+        assert.are.equal(0, #calls)
     end)
 end)

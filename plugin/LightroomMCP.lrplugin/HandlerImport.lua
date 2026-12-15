@@ -9,6 +9,8 @@ local Log = require 'Log'
 local PathForms = require 'PathForms'
 local PhotoLookup = require 'PhotoLookup'
 
+local NativePath = require 'NativePath'
+
 local ImportHandler = {}
 
 local JPEG_SIDECAR_RAW_EXTENSIONS = {}
@@ -310,6 +312,9 @@ function ImportHandler.importPhotos(args, context)
     if not args.source_path then
         error("source_path is required")
     end
+
+    args.source_path = NativePath.fromInput(args.source_path)
+    if args.copy_to then args.copy_to = NativePath.fromInput(args.copy_to) end
 
     -- LrFileUtils.exists returns 'file' / 'directory' / false. Use it for the
     -- directory check too: LrFileUtils.isDirectory is absent on some Lightroom
