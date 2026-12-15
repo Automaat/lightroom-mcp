@@ -969,6 +969,8 @@ describe('validateToolArgs', () => {
 
   it('requires a collection name to list its photos and pages with limit/offset', () => {
     expect(validateToolArgs('get_collection_photos', { collection_name: 'Trip', limit: 10, offset: 20 })).toBeNull();
+    expect(validateToolArgs('get_collection_photos', { collection_name: 'Trip', include_revision: true })).toBeNull();
+    expect(validateToolArgs('get_collection_photos', { collection_name: 'Trip', include_revision: 1 })).toContain('include_revision');
     expect(validateToolArgs('get_collection_photos', {})).toContain("required property 'collection_name'");
     expect(validateToolArgs('get_collection_photos', { collection_name: 'Trip', offset: -1 })).toContain('offset');
   });

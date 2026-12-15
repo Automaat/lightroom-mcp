@@ -791,6 +791,26 @@ describe("HandlerCollections.getCollectionPhotos", function()
         }
     end
 
+    it("includes revision metadata only on requested pages without revealing paths", function()
+        local ps = photos(3)
+        ps[2]:setRawMetadata("lastEditTime", 1234.5)
+        ps[2]:setRawMetadata("editCount", 0)
+        local _, Handler = setup({ photos = ps, collections = { helper.fakeCollection("Trip", ps) } })
+        local args = { collection_name = "Trip", offset = 1, limit = 2, include_revision = true }
+        local page = Handler.getCollectionPhotos(args)
+        assert.are.equal("uuid-2", page.photos[1].uuid)
+        assert.are.equal(1234.5, page.photos[1].lastEditTime)
+        assert.are.equal(0, page.photos[1].editCount)
+        assert.is_nil(page.photos[1].path)
+        assert.are.equal("uuid-3", page.photos[2].uuid)
+        assert.is_nil(page.photos[2].lastEditTime)
+        args.include_revision = false
+        local plain = Handler.getCollectionPhotos(args).photos[1]
+        assert.is_nil(plain.uuid)
+        assert.is_nil(plain.editCount)
+        assert.is_nil(plain.lastEditTime)
+    end)
+
     it("returns a regular collection's photos in the search_photos shape", function()
         local ps = photos(2)
         local _, Handler = setup({ photos = ps, collections = { helper.fakeCollection("Trip", ps) } })

@@ -1,5 +1,7 @@
 # Unreleased
 
+- `get_collection_photos` accepts `include_revision` to return the persistent photo UUID, last edit time and edit count when available. Existing calls keep their current shape.
+
 - **Upgrading:** quit and restart Lightroom after updating the plug-in. This release adds plug-in files (`CatalogWrite.lua`, `ExportSettings.lua`, `HandlerCatalog.lua`, `HandlerDevelopRange.lua`, `HandlerUpright.lua`, `MaskState.lua`, `PhotoSources.lua`, `UprightGuides.lua`), and **Reload Plug-in** does not load new files.
 
 - New core tool `get_catalog_info` returns the open catalog's `path` and `name` and the Lightroom version as `lightroom_version` (`major`, `minor`, `revision`, `build`).

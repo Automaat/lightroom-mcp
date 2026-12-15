@@ -1110,6 +1110,10 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        include_revision: {
+          type: "boolean",
+          description: "Include uuid, lastEditTime (seconds since 2001-01-01 UTC) and editCount when available. Rapid edits can share a count. Default false.",
+        },
         include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
         collection_name: {
           type: "string",
