@@ -2521,7 +2521,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskCreate.createMask",
     description:
-      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (15.6/16.0; shared guarded-write rules). Returns mask_id and mask, or masks per part/category. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
+      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (15.6/16.0; shared guarded-write rules). Returns mask_id and mask, or masks for the requested parts or categories. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2544,7 +2544,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minItems: 1,
           maxItems: PEOPLE_MASK_PARTS.length,
           uniqueItems: true,
-          description: "People only: each part becomes its own mask. No single-person option: Lightroom ignores written person ids and masks the first person. A missing person or part removes all new masks.",
+          description: "People only: separate masks by default. No single-person option: Lightroom ignores written person ids and masks the first person. A missing person or part removes all new masks.",
+        },
+        combine_parts: {
+          type: "boolean",
+          description: "People only. Combine parts into one additive mask. Returns one masks entry with mask_id and parts.",
         },
         categories: {
           type: "array",

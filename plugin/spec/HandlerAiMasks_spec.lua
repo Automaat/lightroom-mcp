@@ -12,15 +12,16 @@ local DIGEST = "ABCDEF0123456789ABCDEF0123456789"
 local function computeEveryEntry(opts)
     return function(state)
         for _, entry in ipairs(state.entries) do
-            local component = entry.CorrectionMasks[1]
-            if component.What == "Mask/Image" and component.MaskDigest == nil then
-                local category = component.MaskSubCategoryID
-                if opts.absentCategories and opts.absentCategories[category] then
-                    component.ErrorReason = 1
-                elseif not opts.neverCompute then
-                    component.MaskDigest = DIGEST
-                    component.InputDigest = DIGEST
-                    component.LocalInputDigest = DIGEST
+            for _, component in ipairs(entry.CorrectionMasks) do
+                if component.What == "Mask/Image" and component.MaskDigest == nil then
+                    local category = component.MaskSubCategoryID
+                    if opts.absentCategories and opts.absentCategories[category] then
+                        component.ErrorReason = 1
+                    elseif not opts.neverCompute then
+                        component.MaskDigest = DIGEST
+                        component.InputDigest = DIGEST
+                        component.LocalInputDigest = DIGEST
+                    end
                 end
             end
         end
@@ -41,6 +42,7 @@ local function setup(opts)
             calls.updateAI = calls.updateAI + 1
             if opts.updateFails then error("AI update failed") end
             computeEveryEntry(opts)(store)
+            if opts.afterCompute then opts.afterCompute(store.entries) end
             if opts.dropLastEntry then store.entries[#store.entries] = nil end
         end
     end
@@ -70,6 +72,63 @@ local function setup(opts)
 end
 
 describe("HandlerMaskCreate.createMask people", function()
+    local function combined()
+        return { type = "people", photo_id = "1", parts = { "face_skin", "body_skin" }, combine_parts = true }
+    end
+
+    it("puts both parts in one additive mask and reports one id even after reordering", function()
+        local Handler, store, calls = setup({ entries = { existingGradient() }, afterCompute = function(entries)
+            local parts = entries[2].CorrectionMasks
+            parts[1], parts[2] = parts[2], parts[1]
+        end })
+        local result = Handler.createMask(combined())
+        assert.are.equal(2, #store.entries)
+        assert.are.equal("Sky gradient", store.entries[1].CorrectionName)
+        local components = store.writes[1][2].CorrectionMasks
+        assert.are.equal(2, #components)
+        assert.are.equal(2, components[1].MaskSubCategoryID)
+        assert.are.equal(4, components[2].MaskSubCategoryID)
+        for _, component in ipairs(components) do
+            assert.are.equal(3, component.MaskSubType)
+            assert.are.equal(0, component.MaskBlendMode)
+            assert.is_false(component.MaskInverted)
+            assert.is_nil(component.MaskDigest)
+        end
+        assert.are.equal(1, calls.updateAI)
+        assert.are.equal("C2", result.mask_id)
+        assert.are.same({ { mask_id = "C2", parts = { "face_skin", "body_skin" } } }, result.masks)
+    end)
+
+    it("removes only the combined mask and names the missing part after computation", function()
+        local Handler, store = setup({ entries = { existingGradient() }, absentCategories = { [4] = true } })
+        local message = errorOf(function() Handler.createMask(combined()) end)
+        assert.matches("found no body_skin", message, 1, true)
+        assert.are.same({ existingGradient() }, store.entries)
+    end)
+
+    it("never writes again on pending, missing, duplicate or replaced combined components", function()
+        for _, change in ipairs({
+            function(e) e.CorrectionMasks[2].MaskDigest = nil end,
+            function(e) e.CorrectionMasks[1].ErrorReason = 1; e.CorrectionMasks[2].MaskDigest = "" end,
+            function(e) e.CorrectionMasks[2] = nil end,
+            function(e) e.CorrectionMasks[2].MaskSubCategoryID = 2 end,
+            function(e) e.CorrectionMasks[2].MaskSubType = 0 end,
+            function(e) e.CorrectionMasks[2].MaskActive = false end,
+            function(e) e.CorrectionMasks[2].MaskInverted = true end,
+            function(e) e.CorrectionID = "another" end,
+        }) do
+            local Handler, store = setup({ afterCompute = function(entries) change(entries[1]) end })
+            assert.has_error(function() Handler.createMask(combined()) end)
+            assert.are.equal(1, #store.writes)
+        end
+    end)
+
+    it("keeps a combined mask untouched if the SDK throws during compute", function()
+        local Handler, store = setup({ updateFails = true })
+        assert.has_error(function() Handler.createMask(combined()) end)
+        assert.are.equal(1, #store.writes)
+    end)
+
     it("writes one all-people mask per part and returns the ids", function()
         local Handler, store, calls = setup()
 
@@ -276,6 +335,9 @@ describe("HandlerMaskCreate.createMask AI selectors", function()
     it("rejects selectors for another type and unsupported adjustments before catalog access", function()
         local Handler, store, calls = setup()
         for _, case in ipairs({
+            { { type = "people", parts = { "hair" }, combine_parts = "true" }, "combine_parts" },
+            { { type = "sky", combine_parts = true }, "combine_parts" },
+            { { type = "landscape", categories = { "water" }, combine_parts = false }, "combine_parts" },
             { { type = "sky", parts = { "hair" } }, "parts" },
             { { type = "subject", categories = { "sky" } }, "categories" },
             { { type = "background", parts = {} }, "parts" },

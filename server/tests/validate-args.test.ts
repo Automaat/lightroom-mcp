@@ -398,6 +398,18 @@ describe('validateToolArgs', () => {
     ])('rejects mismatched fields in %j', (args, field) => {
       expect(validateToolArgs('create_mask', args)).toContain(field);
     });
+    it('allows combine_parts only as a boolean for People', () => {
+      const args = { photo_id: 1, type: 'people', parts: ['face_skin', 'body_skin'] };
+      for (const combine_parts of [true, false]) {
+        expect(validateToolArgs('create_mask', { ...args, combine_parts })).toBeNull();
+      }
+      for (const invalid of [
+        { ...args, combine_parts: 'yes' },
+        { photo_id: 1, type: 'sky', combine_parts: true },
+        { photo_id: 1, type: 'landscape', categories: ['sky'], combine_parts: false },
+      ]) expect(validateToolArgs('create_mask', invalid)).toContain('combine_parts');
+    });
+
     it('accepts known parts for all people', () => {
       expect(validateToolArgs('create_mask', { type: 'people', photo_id: 1, parts: ['hair', 'face_skin'] })).toBeNull();
       expect(validateToolArgs('create_mask', { type: 'people', photo_id: 1, parts: ['entire_person'] })).toBeNull();

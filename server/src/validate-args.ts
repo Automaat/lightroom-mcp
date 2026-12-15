@@ -112,7 +112,7 @@ function summarize(problems: Problem[]): string[] {
 function maskSelectorProblem(args: unknown): string | null {
   if (!args || typeof args !== "object" || Array.isArray(args)) return null;
   const values = args as Record<string, unknown>;
-  for (const [field, type] of [["parts", "people"], ["categories", "landscape"]]) {
+  for (const [field, type] of [["parts", "people"], ["combine_parts", "people"], ["categories", "landscape"]]) {
     if (values[field] !== undefined && values.type !== type) return `${field} requires type ${type}`;
   }
   if (values.type === "people" || values.type === "landscape") {

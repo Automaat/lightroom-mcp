@@ -325,6 +325,7 @@ end
 function MaskCreateHandler.createMask(args)
     local people = args.type == "people"
     local landscape = args.type == "landscape"
+    if args.combine_parts ~= nil and not people then error("combine_parts requires type people") end
     if args.parts ~= nil and not people then error("parts requires type people") end
     if args.categories ~= nil and not landscape then error("categories requires type landscape") end
     if people or landscape then
