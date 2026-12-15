@@ -26,6 +26,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     set_process_version: longRunning,
     set_upright_guides: longRunning,
     set_lens_blur: longRunning,
+    update_ai_settings: longRunning,
     apply_denoise: longRunning,
     reset_develop_adjustments: longRunning,
     create_virtual_copies: longRunning,

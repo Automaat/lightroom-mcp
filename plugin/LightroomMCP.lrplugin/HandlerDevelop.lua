@@ -965,6 +965,59 @@ local function requireDryRun(args)
     end
 end
 
+local function countAIComponents(catalog, photo, verify)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    if type(settings) ~= "table" then error("Develop settings unavailable") end
+    local count = 0
+    for _, group in ipairs(settings.MaskGroupBasedCorrections or {}) do
+        for _, mask in ipairs(group.CorrectionMasks or {}) do
+            if mask.What == AIMaskData.KIND then
+                count = count + 1
+                local digest = mask[AIMaskData.COMPUTATION_MARKER_KEY]
+                if verify and (type(digest) ~= "string" or digest == ""
+                    or (mask.ErrorReason ~= nil and mask.ErrorReason ~= 0)) then
+                    error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+                end
+            end
+        end
+    end
+    return count
+end
+
+-- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
+function DevelopHandler.updateAISettings(args, context)
+    local id = args.photo_id
+    if type(id) ~= "number" or id < 1 or id > 2147483647 or id ~= math.floor(id) then
+        error("photo_id must be a positive 32-bit local ID")
+    end
+    requireDryRun(args)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.resolveOne(catalog, id)
+    if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
+    if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
+    local function checkCancellation()
+        if context and context:isCanceled() then error("Cancelled. Check AI Edit Status before retrying.") end
+    end
+    return DevelopSession.run("update_ai_settings", catalog, false, function()
+        checkCancellation()
+        local count = countAIComponents(catalog, photo, false)
+        if not args.dry_run then
+            CatalogWrite.write(catalog, "Update AI Settings", function()
+                checkCancellation()
+                if photo:updateAISettings() == false then
+                    error("AI update did not complete. Inspect the photo before retrying.")
+                end
+            end)
+            if countAIComponents(catalog, photo, true) ~= count then
+                error("AI mask count changed. Inspect the photo before exporting.")
+            end
+        end
+        checkCancellation()
+        return { success = true, photo_id = tostring(id), dry_run = args.dry_run == true, ai_components = count }
+    end)
+end
+
 local function previewValue(value)
     if type(value) == "table" then
         local count = 0

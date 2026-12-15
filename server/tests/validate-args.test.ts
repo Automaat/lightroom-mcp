@@ -1130,3 +1130,13 @@ describe('batch and filter arguments', () => {
     expect(validateToolArgs('get_photo_metadata', { photo_id: 1, develop_groups: [] })).toContain('develop_groups');
   });
 });
+
+it('requires one unambiguous local ID to update AI settings', () => {
+  expect(validateToolArgs('update_ai_settings', { photo_id: 42, dry_run: true })).toBeNull();
+  expect(validateToolArgs('update_ai_settings', { photo_id: 42 })).toBeNull();
+  for (const bad of [{}, { photo_ids: [42] }, { photo_id: '/photo.raw' }, { photo_id: '42' },
+    { photo_id: -1 }, { photo_id: 1.5 }, { photo_id: 0 }, { photo_id: 42, dry_run: 'yes' },
+    { photo_id: 42, all: true }]) {
+    expect(validateToolArgs('update_ai_settings', bad)).not.toBeNull();
+  }
+});

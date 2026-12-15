@@ -5,7 +5,7 @@ import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
 const PING_MS = 10_000;
 
 describe('action timeouts', () => {
-  it.each(['apply_develop_preset', 'copy_develop_settings', 'match_photo_style', 'export_photos', 'create_mask'])(
+  it.each(['apply_develop_preset', 'copy_develop_settings', 'match_photo_style', 'export_photos', 'create_mask', 'update_ai_settings'])(
     'gives %s the long-running budget',
     (action) => {
       expect(actionTimeoutsMs(30_000, PING_MS)[action]).toBe(300_000);

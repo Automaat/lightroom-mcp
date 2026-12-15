@@ -275,6 +275,7 @@ local DISPATCH = {
     create_develop_snapshot = HandlerSnapshots.create,
     apply_develop_snapshot = HandlerSnapshots.apply,
     delete_develop_snapshot = HandlerSnapshots.delete,
+    update_ai_settings = HandlerDevelop.updateAISettings,
     apply_denoise = HandlerDevelop.applyDenoise,
     reset_develop_adjustments = HandlerDevelop.resetDevelopAdjustments,
     apply_auto_adjustments = HandlerDevelop.applyAutoAdjustments,
@@ -381,6 +382,7 @@ end
 local activeRequests = {}
 local LONG_ACTIONS = {
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
+    update_ai_settings = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,
 }
