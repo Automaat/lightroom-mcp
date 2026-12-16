@@ -2696,6 +2696,34 @@ describe("HandlerDevelop.updateAISettings", function()
         assert.has_error(function() update({ photo_id = 42 }) end)
     end)
 
+    it("waits for a digest Lightroom writes after the update returns", function()
+        local _, update, photo, masks = fixture()
+        local reads, read = 0, photo.getDevelopSettings
+        photo.updateAISettings = function() masks[2].MaskDigest = nil end
+        photo.getDevelopSettings = function(...)
+            reads = reads + 1
+            if reads == 4 then masks[2].MaskDigest = "computed" end
+            return read(...)
+        end
+        assert.are.equal(2, update({ photo_id = 42 }).ai_components)
+    end)
+
+    it("checks AI components nested in an aggregate", function()
+        local _, update, photo, masks = fixture()
+        masks[3] = { What = "Mask/Aggregate", Masks = { { What = "Mask/Image", MaskDigest = "nested" } } }
+        assert.are.equal(3, update({ photo_id = 42, dry_run = true }).ai_components)
+        photo.updateAISettings = function() masks[3].Masks[1].ErrorReason = 3 end
+        assert.has_error(function() update({ photo_id = 42 }) end)
+    end)
+
+    it("reports a committed update even when a cancel arrives during it", function()
+        local _, update, photo = fixture()
+        local canceled = false
+        photo.updateAISettings = function() canceled = true end
+        local r = update({ photo_id = 42 }, { isCanceled = function() return canceled end })
+        assert.is_true(r.success)
+    end)
+
     it("stops on missing digests, error markers or lost components", function()
         for _, change in ipairs({ function(m) m[2].MaskDigest = '' end,
             function(m) m[2].MaskDigest = nil end, function(m) m[2].ErrorReason = 1 end,

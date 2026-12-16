@@ -965,24 +965,33 @@ local function requireDryRun(args)
     end
 end
 
-local function countAIComponents(catalog, photo, verify)
+local AI_UPDATE_WAIT_SECONDS = 15
+
+local function scanAIComponents(masks, scan, depth)
+    for _, mask in ipairs(type(masks) == "table" and masks or {}) do
+        if type(mask) == "table" and mask.What == AIMaskData.KIND then
+            scan.count = scan.count + 1
+            local digest = mask[AIMaskData.COMPUTATION_MARKER_KEY]
+            if mask.ErrorReason ~= nil and mask.ErrorReason ~= 0 then
+                scan.failed = true
+            elseif type(digest) ~= "string" or digest == "" then
+                scan.pending = true
+            end
+        elseif type(mask) == "table" and mask.What == "Mask/Aggregate" and depth < 8 then
+            scanAIComponents(mask.Masks, scan, depth + 1)
+        end
+    end
+end
+
+local function readAIComponents(catalog, photo)
     local settings
     catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
     if type(settings) ~= "table" then error("Develop settings unavailable") end
-    local count = 0
+    local scan = { count = 0, pending = false, failed = false }
     for _, group in ipairs(settings.MaskGroupBasedCorrections or {}) do
-        for _, mask in ipairs(group.CorrectionMasks or {}) do
-            if mask.What == AIMaskData.KIND then
-                count = count + 1
-                local digest = mask[AIMaskData.COMPUTATION_MARKER_KEY]
-                if verify and (type(digest) ~= "string" or digest == ""
-                    or (mask.ErrorReason ~= nil and mask.ErrorReason ~= 0)) then
-                    error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
-                end
-            end
-        end
+        scanAIComponents(group.CorrectionMasks, scan, 0)
     end
-    return count
+    return scan
 end
 
 -- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
@@ -1001,7 +1010,7 @@ function DevelopHandler.updateAISettings(args, context)
     end
     return DevelopSession.run("update_ai_settings", catalog, false, function()
         checkCancellation()
-        local count = countAIComponents(catalog, photo, false)
+        local count = readAIComponents(catalog, photo).count
         if not args.dry_run then
             CatalogWrite.write(catalog, "Update AI Settings", function()
                 checkCancellation()
@@ -1009,11 +1018,19 @@ function DevelopHandler.updateAISettings(args, context)
                     error("AI update did not complete. Inspect the photo before retrying.")
                 end
             end)
-            if countAIComponents(catalog, photo, true) ~= count then
+            -- The write has committed: a later cancel must not invite a second update.
+            local after
+            DevelopSession.waitFor(function()
+                after = readAIComponents(catalog, photo)
+                return not after.pending or after.failed or after.count ~= count
+            end, AI_UPDATE_WAIT_SECONDS)
+            if after.count ~= count then
                 error("AI mask count changed. Inspect the photo before exporting.")
             end
+            if after.failed or after.pending then
+                error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+            end
         end
-        checkCancellation()
         return { success = true, photo_id = tostring(id), dry_run = args.dry_run == true, ai_components = count }
     end)
 end
