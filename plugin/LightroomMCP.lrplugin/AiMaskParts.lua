@@ -94,7 +94,10 @@ end
 function AiMaskParts.parsePeople(args)
     local specs = requireNames(args.parts, "part", PEOPLE_BY_NAME, PEOPLE_NAMES)
     refuseSinglePerson(args.person)
-    return { kind = "people", specs = specs }
+    if args.combine_parts ~= nil and type(args.combine_parts) ~= "boolean" then
+        error("combine_parts must be a boolean")
+    end
+    return { kind = "people", specs = specs, combine = args.combine_parts == true }
 end
 
 function AiMaskParts.parseLandscape(args)
@@ -137,6 +140,18 @@ function AiMaskParts.newEntry(spec, request)
         LocalCurveRefineSaturation = 100,
     }
     for _, field in ipairs(ZEROED_LOCAL_FIELDS) do entry[field] = 0 end
+    return entry
+end
+
+function AiMaskParts.combinedEntry(request)
+    local entry = AiMaskParts.newEntry(request.specs[1], request)
+    local labels = { request.specs[1].label }
+    for index = 2, #request.specs do
+        local spec = request.specs[index]
+        entry.CorrectionMasks[index] = newComponent(spec, request)
+        labels[index] = spec.label
+    end
+    entry.CorrectionName = "People - " .. table.concat(labels, ", ")
     return entry
 end
 

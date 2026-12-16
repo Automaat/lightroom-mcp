@@ -33,47 +33,83 @@ local function newestEntries(entries, keepCount)
     return fresh
 end
 
-local function stateOf(entry)
-    local component = type(entry) == "table" and type(entry.CorrectionMasks) == "table"
-        and entry.CorrectionMasks[1] or nil
+local function stateOf(component)
     if type(component) ~= "table" then return "pending" end
     if type(component.ErrorReason) == "number" and component.ErrorReason ~= 0 then return "failed" end
     if type(component.MaskDigest) == "string" and component.MaskDigest ~= "" then return "computed" end
     return "pending"
 end
 
-local function allSettled(fresh, expectedCount)
-    if #fresh ~= expectedCount then return false end
-    for _, entry in ipairs(fresh) do
-        if stateOf(entry) == "pending" then return false end
+-- Lightroom may reorder components. Match every part before accepting or removing the mask.
+local function combinedParts(entry, request, parentId)
+    if not parentId or not entry or entry.CorrectionID ~= parentId then return nil end
+    local masks = entry.CorrectionMasks
+    if type(masks) ~= "table" or #masks ~= #request.specs then return nil end
+    local byCategory, ordered = {}, {}
+    for _, mask in ipairs(masks) do
+        if type(mask) ~= "table" or mask.What ~= "Mask/Image" or mask.MaskSubType ~= AiMaskParts.PEOPLE_SUBTYPE
+            or not mask.MaskSubCategoryID or mask.MaskBlendMode ~= 0 or mask.MaskInverted
+            or mask.MaskActive == false then return nil end
+        byCategory[mask.MaskSubCategoryID] = mask
     end
-    return true
+    for index, spec in ipairs(request.specs) do
+        local mask = byCategory[spec.category]
+        if not mask then return nil end
+        ordered[index] = mask
+    end
+    return ordered
 end
 
-local function waitForCompute(catalog, photo, keepCount, expectedCount)
-    local fresh = {}
+-- Return nil until all parts settle, then a comma-separated list of failed parts.
+local function settledFailures(fresh, request, parentId)
+    local parts
+    if request.combine then
+        if #fresh ~= 1 then return nil end
+        parts = combinedParts(fresh[1], request, parentId)
+        if not parts then return nil end
+    elseif #fresh ~= #request.specs then
+        return nil
+    end
+    local failed = {}
+    for index, spec in ipairs(request.specs) do
+        local masks = parts or fresh[index].CorrectionMasks
+        if type(masks) ~= "table" then return nil end
+        local state = stateOf(masks[parts and index or 1])
+        if state == "pending" then return nil end
+        if state == "failed" then failed[#failed + 1] = spec.name end
+    end
+    return table.concat(failed, ", ")
+end
+
+-- Lightroom assigns the CorrectionID of a written AI correction only while computing it.
+local function waitForCompute(catalog, photo, keepCount, request, parentId)
     local waited = 0
     while true do
-        fresh = newestEntries(GuardedMaskWrite.readEntries(catalog, photo), keepCount)
-        if allSettled(fresh, expectedCount) then return fresh, true end
-        if waited >= COMPUTE_TIMEOUT_SECONDS then return fresh, false end
+        local fresh = newestEntries(GuardedMaskWrite.readEntries(catalog, photo), keepCount)
+        if request.combine and parentId == nil and #fresh == 1 then parentId = fresh[1].CorrectionID end
+        local failed = settledFailures(fresh, request, parentId)
+        if failed or waited >= COMPUTE_TIMEOUT_SECONDS then return fresh, failed, parentId end
         LrTasks.sleep(COMPUTE_POLL_SECONDS)
         waited = waited + COMPUTE_POLL_SECONDS
     end
 end
 
-local function removeNewEntries(catalog, photo, keepCount)
+local function removeNewEntries(catalog, photo, keepCount, request, parentId)
     return GuardedMaskWrite.apply(catalog, photo, {
         description = "Remove AI masks",
         build = function(entries)
+            if request and request.combine then
+                local failed = settledFailures(newestEntries(entries, keepCount), request, parentId)
+                if not failed or failed == "" then error("The mask changed before cleanup") end
+            end
             for index = #entries, keepCount + 1, -1 do entries[index] = nil end
             return entries
         end,
     })
 end
 
-local function failAndRemove(catalog, photo, keepCount, reason)
-    local removed, removeError = LrTasks.pcall(removeNewEntries, catalog, photo, keepCount)
+local function failAndRemove(catalog, photo, keepCount, reason, request, parentId)
+    local removed, removeError = LrTasks.pcall(removeNewEntries, catalog, photo, keepCount, request, parentId)
     if not removed then
         reason = reason .. "; the new masks could not be removed, check the photo's masks in Develop: "
             .. tostring(removeError)
@@ -81,20 +117,7 @@ local function failAndRemove(catalog, photo, keepCount, reason)
     error(reason, 0)
 end
 
-local function labelOf(request, index)
-    return request.specs[index].name
-end
-
-local function listNames(request, fresh, wantedState)
-    local names = {}
-    for index, entry in ipairs(fresh) do
-        if stateOf(entry) == wantedState then names[#names + 1] = labelOf(request, index) end
-    end
-    return table.concat(names, ", ")
-end
-
-local function missingMessage(request, photoId, fresh)
-    local missing = listNames(request, fresh, "failed")
+local function missingMessage(request, photoId, missing)
     if request.kind == "people" then
         return string.format("Lightroom found no %s on any person in photo %s; no mask was left on the photo",
             missing, photoId)
@@ -103,6 +126,10 @@ local function missingMessage(request, photoId, fresh)
 end
 
 local function appendEntries(entries, request)
+    if request.combine then
+        entries[#entries + 1] = AiMaskParts.combinedEntry(request)
+        return entries
+    end
     for _, spec in ipairs(request.specs) do
         entries[#entries + 1] = AiMaskParts.newEntry(spec, request)
     end
@@ -112,10 +139,14 @@ end
 local function resultFor(photoId, request, fresh)
     local masks = {}
     for index, entry in ipairs(fresh) do
-        masks[index] = {
-            mask_id = entry.CorrectionID ~= nil and tostring(entry.CorrectionID) or nil,
-            [request.kind == "people" and "part" or "category"] = labelOf(request, index),
-        }
+        local mask = { mask_id = entry.CorrectionID ~= nil and tostring(entry.CorrectionID) or nil }
+        if request.combine then
+            mask.parts = {}
+            for i, spec in ipairs(request.specs) do mask.parts[i] = spec.name end
+        else
+            mask[request.kind == "people" and "part" or "category"] = request.specs[index].name
+        end
+        masks[index] = mask
     end
     local result = {
         success = true,
@@ -137,25 +168,32 @@ local function createAiMasks(toolName, args, request)
     requireUpdateAiApi(toolName, photo)
 
     local fresh = DevelopSession.run(toolName, catalog, false, function()
-        local previous = GuardedMaskWrite.preflight(catalog, photo)
-        local keepCount = #previous
-        local expectedCount = #request.specs
-
-        GuardedMaskWrite.apply(catalog, photo, {
+        local written = GuardedMaskWrite.apply(catalog, photo, {
             description = "Create AI masks",
             build = function(entries) return appendEntries(entries, request) end,
         })
 
+        local keepCount = #written.previous
+        local expectedCount = request.combine and 1 or #request.specs
+        local parentId = request.combine and written.entries[keepCount + 1].CorrectionID or nil
         local updated, updateError = LrTasks.pcall(function()
             catalog:withWriteAccessDo("Compute AI masks", function() photo:updateAISettings() end)
         end)
         if not updated then
+            if request.combine then
+                error("AI update failed. Check the combined mask in Develop before retrying: " .. tostring(updateError), 0)
+            end
             failAndRemove(catalog, photo, keepCount,
                 "Lightroom could not compute the masks: " .. tostring(updateError))
         end
 
-        local computed, settled = waitForCompute(catalog, photo, keepCount, expectedCount)
-        if not settled and #computed == expectedCount then
+        local computed, failed
+        computed, failed, parentId = waitForCompute(catalog, photo, keepCount, request, parentId)
+        if not failed and request.combine then
+            error("Could not verify every combined People part. The mask may still be computing. "
+                .. "Check the photo in Develop before retrying.", 0)
+        end
+        if not failed and #computed == expectedCount then
             error(string.format("Lightroom has not finished computing the %s mask after %d seconds, so it"
                 .. " was left on photo %s untouched; writing to a photo while Lightroom still computes can"
                 .. " freeze Lightroom. Check the photo's masks in Develop before retrying.",
@@ -165,8 +203,8 @@ local function createAiMasks(toolName, args, request)
             failAndRemove(catalog, photo, keepCount, string.format(
                 "Lightroom kept %d of the %d requested masks on photo %s", #computed, expectedCount, photoId))
         end
-        if listNames(request, computed, "failed") ~= "" then
-            failAndRemove(catalog, photo, keepCount, missingMessage(request, photoId, computed))
+        if failed ~= "" then
+            failAndRemove(catalog, photo, keepCount, missingMessage(request, photoId, failed), request, parentId)
         end
         return computed
     end)

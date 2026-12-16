@@ -4,6 +4,7 @@ local LrTasks = import 'LrTasks'
 
 local DevelopSession = require 'DevelopSession'
 local PhotoLookup = require 'PhotoLookup'
+local ProcessVersionLabel = require 'ProcessVersionLabel'
 
 local Handler = {}
 local SLIDERS = {
@@ -62,7 +63,8 @@ end
 
 local function requireProcess()
     local version = sdk(LrDevelopController.getProcessVersion)
-    local number = type(version) == 'string' and tonumber(version:match('^Version (%d+)$'))
+    local canonical = ProcessVersionLabel.canonical(version)
+    local number = canonical and tonumber(canonical:match('(%d+)$'))
     if not number or number < 3 then
         error('Lens Blur needs Process Version 3 or later; this photo uses ' .. tostring(version))
     end

@@ -1767,10 +1767,23 @@ local PROCESS_VERSIONS = {
     ["Version 4"] = 4, ["Version 5"] = 5, ["Version 6"] = 6,
 }
 
+local ProcessVersionLabel = require 'ProcessVersionLabel'
+
+local function currentProcessVersion()
+    return ProcessVersionLabel.canonical(LrDevelopController.getProcessVersion())
+end
+
+local function storedProcessVersion(catalog, photo)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    return type(settings) == "table" and settings.ProcessVersion or nil
+end
+
 local function changeProcessVersion(catalog, photo, version, state)
     DevelopSession.openPhoto(catalog, photo, state)
-    local previous = LrDevelopController.getProcessVersion()
+    local previous = currentProcessVersion()
     local result = { previous_version = previous, new_version = previous }
+    result.previous_process_version = storedProcessVersion(catalog, photo)
     if not PROCESS_VERSIONS[previous] then
         result.status, result.reason = "failed", "Lightroom returned an unknown process version"
         return result
@@ -1801,11 +1814,37 @@ local function changeProcessVersion(catalog, photo, version, state)
         result.status, result.reason = "failed", "another photo became active before the version change"
         return result
     end
+    -- The getter is localized, but the setter requires the English SDK enum.
     local ok, err = LrTasks.pcall(function() LrDevelopController.setProcessVersion(version) end)
     local confirmed = ok and DevelopSession.waitFor(function()
-        return catalog:getTargetPhoto() == photo and LrDevelopController.getProcessVersion() == version
+        return catalog:getTargetPhoto() == photo and currentProcessVersion() == version
     end, 5)
-    if catalog:getTargetPhoto() == photo then result.new_version = LrDevelopController.getProcessVersion() end
+    -- On Windows LrC 16.0 the controller can accept the English enum without
+    -- changing the photo. Use the photo-scoped SDK only for the two verified
+    -- current process versions, from either of them (an older version needs Lightroom's own
+    -- settings conversion), and only after proving the first call was a no-op.
+    if WIN_ENV and ok and not confirmed and catalog:getTargetPhoto() == photo then
+        local runtime = LrApplication.versionTable()
+        local rawVersions = { ["Version 5"] = "11.0", ["Version 6"] = "15.4" }
+        local currentRaw = storedProcessVersion(catalog, photo)
+        if runtime.major == 16 and runtime.minor == 0 and rawVersions[version] and rawVersions[previous]
+            and tonumber(result.previous_process_version) == tonumber(rawVersions[previous])
+            and tostring(currentRaw) == tostring(result.previous_process_version) then
+            ok, err = LrTasks.pcall(function()
+                catalog:withWriteAccessDo("Change Process Version", function()
+                    photo:applyDevelopSettings({ ProcessVersion = rawVersions[version] })
+                end)
+            end)
+            confirmed = ok and DevelopSession.waitFor(function()
+                local raw = storedProcessVersion(catalog, photo)
+                return catalog:getTargetPhoto() == photo and tostring(raw) == rawVersions[version]
+                    and currentProcessVersion() == version
+            end, 5)
+            result.method = "photo_settings_fallback"
+        end
+    end
+    if catalog:getTargetPhoto() == photo then result.new_version = currentProcessVersion() end
+    result.new_process_version = storedProcessVersion(catalog, photo)
     result.status = confirmed and "changed" or "failed"
     if not confirmed then result.reason = ok and "Lightroom did not confirm the requested version" or tostring(err) end
     return result

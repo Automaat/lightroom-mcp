@@ -1203,3 +1203,18 @@ describe("HandlerImport.importPhotos", function()
         assert.are.equal(3, catalog:getWriteAccessCount())
     end)
 end)
+
+
+describe("Windows import path spelling", function()
+    local originalWin
+    before_each(function() originalWin = _G.WIN_ENV; _G.WIN_ENV = true end)
+    after_each(function() _G.WIN_ENV = originalWin end)
+
+    it("normalizes a forward-slash source before existence checks and addPhoto", function()
+        local path = [[D:\photos\image.nef]]
+        local catalog, Handler = setup({ fs = { exists = { [path] = true } } })
+        local result = Handler.importPhotos({ source_path = "D:/photos/image.nef" })
+        assert.are.equal(1, result.imported)
+        assert.are.same({ path }, importedPaths(catalog))
+    end)
+end)
