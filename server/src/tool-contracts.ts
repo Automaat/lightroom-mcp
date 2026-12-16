@@ -2083,6 +2083,24 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "update_ai_settings",
+    toolset: "develop",
+    title: "Update AI settings",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.updateAISettings",
+    description:
+      "Update AI edits on one photo (LrC 13.3+). Wait for Denoise first. Checks mask markers, not overall AI status. Dialogs can block. Inspect before retrying.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: { type: "integer", minimum: 1, maximum: 2147483647, description: "Catalog local ID, not a file path" },
+        dry_run: { type: "boolean", default: false, description: "Check API support and count AI mask components without updating" },
+      },
+      required: ["photo_id"],
+    },
+  },
+  {
     name: "apply_denoise",
     toolset: "develop",
     title: "Apply denoise",

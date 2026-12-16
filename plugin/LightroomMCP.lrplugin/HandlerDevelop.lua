@@ -965,6 +965,76 @@ local function requireDryRun(args)
     end
 end
 
+local AI_UPDATE_WAIT_SECONDS = 15
+
+local function scanAIComponents(masks, scan, depth)
+    for _, mask in ipairs(type(masks) == "table" and masks or {}) do
+        if type(mask) == "table" and mask.What == AIMaskData.KIND then
+            scan.count = scan.count + 1
+            local digest = mask[AIMaskData.COMPUTATION_MARKER_KEY]
+            if mask.ErrorReason ~= nil and mask.ErrorReason ~= 0 then
+                scan.failed = true
+            elseif type(digest) ~= "string" or digest == "" then
+                scan.pending = true
+            end
+        elseif type(mask) == "table" and mask.What == "Mask/Aggregate" and depth < 8 then
+            scanAIComponents(mask.Masks, scan, depth + 1)
+        end
+    end
+end
+
+local function readAIComponents(catalog, photo)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    if type(settings) ~= "table" then error("Develop settings unavailable") end
+    local scan = { count = 0, pending = false, failed = false }
+    for _, group in ipairs(settings.MaskGroupBasedCorrections or {}) do
+        scanAIComponents(group.CorrectionMasks, scan, 0)
+    end
+    return scan
+end
+
+-- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
+function DevelopHandler.updateAISettings(args, context)
+    local id = args.photo_id
+    if type(id) ~= "number" or id < 1 or id > 2147483647 or id ~= math.floor(id) then
+        error("photo_id must be a positive 32-bit local ID")
+    end
+    requireDryRun(args)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.resolveOne(catalog, id)
+    if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
+    if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
+    local function checkCancellation()
+        if context and context:isCanceled() then error("Cancelled. Check AI Edit Status before retrying.") end
+    end
+    return DevelopSession.run("update_ai_settings", catalog, false, function()
+        checkCancellation()
+        local count = readAIComponents(catalog, photo).count
+        if not args.dry_run then
+            CatalogWrite.write(catalog, "Update AI Settings", function()
+                checkCancellation()
+                if photo:updateAISettings() == false then
+                    error("AI update did not complete. Inspect the photo before retrying.")
+                end
+            end)
+            -- The write has committed: a later cancel must not invite a second update.
+            local after
+            DevelopSession.waitFor(function()
+                after = readAIComponents(catalog, photo)
+                return not after.pending or after.failed or after.count ~= count
+            end, AI_UPDATE_WAIT_SECONDS)
+            if after.count ~= count then
+                error("AI mask count changed. Inspect the photo before exporting.")
+            end
+            if after.failed or after.pending then
+                error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+            end
+        end
+        return { success = true, photo_id = tostring(id), dry_run = args.dry_run == true, ai_components = count }
+    end)
+end
+
 local function previewValue(value)
     if type(value) == "table" then
         local count = 0

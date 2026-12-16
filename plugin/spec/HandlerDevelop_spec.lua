@@ -2655,6 +2655,106 @@ describe("HandlerDevelop.setCrop", function()
     end)
 end)
 
+describe("HandlerDevelop.updateAISettings", function()
+    local function fixture()
+        local masks = { { What = "Mask/Image", MaskDigest = "before" },
+            { What = "Mask/Image", MaskDigest = "second" }, { What = "Mask/Paint" } }
+        local photo = helper.fakePhoto({ id = 42, aiUpdate = "ok", developSettings = {
+            MaskGroupBasedCorrections = { { CorrectionMasks = masks } },
+        } })
+        local other = helper.fakePhoto({ id = 41, aiUpdate = "fail" })
+        local catalog, handler = setup({ photos = { other, photo } })
+        return catalog, handler.updateAISettings, photo, masks
+    end
+
+    it("probes only the requested photo without writing", function()
+        local catalog, update = fixture()
+        local r = update({ photo_id = 42, dry_run = true })
+        assert.same({ photo_id = "42", success = true, dry_run = true, ai_components = 2 }, r)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it("checks every AI component after one separate transaction without switching selection", function()
+        local catalog, update, photo, masks = fixture()
+        masks[2].MaskDigest = nil
+        photo.updateAISettings = function() masks[2].MaskDigest = "computed" end
+        local r = update({ photo_id = 42 })
+        assert.same({ photo_id = "42", success = true, dry_run = false, ai_components = 2 }, r)
+        assert.are.equal(1, catalog.getWriteAccessCount())
+        assert.is_false(catalog.getQueriedInsideWriteAccess())
+        assert.is_nil(catalog.getSelectionCall())
+    end)
+
+    it("updates photos without masks too", function()
+        local _, update, photo = fixture()
+        photo.getDevelopSettings = function() return {} end
+        local called = 0
+        photo.updateAISettings = function() called = called + 1 end
+        assert.are.equal(0, update({ photo_id = 42 }).ai_components)
+        assert.are.equal(1, called)
+    end)
+
+    it("rejects ambiguous targets, old SDKs, bad flags and cancellation without a write", function()
+        local catalog, update, photo = fixture()
+        for _, id in ipairs({ 0, -1, 3.5, '42', '/raw.cr3', 43 }) do
+            assert.has_error(function() update({ photo_id = id }) end)
+        end
+        assert.has_error(function() update({ photo_id = 42, dry_run = 'true' }) end)
+        assert.has_error(function() update({ photo_id = 42 }, { isCanceled = function() return true end }) end)
+        photo.updateAISettings = nil
+        assert.has_error(function() update({ photo_id = 42, dry_run = true }) end)
+        assert.has_error(function() update({ photo_id = 42 }) end)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it("does not acknowledge a failed, rejected or unentered write", function()
+        local catalog, update, photo = fixture()
+        photo.updateAISettings = function() error('SDK error') end
+        assert.has_error(function() update({ photo_id = 42 }) end)
+        photo.updateAISettings = function() return false end
+        assert.has_error(function() update({ photo_id = 42 }) end)
+        catalog.withWriteAccessDo = function() return 'aborted' end
+        assert.has_error(function() update({ photo_id = 42 }) end)
+    end)
+
+    it("waits for a digest Lightroom writes after the update returns", function()
+        local _, update, photo, masks = fixture()
+        local reads, read = 0, photo.getDevelopSettings
+        photo.updateAISettings = function() masks[2].MaskDigest = nil end
+        photo.getDevelopSettings = function(...)
+            reads = reads + 1
+            if reads == 4 then masks[2].MaskDigest = "computed" end
+            return read(...)
+        end
+        assert.are.equal(2, update({ photo_id = 42 }).ai_components)
+    end)
+
+    it("checks AI components nested in an aggregate", function()
+        local _, update, photo, masks = fixture()
+        masks[3] = { What = "Mask/Aggregate", Masks = { { What = "Mask/Image", MaskDigest = "nested" } } }
+        assert.are.equal(3, update({ photo_id = 42, dry_run = true }).ai_components)
+        photo.updateAISettings = function() masks[3].Masks[1].ErrorReason = 3 end
+        assert.has_error(function() update({ photo_id = 42 }) end)
+    end)
+
+    it("reports a committed update even when a cancel arrives during it", function()
+        local _, update, photo = fixture()
+        local canceled = false
+        photo.updateAISettings = function() canceled = true end
+        local r = update({ photo_id = 42 }, { isCanceled = function() return canceled end })
+        assert.is_true(r.success)
+    end)
+
+    it("stops on missing digests, error markers or lost components", function()
+        for _, change in ipairs({ function(m) m[2].MaskDigest = '' end,
+            function(m) m[2].MaskDigest = nil end, function(m) m[2].ErrorReason = 1 end,
+            function(m) table.remove(m, 2) end }) do
+            local _, update, photo, masks = fixture()
+            photo.updateAISettings = function() change(masks) end
+            assert.has_error(function() update({ photo_id = 42 }) end)
+        end
+    end)
+end)
 
 describe("localized process versions on Windows", function()
     local originalWin

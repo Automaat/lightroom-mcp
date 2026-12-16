@@ -260,6 +260,10 @@
       "description": "Reset all develop adjustments; requires confirmation. Recover edits through Lightroom History."
     },
     {
+      "name": "update_ai_settings",
+      "description": "Recompute AI settings on one photo before export."
+    },
+    {
       "name": "apply_denoise",
       "description": "Turn on AI Denoise at a given amount on photos."
     },
