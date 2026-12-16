@@ -8,13 +8,15 @@ through unchanged.
 
 The Chinese Lightroom UI returns labels such as `版本 6` from
 `getProcessVersion`. These are normalized to the public `Version 6` enum for
-comparisons and responses. The setter still receives the English SDK enum;
+comparisons and responses, in `set_process_version` and in the Lens Blur
+process check. The setter still receives the English SDK enum;
 unknown labels fail closed.
 
 On Windows 16.0 only, if the controller accepts the enum but does not change
 either the displayed version or the stored process version, the handler can
-use `photo:applyDevelopSettings` for the two verified targets: Version 5
-(`11.0`) and Version 6 (`15.4`). It verifies both stored and displayed versions
+use `photo:applyDevelopSettings` between the two verified versions: Version 5
+(`11.0`) and Version 6 (`15.4`). A photo on Version 1 to 4 never takes this
+route, since it needs Lightroom's own settings conversion. It verifies both stored and displayed versions
 afterwards. Existing masked-downgrade refusal, active-photo checks and selection
 restoration remain in place. The result identifies this route with
 `method: "photo_settings_fallback"` and includes the stored before/after versions.

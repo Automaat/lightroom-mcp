@@ -1751,13 +1751,14 @@ local function changeProcessVersion(catalog, photo, version, state)
     end, 5)
     -- On Windows LrC 16.0 the controller can accept the English enum without
     -- changing the photo. Use the photo-scoped SDK only for the two verified
-    -- current process versions, and only after proving the first call was a no-op.
+    -- current process versions, from either of them (an older version needs Lightroom's own
+    -- settings conversion), and only after proving the first call was a no-op.
     if WIN_ENV and ok and not confirmed and catalog:getTargetPhoto() == photo then
         local runtime = LrApplication.versionTable()
         local rawVersions = { ["Version 5"] = "11.0", ["Version 6"] = "15.4" }
         local currentRaw = storedProcessVersion(catalog, photo)
-        if runtime.major == 16 and runtime.minor == 0 and rawVersions[version]
-            and result.previous_process_version ~= nil
+        if runtime.major == 16 and runtime.minor == 0 and rawVersions[version] and rawVersions[previous]
+            and tonumber(result.previous_process_version) == tonumber(rawVersions[previous])
             and tostring(currentRaw) == tostring(result.previous_process_version) then
             ok, err = LrTasks.pcall(function()
                 catalog:withWriteAccessDo("Change Process Version", function()

@@ -2111,7 +2111,8 @@ local function processVersionSetup(opts)
         helper.fakePhoto({ id = "2", path = "/2.raw", developSettings = opts.settings2 }),
     }
     local active, selected, module, sources = photos[1], { photos[1] }, "library", { "folder" }
-    local versions, calls, now = { [photos[1]] = "Version 5", [photos[2]] = "Version 6" }, {}, 0
+    local versions, calls, now = { [photos[1]] = opts.version1 or "Version 5", [photos[2]] = "Version 6" }, {}, 0
+    local raws = { [photos[1]] = opts.raw1 or "11.0", [photos[2]] = "15.4" }
     local catalog, Handler = setup({
         photos = photos,
         runtime = opts.runtime,
@@ -2129,6 +2130,7 @@ local function processVersionSetup(opts)
                 calls[#calls + 1] = active.localIdentifier
                 if opts.fail then error("version change failed") end
                 if not opts.ignored then versions[active] = version end
+                if opts.partial then raws[active] = "15.4" end
                 now = now + (opts.cost or 0)
             end,
         },
@@ -2136,14 +2138,14 @@ local function processVersionSetup(opts)
         tasks = { pcall = pcall, sleep = function(seconds) now = now + seconds end },
     })
     if opts.fallback then
-        for index, photo in ipairs(photos) do
-            local raw = index == 1 and "11.0" or "15.4"
-            photo.getDevelopSettings = function() return { ProcessVersion = raw } end
+        for _, photo in ipairs(photos) do
+            photo.getDevelopSettings = function() return { ProcessVersion = raws[photo] } end
             photo.applyDevelopSettings = function(_, settings)
+                calls.photoWrites = (calls.photoWrites or 0) + 1
                 if opts.fallbackFails then error("photo write failed") end
                 if not opts.fallbackIgnored then
-                    raw = settings.ProcessVersion
-                    versions[photo] = raw == "15.4" and "Version 6" or "Version 5"
+                    raws[photo] = settings.ProcessVersion
+                    versions[photo] = raws[photo] == "15.4" and "Version 6" or "Version 5"
                 end
             end
         end
@@ -2693,6 +2695,20 @@ describe("localized process versions on Windows", function()
             local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
             assert.are.equal(1, result.failed)
             assert.is_nil(result.results[1].method)
+        end
+    end)
+
+    it("does not fall back from an older version or after a partial controller change", function()
+        for _, opts in ipairs({
+            { ignored = true, version1 = "Version 2", raw1 = "5.7" },
+            { ignored = true, partial = true },
+        }) do
+            opts.fallback, opts.runtime = true, { major = 16, minor = 0 }
+            local Handler, calls = processVersionSetup(opts)
+            local result = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6", confirm = true })
+            assert.are.equal(1, result.failed)
+            assert.is_nil(result.results[1].method)
+            assert.is_nil(calls.photoWrites)
         end
     end)
 

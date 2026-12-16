@@ -107,6 +107,15 @@ describe('HandlerLensBlur', function()
         assert.are.same({ active = '2', module = 'library', sources = { 'collection' } }, ctx.view())
     end)
 
+    it('accepts a localized current process version label', function()
+        local ctx = setup({ process = '版本 6' })
+
+        local result = ctx.Handler.set({ photo_id = '1', amount = 50 })
+
+        assert.are.equal(50, result.amount)
+        assert.are.equal(50, ctx.saved().BlurAmount)
+    end)
+
     it('waits for asynchronous activation before committing and saving Amount50', function()
         local ctx = setup({ activationDelay = 12 })
 
@@ -195,7 +204,7 @@ describe('HandlerLensBlur', function()
         end
     end
 
-    for _, version in ipairs({ 'Version 1', 'Version 2' }) do
+    for _, version in ipairs({ 'Version 1', 'Version 2', '版本 2' }) do
         it('rejects ' .. version .. ' without writing', function()
             local ctx = setup({ process = version })
 
