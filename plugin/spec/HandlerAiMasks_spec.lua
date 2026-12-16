@@ -35,12 +35,30 @@ end
 local function setup(opts)
     opts = opts or {}
     local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, { entries = opts.entries, processVersion = opts.processVersion })
-    local calls = { updateAI = 0, modules = {}, catalogs = 0 }
+    -- Live on 16.0.1: a written AI correction reads back without CorrectionID until updateAISettings.
+    local pendingIds = {}
+    local store
+    store = Store.attach(photo, {
+        entries = opts.entries,
+        processVersion = opts.processVersion,
+        transformWrite = function(stored, writeNumber)
+            for index, entry in ipairs(stored) do
+                if store.writes[writeNumber][index].CorrectionID == nil then
+                    pendingIds[entry] = entry.CorrectionID
+                    entry.CorrectionID = nil
+                end
+            end
+            return stored
+        end,
+    })
+    local calls = { updateAI = 0, modules = {}, catalogs = 0, photo = photo }
     if not opts.withoutUpdateAi then
         photo.updateAISettings = function()
             calls.updateAI = calls.updateAI + 1
             if opts.updateFails then error("AI update failed") end
+            for _, entry in ipairs(store.entries) do
+                if pendingIds[entry] then entry.CorrectionID, pendingIds[entry] = pendingIds[entry], nil end
+            end
             computeEveryEntry(opts)(store)
             if opts.afterCompute then opts.afterCompute(store.entries) end
             if opts.dropLastEntry then store.entries[#store.entries] = nil end
@@ -115,12 +133,41 @@ describe("HandlerMaskCreate.createMask people", function()
             function(e) e.CorrectionMasks[2].MaskSubType = 0 end,
             function(e) e.CorrectionMasks[2].MaskActive = false end,
             function(e) e.CorrectionMasks[2].MaskInverted = true end,
-            function(e) e.CorrectionID = "another" end,
         }) do
             local Handler, store = setup({ afterCompute = function(entries) change(entries[1]) end })
             assert.has_error(function() Handler.createMask(combined()) end)
             assert.are.equal(1, #store.writes)
         end
+    end)
+
+    it("never writes again when the combined mask's id changes while it computes", function()
+        local Handler, store, calls = setup({ afterCompute = function(entries)
+            entries[1].CorrectionMasks[2].MaskDigest = nil
+        end })
+        local read, reads = calls.photo.getDevelopSettings, 0
+        calls.photo.getDevelopSettings = function(...)
+            if calls.updateAI > 0 then
+                reads = reads + 1
+                if reads == 2 then
+                    store.entries[1].CorrectionID = "another"
+                    store.entries[1].CorrectionMasks[2].MaskDigest = DIGEST
+                end
+            end
+            return read(...)
+        end
+        local message = errorOf(function() Handler.createMask(combined()) end)
+        assert.matches("Could not verify every combined People part", message, 1, true)
+        assert.are.equal(1, #store.writes)
+    end)
+
+    it("never writes again when another correction appears while the combined mask computes", function()
+        local Handler, store = setup({ afterCompute = function(entries)
+            entries[#entries + 1] = existingGradient()
+        end })
+        local message = errorOf(function() Handler.createMask(combined()) end)
+        assert.matches("Could not verify every combined People part", message, 1, true)
+        assert.are.equal(1, #store.writes)
+        assert.are.equal(2, #store.entries)
     end)
 
     it("keeps a combined mask untouched if the SDK throws during compute", function()

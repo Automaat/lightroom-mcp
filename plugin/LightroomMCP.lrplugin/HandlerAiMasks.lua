@@ -81,12 +81,14 @@ local function settledFailures(fresh, request, parentId)
     return table.concat(failed, ", ")
 end
 
+-- Lightroom assigns the CorrectionID of a written AI correction only while computing it.
 local function waitForCompute(catalog, photo, keepCount, request, parentId)
     local waited = 0
     while true do
         local fresh = newestEntries(GuardedMaskWrite.readEntries(catalog, photo), keepCount)
+        if request.combine and parentId == nil and #fresh == 1 then parentId = fresh[1].CorrectionID end
         local failed = settledFailures(fresh, request, parentId)
-        if failed or waited >= COMPUTE_TIMEOUT_SECONDS then return fresh, failed end
+        if failed or waited >= COMPUTE_TIMEOUT_SECONDS then return fresh, failed, parentId end
         LrTasks.sleep(COMPUTE_POLL_SECONDS)
         waited = waited + COMPUTE_POLL_SECONDS
     end
@@ -173,12 +175,9 @@ local function createAiMasks(toolName, args, request)
 
         local keepCount = #written.previous
         local expectedCount = request.combine and 1 or #request.specs
-        local parentId = request.combine and written.entries[keepCount + 1].CorrectionID
+        local parentId = request.combine and written.entries[keepCount + 1].CorrectionID or nil
         local updated, updateError = LrTasks.pcall(function()
-            catalog:withWriteAccessDo("Compute AI masks", function()
-                local result = photo:updateAISettings()
-                if request.combine and result == false then error("AI update failed") end
-            end)
+            catalog:withWriteAccessDo("Compute AI masks", function() photo:updateAISettings() end)
         end)
         if not updated then
             if request.combine then
@@ -188,7 +187,8 @@ local function createAiMasks(toolName, args, request)
                 "Lightroom could not compute the masks: " .. tostring(updateError))
         end
 
-        local computed, failed = waitForCompute(catalog, photo, keepCount, request, parentId)
+        local computed, failed
+        computed, failed, parentId = waitForCompute(catalog, photo, keepCount, request, parentId)
         if not failed and request.combine then
             error("Could not verify every combined People part. The mask may still be computing. "
                 .. "Check the photo in Develop before retrying.", 0)
