@@ -23,7 +23,7 @@ function Handler.listMetadataPresets()
     return { presets = presets, count = #presets }
 end
 
-local function resolvePreset(args)
+function Handler.resolvePreset(args)
     if (args.preset_id ~= nil) == (args.preset_name ~= nil)
         or not nonBlank(args.preset_id or args.preset_name) then
         error("Give exactly one non-empty preset_id or preset_name")
@@ -52,7 +52,7 @@ function Handler.applyMetadataPreset(args, context)
     for _, id in ipairs(ids) do
         if type(id) ~= "number" and not nonBlank(id) then error("Invalid photo ID or path") end
     end
-    local preset = resolvePreset(args)
+    local preset = Handler.resolvePreset(args)
     local catalog = LrApplication.activeCatalog()
     local photos, missing, seen = {}, {}, {}
     for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, ids)) do

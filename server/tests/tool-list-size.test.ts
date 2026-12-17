@@ -4,8 +4,8 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #583 adds 305 characters to workflow reads and 710 for the write.
-// Full listing: 114,066 characters (25,974 read-only).
+// #584 shortens import guidance to fit both UUIDs within the existing limits.
+// Full listing: 114,021 characters (25,974 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 41_000, readOnly: 17_500 },

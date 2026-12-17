@@ -5,6 +5,7 @@ local LrPathUtils = import 'LrPathUtils'
 local LrStringUtils = import 'LrStringUtils'
 
 local CollectionsHandler = require 'HandlerCollections'
+local MetadataPresets = require 'HandlerMetadataPresets'
 local Log = require 'Log'
 local PathForms = require 'PathForms'
 local PhotoLookup = require 'PhotoLookup'
@@ -308,6 +309,36 @@ local function describeSkipped(skipped)
     return table.concat(parts, ", ")
 end
 
+local function requireUuid(value, field)
+    if type(value) == "string" then
+        if #value == 32 and value:match("^%x+$") then return end
+        if value:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then return end
+    end
+    error(field .. " must be a preset UUID")
+end
+
+local function resolvePresets(args)
+    local metadata, develop = args.metadata_preset_uuid, args.develop_preset_uuid
+    if metadata == nil and develop == nil then return end
+    local version = LrApplication.versionTable and LrApplication.versionTable() or {}
+    if type(version.major) ~= "number" or type(version.minor) ~= "number"
+        or version.major < 12 or (version.major == 12 and version.minor < 5) then
+        error("Import presets require Lightroom Classic 12.5 or later")
+    end
+    if metadata ~= nil then
+        requireUuid(metadata, "metadata_preset_uuid")
+        metadata = MetadataPresets.resolvePreset({ preset_id = metadata }).id
+    end
+    if develop ~= nil then
+        requireUuid(develop, "develop_preset_uuid")
+        local preset = LrApplication.developPresetByUuid(develop)
+        if not preset or preset:getUuid() ~= develop then
+            error("Develop preset not found. Use a Lightroom UUID from list_develop_presets")
+        end
+    end
+    return metadata, develop
+end
+
 function ImportHandler.importPhotos(args, context)
     if not args.source_path then
         error("source_path is required")
@@ -325,6 +356,7 @@ function ImportHandler.importPhotos(args, context)
         error("Source path does not exist: " .. args.source_path)
     end
 
+    local metadata, develop = resolvePresets(args)
     local catalog = LrApplication.activeCatalog()
     local importedCount = 0
 
@@ -463,7 +495,12 @@ function ImportHandler.importPhotos(args, context)
                 return
             end
             catalog:withWriteAccessDo("Import Photo", function()
-                local photo = catalog:addPhoto(photoPath)
+                local photo
+                if metadata or develop then
+                    photo = catalog:addPhoto(photoPath, nil, nil, metadata, develop)
+                else
+                    photo = catalog:addPhoto(photoPath)
+                end
                 if not photo then error("Lightroom did not add the photo") end
                 table.insert(collectionPhotos, photo)
                 importedCount = importedCount + 1

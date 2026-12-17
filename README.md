@@ -194,6 +194,13 @@ Use `get_photo_metadata` with `sections: ["availability"]` to check offline acce
 
 With `workflow` enabled, use `list_metadata_presets` before applying a saved copyright or IPTC preset. For example, call `apply_metadata_preset` with `{"preset_name":"Studio rights","photo_ids":[42,43]}`. Lightroom applies the preset once per distinct photo. The plug-in never opens a preset file. The result reports the preset, the number of applications (`applied`), missing photo selectors and `cancelled` if stopped between batches of 50. Completed batches stay committed. Check field values with `get_photo_metadata`.
 
+On Lightroom Classic 12.5 or later, `import_photos` accepts either or both preset UUIDs. Copy the exact values Lightroom lists.
+
+- Set `metadata_preset_uuid` to a UUID from the `id` field of `list_metadata_presets` (`workflow`). Path IDs work only with `apply_metadata_preset`.
+- Set `develop_preset_uuid` to the `uuid` of a `lightroom` entry in `list_develop_presets` (`develop`). Plug-in presets and names are unsupported.
+
+Both selectors are checked before copying or importing. Lightroom applies them when adding a new photo. Existing photos can join the requested collection without changing their metadata or edits. A sidecar JPEG receives no separate edits unless imported as a photo with `separate_jpegs`. Import does not run an AI update pass. For adaptive presets, inspect `get_photo_metadata` with `sections: ["developSettings", "masks"]` and use `update_ai_settings` on photos with pending AI settings (Lightroom Classic 13.3+).
+
 Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `photo_ids` and return ordered `results` with each selector's `id` and `status`. Check individual failures even when `complete` is true. Cancellation between photos leaves unprocessed targets marked `not_attempted`. After a lost reply, read availability again before retrying.
 
 | Tool | What it does |
