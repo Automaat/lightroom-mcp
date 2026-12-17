@@ -957,6 +957,19 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('get_photo_preview', { photo_id: 914, size: '1024' })).toContain('size');
   });
 
+  it('requires explicit photo IDs and one metadata preset selector', () => {
+    const apply = (args: Record<string, unknown>) => validateToolArgs('apply_metadata_preset', args);
+    const photo_ids = [42, '/a.jpg'];
+    expect(apply({ photo_ids, preset_name: 'Studio' })).toBeNull();
+    expect(apply({ photo_ids, preset_id: '/Studio.lrtemplate' })).toBeNull();
+    expect(apply({ photo_ids })).not.toBeNull();
+    expect(apply({ photo_ids, preset_id: 'a', preset_name: 'Studio' })).not.toBeNull();
+    expect(apply({ photo_ids, preset_name: ' ' })).not.toBeNull();
+    expect(apply({ photo_ids: [], preset_name: 'Studio' })).not.toBeNull();
+    expect(apply({ preset_id: 'a' })).not.toBeNull();
+    expect(validateToolArgs('list_metadata_presets', { path: '/Studio.lrtemplate' })).not.toBeNull();
+  });
+
   it('set_metadata accepts text and rejects other types or unknown fields', () => {
     const base = { photo_ids: [914] };
 

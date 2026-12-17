@@ -1,0 +1,12 @@
+s = {
+ id = "8FB17DB7-A8B9-4660-8583-853601223583",
+ internalName = "LRMCP-583-au6de8",
+ title = "LRMCP-583-au6de8",
+ type = "Metadata",
+ value = {
+  uuid = "7636F391-6AAA-4010-91CB-E6A8DE564583",
+  ["com.adobe.copyright"] = "LRMCP 583 test copyright",
+  ["com.adobe.creator"] = "LRMCP 583 test author",
+ },
+ version = 0,
+}

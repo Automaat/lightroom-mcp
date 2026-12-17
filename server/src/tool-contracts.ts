@@ -984,6 +984,35 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "list_metadata_presets",
+    toolset: "workflow",
+    title: "List metadata presets",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadataPresets.listMetadataPresets",
+    description: "List Lightroom metadata presets by name and id (UUID or path) for apply_metadata_preset.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "apply_metadata_preset",
+    toolset: "workflow",
+    title: "Apply metadata preset",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadataPresets.applyMetadataPreset",
+    description:
+      "Apply a preset from list_metadata_presets by exact id or unambiguous exact name. Can replace or clear fields. Returns preset, applied count, missing IDs and cancelled if stopped between chunks.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Photo IDs or paths, deduplicated"),
+        preset_id: { type: "string", pattern: "\\S" },
+        preset_name: { type: "string", pattern: "\\S" },
+      },
+      required: ["photo_ids"],
+      oneOf: [{ required: ["preset_id"] }, { required: ["preset_name"] }],
+    },
+  },
+  {
     name: "set_ai_metadata",
     toolset: "core",
     title: "Set AI metadata",

@@ -6,6 +6,8 @@ Everything that needs no Lightroom (PNG/EXIF encoders, orientation maths, manife
 
 Run `node tests/e2e/live/smart-previews.mjs` with the candidate installed in a throwaway catalog. It imports a fresh copy of the wide JPEG, builds a Smart Preview, temporarily moves the copy offline and checks confirmed removal. The restored copy stays in the throwaway catalog.
 
+For `metadata-presets.mjs`, copy [the test preset](LRMCP-583-au6de8.lrtemplate) into Lightroom's **Metadata Presets** folder before launch. Refuse an existing file with the same name. Start the isolated plug-in and marked throwaway catalog, then run `node tests/e2e/live/metadata-presets.mjs`. It imports a private JPEG copy and checks discovery, rejection of a missing name, application by name and ID, and preservation of title and caption. Quit the test instance and remove only the unchanged fixture copy.
+
 ## Safety rules
 
 - Live tests run only in a throwaway catalog. `lib/catalog-guard.mjs` finds the open catalog from Lightroom's open files (`lsof`) and refuses unless its folder holds `lrmcp-live-catalog.json` (written by `setup-catalog.mjs`) or `LRMCP_LIVE_THROWAWAY_CATALOG` names it. The real catalog (`~/Pictures/Lightroom`) is always refused, marker or not.
