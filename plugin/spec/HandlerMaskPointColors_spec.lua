@@ -326,6 +326,22 @@ describe("HandlerMaskPointColors.editMaskPointColors update", function()
         assert.are.same(first, listOf(ctx, 1, "mask-a")[1])
     end)
 
+    it("flushes the local swatch update before leaving the mask", function()
+        local saved
+        local ctx = setup({ extend = function(controller, state)
+            controller.stopTracking = function(cancel)
+                if not cancel and state.controllerCalls.update > 0 then
+                    saved = state.requireMask().local_PointColors[1].HueShift
+                end
+            end
+        end })
+        local result = ctx.Handler.editMaskPointColors({
+            photo_id = 1, mask_id = "mask-a", action = "update", index = 1, swatch = { HueShift = 0.25 },
+        })
+        assert.is_true(result.changed)
+        assert.are.equal(0.25, saved)
+    end)
+
     it("changes only the given fields of the numbered swatch", function()
         local ctx = setup()
         local untouched = fake.deepCopy(listOf(ctx, 1, "mask-a")[1])
@@ -631,6 +647,22 @@ describe("global Point Color", function()
         assert.are.equal(0, ctx.controllerCalls.add + ctx.controllerCalls.update + ctx.controllerCalls.delete)
         assert.are.same({}, ctx.controllerCalls.select)
         assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("rejects duplicate sources across the hue boundary on add and update", function()
+        local ctx = setup({ global = true })
+        ctx.global = { swatch(0), swatch(2) }
+        for _, hue in ipairs({ 6, 5.995 }) do
+            for _, args in ipairs({
+                { photo_id = 1, action = "add", swatch = swatch(hue) },
+                { photo_id = 1, action = "update", index = 2, swatch = { SrcHue = hue } },
+            }) do
+                assert.matches("already has a swatch", errorOf(function() ctx.Handler.editPointColors(args) end))
+            end
+        end
+        assert.are.equal(0, ctx.controllerCalls.add + ctx.controllerCalls.update)
+        local result = ctx.Handler.editPointColors({ photo_id = 1, action = "add", swatch = swatch(5.98) })
+        assert.are.equal(3, result.index)
     end)
 
     it("updates nearby sources without changing which swatch is selected", function()

@@ -125,10 +125,10 @@ local function listHolds(actual, expected)
 end
 
 local function saved(target, expected)
-    if target.maskId then return true end
     -- The controller can echo an update that disappears when leaving Develop.
     requireActive(target)
     LrDevelopController.stopTracking(false)
+    if target.maskId then return true end
     return DevelopSession.waitFor(function()
         requireActive(target)
         local stored = target.photo:getDevelopSettings().PointColors

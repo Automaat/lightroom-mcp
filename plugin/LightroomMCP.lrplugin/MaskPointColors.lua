@@ -193,11 +193,10 @@ function MaskPointColors.holds(actual, wanted)
 end
 
 function MaskPointColors.sameSource(left, right)
-    return MaskPointColors.holds(left, {
-        SrcHue = right.SrcHue,
-        SrcSat = right.SrcSat,
-        SrcLum = right.SrcLum,
-    })
+    -- Hue 0 and 6 are the same red in Lightroom.
+    local distance = math.abs(left.SrcHue - right.SrcHue)
+    return math.min(distance, math.abs(6 - distance)) <= MaskPointColors.VALUE_TOLERANCE
+        and nearlyEqual(left.SrcSat, right.SrcSat) and nearlyEqual(left.SrcLum, right.SrcLum)
 end
 
 function MaskPointColors.indexed(swatches)

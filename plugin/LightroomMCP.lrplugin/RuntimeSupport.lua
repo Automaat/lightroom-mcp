@@ -8,12 +8,12 @@ RuntimeSupport.denoise = { "getEnhancePanelState", "setEnhance", "changeDenoiseA
 RuntimeSupport.processVersion = { "getProcessVersion", "setProcessVersion" }
 RuntimeSupport.curves = { "getSelectedMask", "setValue", "getValue" }
 local swatchCalls = {
-    "getValue", "getSelectedPointColorSwatchIndex", "selectPointColorSwatch",
+    "stopTracking", "getValue", "getSelectedPointColorSwatchIndex", "selectPointColorSwatch",
     "addPointColorSwatch", "updateSelectedPointColorSwatch", "deletePointColorSwatch",
 }
 
 RuntimeSupport.pointColor = { "getSelectedMask" }
-local globalCalls = { "getProcessVersion", "stopTracking" }
+local globalCalls = { "getProcessVersion" }
 for _, name in ipairs(swatchCalls) do
     table.insert(RuntimeSupport.pointColor, name)
     table.insert(globalCalls, name)
