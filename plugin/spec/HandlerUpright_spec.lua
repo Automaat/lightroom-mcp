@@ -85,6 +85,20 @@ describe("HandlerUpright.setGuides", function()
         package.loaded.HandlerUpright = nil
     end)
 
+    it("refuses a turn between preparing the guides and writing them", function()
+        setup()
+        local read = photo.getRawMetadata
+        function photo:getRawMetadata(key)
+            if key == "orientation" and helper.insideWriteGate then return "AB" end
+            return read(self, key)
+        end
+        local ok, err = pcall(Handler.setGuides, { photo_id = 7115, guides = GUIDES })
+        assert.is_false(ok)
+        assert.matches("orientation changed", err)
+        assert.equals(0, #calls.writes)
+        assert.equals(0, calls.setValue)
+    end)
+
     it("writes the guides in the stored frame inside Develop and has Lightroom compute the matrix", function()
         setup()
         local result = Handler.setGuides({ photo_id = 7115, guides = GUIDES })

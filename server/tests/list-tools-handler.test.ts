@@ -19,6 +19,7 @@ const EXPECTED_TOOL_NAMES = [
   'get_photo_metadata',
   'build_smart_previews',
   'remove_smart_previews',
+  'rotate_photos',
   'summarize_develop_settings',
   'get_photo_preview',
   'get_photo_previews',
@@ -124,8 +125,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 91 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(91);
+  it('contains exactly 92 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(92);
   });
 
   it('replaces the separate rating and flag tools', () => {

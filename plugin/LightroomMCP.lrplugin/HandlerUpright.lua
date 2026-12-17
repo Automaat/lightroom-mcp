@@ -120,8 +120,9 @@ local function restore(catalog, photo, saved, previousTransform)
     return true
 end
 
-local function writeSettings(catalog, photo, settings, historyName)
+local function writeSettings(catalog, photo, settings, historyName, frame)
     catalog:withWriteAccessDo(historyName, function()
+        if frame then frame.requireCurrent(photo) end
         photo:applyDevelopSettings(settings, historyName)
     end)
 end
@@ -134,12 +135,14 @@ local function prepare(catalog, photo, photoId, displayed)
         before = photo:getDevelopSettings()
     end)
     before = before or {}
-    local stored = UprightGuides.toStored(ImageFrame.fromOrientation(orientation), displayed)
+    local frame = ImageFrame.fromOrientation(orientation)
+    local stored = UprightGuides.toStored(frame, displayed)
     local previousTransform = before[TRANSFORM_KEY]
     -- Guides on the lines of the current ones give the same matrix back, so an
     -- unchanged matrix proves nothing stale there; otherwise it must change.
     local sameMatrixExpected = previousTransform ~= nil and UprightGuides.sameLines(stored, before)
     local prep = {
+        frame = frame,
         photoId = photoId,
         stored = stored,
         saved = UprightGuides.snapshot(before),
@@ -164,7 +167,7 @@ local function applyGuides(catalog, photo, prep)
     local guideSettings = UprightGuides.settingsFor(stored)
     guideSettings[TRANSFORM_KEY] = ""
     local started = LrDate.currentTime()
-    writeSettings(catalog, photo, guideSettings, HISTORY_NAME)
+    writeSettings(catalog, photo, guideSettings, HISTORY_NAME, prep.frame)
 
     local failure, tier
     local function guidesKept()
@@ -195,7 +198,7 @@ local function applyGuides(catalog, photo, prep)
             tier = "reselect"
         else
             writeSettings(catalog, photo, prep.saved, RESTORE_HISTORY_NAME)
-            writeSettings(catalog, photo, guideSettings, HISTORY_NAME)
+            writeSettings(catalog, photo, guideSettings, HISTORY_NAME, prep.frame)
             if not guidesKept() then return end
             if computeWithin(COMPUTE_RETRY_SECONDS) then tier = "rewrite" end
         end

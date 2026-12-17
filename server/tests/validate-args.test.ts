@@ -4,6 +4,20 @@ import { createCallToolHandler } from '../src/tool-handler.js';
 import type { Dispatcher } from '../src/dispatcher.js';
 
 describe('validateToolArgs', () => {
+  it('requires an explicit quarter turn and 1–100 rotation targets', () => {
+    const photo_ids = [1, '/photo.jpg', '1'];
+    for (const direction of ['left', 'right']) {
+      expect(validateToolArgs('rotate_photos', { photo_ids, direction })).toBeNull();
+    }
+    for (const args of [
+      { photo_ids }, { photo_ids, direction: 'flip' }, { direction: 'left' },
+      { photo_ids: [], direction: 'right' }, { photo_ids: Array(101).fill(1), direction: 'left' },
+      { photo_ids, direction: 'right', angle: 90 },
+    ]) {
+      expect(validateToolArgs('rotate_photos', args)).not.toBeNull();
+    }
+  });
+
   it('reports a single photo_id type clause', () => {
     expect(validateToolArgs('get_photo_metadata', { photo_id: true })).toBe(
       'Invalid arguments for get_photo_metadata: photo_id must be string or number',

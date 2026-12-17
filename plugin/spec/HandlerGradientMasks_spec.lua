@@ -122,6 +122,19 @@ local function existingGradients()
 end
 
 describe("HandlerGradientMasks.createGradientMask", function()
+    it("neither writes nor rolls back geometry after a turn before the write gate", function()
+        local Handler, stores, _, catalog = setup()
+        local photo = catalog:getTargetPhoto()
+        local read = photo.getRawMetadata
+        function photo:getRawMetadata(key)
+            if key == "orientation" and helper.insideWriteGate then return "BC" end
+            return read(self, key)
+        end
+        local err = errorOf(function() Handler.createGradientMask(linearRequest()) end)
+        assert.matches("orientation changed", err)
+        assert.equals(0, #stores["1"].writes)
+    end)
+
     it("writes requested adjustments with the geometry in one Develop session", function()
         local Handler, stores, calls = setup()
         local result = Handler.createGradientMask(radialRequest({ adjustments = { exposure = 1, contrast = -25 } }))

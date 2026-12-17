@@ -60,6 +60,10 @@
       "description": "Discard Smart Previews with confirmation."
     },
     {
+      "name": "rotate_photos",
+      "description": "Rotate photos a quarter turn left or right and verify each orientation."
+    },
+    {
       "name": "get_photo_preview",
       "description": "Get a JPEG preview of a photo as an image."
     },

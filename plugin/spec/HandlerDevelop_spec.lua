@@ -2839,6 +2839,19 @@ describe("HandlerDevelop.setCrop", function()
 
     local function near(a, b) return math.abs(a - b) < 1e-9 end
 
+    it("refuses a stale displayed crop after a turn while waiting for write access", function()
+        local Handler = cropSetup({ orientation = "AB" })
+        local read = photo.getRawMetadata
+        function photo:getRawMetadata(key)
+            if key == "orientation" and helper.insideWriteGate then return "BC" end
+            return read(self, key)
+        end
+        local ok, err = pcall(Handler.setCrop, { photo_id = 7008, left = 0, top = 0.1, right = 0.4, bottom = 1 })
+        assert.is_false(ok)
+        assert.matches("orientation changed", err)
+        assert.equals(0, #writes)
+    end)
+
     it("converts displayed full-frame edges to the stored frame of a rotated photo", function()
         local Handler = cropSetup()
 

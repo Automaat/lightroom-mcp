@@ -55,6 +55,12 @@ function ImageFrame.fromOrientation(orientation)
     end
     return {
         orientation = orientation,
+        -- A turn while waiting for write access invalidates displayed coordinates.
+        requireCurrent = function(photo)
+            if photo:getRawMetadata("orientation") ~= orientation then
+                error("The photo orientation changed. Check the preview and recalculate the coordinates.", 0)
+            end
+        end,
         isNormal = orientation == NORMAL_ORIENTATION,
         toStored = toStored,
         toDisplayed = toDisplayed,

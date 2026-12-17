@@ -52,6 +52,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   remove_photos_from_catalog: 'destructive',
   build_smart_previews: 'additive',
   remove_smart_previews: 'destructive',
+  rotate_photos: 'destructive',
   set_color_label: 'destructive',
   import_photos: 'additive',
   export_photos: 'destructive',
@@ -331,7 +332,7 @@ describe('createMcpServer', () => {
       ['develop', 68, ['core', 'develop']],
       ['masks', 52, ['core', 'masks']],
       ['develop,masks', 83, ['core', 'develop', 'masks']],
-      ['all', 91, ['core', 'develop', 'masks', 'workflow']],
+      ['all', 92, ['core', 'develop', 'masks', 'workflow']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -504,10 +505,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 91 tools', async () => {
+    it('returns all 92 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(91);
+      expect(tools).toHaveLength(92);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
