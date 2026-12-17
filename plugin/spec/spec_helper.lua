@@ -540,6 +540,10 @@ function M.fakeCatalog(opts)
             if collection then
                 collection.isSmartCollection = function() return true end
                 collection.getSearchDescription = function() return searchDesc end
+                collection.setSearchDescription = function(_, desc)
+                    if not insideWriteAccess then error("setSearchDescription outside withWriteAccessDo") end
+                    searchDesc = desc
+                end
                 setsCreatedInWrite[collection] = true
                 for _, method in ipairs({ "getName", "isSmartCollection", "getPhotos", "getSearchDescription" }) do
                     local original = collection[method]

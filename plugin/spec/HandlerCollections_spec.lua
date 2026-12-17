@@ -349,6 +349,93 @@ describe("HandlerCollections.createCollection", function()
     end)
 end)
 
+describe("smart collection rules", function()
+    local target = { collection_name = "Review" }
+    local rating = { criteria = "rating", operation = "==", value = 5 }
+
+    it("round trips all filter families, including exclusive SDK date bounds", function()
+        local _, handler = setup()
+        handler.createSmartCollection({ name = "Review", rating = 5 })
+        for _, filters in ipairs({
+            { filename = "abc", keywords = { "Trip", "City" }, rating = 0, flag = "none", color_label = "none",
+                camera = "Test", lens = "Zoom", folder = "Images", iso = 100, focal_length = 35.5,
+                file_type = "RAW", edited = false, start_date = "2024-03-01" },
+            { end_date = "2024-02-29", flag = "reject", color_label = "purple", edited = true },
+            { start_date = "2023-12-31", end_date = "2024-01-01", flag = "pick" },
+        }) do
+            handler.setSmartCollectionRules({ collection_name = "Review", filters = filters })
+            local result = handler.getSmartCollectionRules(target)
+            assert.is_true(result.editable)
+            assert.are.same(filters, result.filters)
+        end
+    end)
+
+    it("preserves nested groups, unknown terms and their fields across JSON", function()
+        local catalog, handler = setup()
+        local unknown = { criteria = "future", operation = "within", value = { "a", "b" }, value2 = 4, extra = false }
+        catalog:withWriteAccessDo("Setup", function()
+            catalog:createSmartCollection("Review", { combine = "intersect", rating,
+                { combine = "union", unknown, rating } })
+        end)
+        local json = require "JSON"
+        local result = json:decode(json:encode(handler.getSmartCollectionRules(target)))
+        assert.are.same({ editable = false, description = { combine = "intersect",
+            rules = { rating, { combine = "union", rules = { unknown, rating } } } } }, result)
+        assert.has_error(function()
+            handler.setSmartCollectionRules({ collection_name = "Review", filters = { rating = 1 } })
+        end)
+        assert.are.same(result, handler.getSmartCollectionRules(target))
+    end)
+
+    it("refuses lossy replacements even if the collection changed since inspection", function()
+        local catalog, handler = setup()
+        handler.createSmartCollection({ name = "Review", rating = 5 })
+        assert.is_true(handler.getSmartCollectionRules(target).editable)
+        local collection = catalog:getCreatedCollections()[1]
+        for _, desc in ipairs({
+            { combine = "union", rating }, { combine = "intersect", rating, rating },
+            { combine = "intersect", rating, extra = true },
+            { combine = "intersect", { criteria = "rating", operation = ">=", value = 5 } },
+            { combine = "intersect", { criteria = "rating", operation = "==", value = 5, extra = false } },
+            { combine = "intersect", { criteria = "captureTime", operation = ">", value = "yesterday" } },
+            { combine = "intersect", { criteria = "pick", operation = "==", value = 2 } },
+        }) do
+            catalog:withWriteAccessDo("Edit", function() collection:setSearchDescription(desc) end)
+            assert.is_false(handler.getSmartCollectionRules(target).editable)
+            assert.has_error(function()
+                handler.setSmartCollectionRules({ collection_name = "Review", filters = { rating = 3 } })
+            end, "Cannot replace unsupported smart collection rules without losing information")
+            assert.are.equal(desc, collection:getSearchDescription())
+        end
+    end)
+
+    it("requires a unique smart target and updates only the named path", function()
+        local _, handler = setup({ collections = { helper.fakeCollection("Regular") } })
+        for _, parent in ipairs({ "A", "B" }) do
+            handler.createSmartCollection({ name = "Review", parent = parent, rating = 5 })
+        end
+        local function set(name)
+            return handler.setSmartCollectionRules({ collection_name = name, filters = { rating = 2 } })
+        end
+        for _, name in ipairs({ "Review", "Regular", "Missing", "" }) do
+            assert.has_error(function() handler.getSmartCollectionRules({ collection_name = name }) end)
+            assert.has_error(function() set(name) end)
+        end
+        assert.is_true(set("A / Review").success)
+        assert.are.equal(2, handler.getSmartCollectionRules({ collection_name = "A / Review" }).filters.rating)
+        assert.are.equal(5, handler.getSmartCollectionRules({ collection_name = "B / Review" }).filters.rating)
+    end)
+
+    it("rejects invalid and partially understood input before opening a write gate", function()
+        local catalog, handler = setup()
+        for _, filters in ipairs({ {}, { rating = 6 }, { rating = 1.5 }, { rating = 1, unknown = true },
+            { rating = 2, keywords = {} }, { filename = " " }, { start_date = "2026-02-30" } }) do
+            assert.has_error(function() handler.setSmartCollectionRules({ collection_name = "Review", filters = filters }) end)
+        end
+        assert.are.equal(0, catalog:getWriteAccessCount())
+    end)
+end)
+
 describe("HandlerCollections.createSmartCollection", function()
     it("saves the same intersecting search description as searchPhotos", function()
         local catalog, Handler = setup()

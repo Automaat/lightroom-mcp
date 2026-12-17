@@ -258,6 +258,55 @@ end
 
 CollectionsHandler.findOneCollection = findOneCollection
 
+local function smartCollection(catalog, name)
+    if type(name) ~= "string" or not name:find("%S") then error("collection_name is required") end
+    local collection = findOneCollection(catalog, name)
+    if not collection:isSmartCollection() then error("Not a smart collection: " .. name) end
+    return collection
+end
+
+-- JSON.lua treats mixed tables as arrays and drops combine, including
+-- inside nested groups. Keep each group's children separate from its fields.
+local function describe(value)
+    if type(value) ~= "table" then return value end
+    local fields, items = {}, {}
+    for i, child in ipairs(value) do
+        items[i] = describe(child)
+    end
+    for key, child in pairs(value) do
+        if items[key] == nil then
+            fields[tostring(key)] = describe(child)
+        end
+    end
+    if not next(fields) then return items end
+    if #items > 0 and fields.combine and fields.rules == nil then
+        fields.rules = items
+    else
+        for i, child in ipairs(items) do fields[tostring(i)] = child end
+    end
+    return fields
+end
+
+function CollectionsHandler.getSmartCollectionRules(args)
+    local catalog = LrApplication.activeCatalog()
+    local desc = smartCollection(catalog, args.collection_name):getSearchDescription()
+    local filters = SearchHandler.savedFilters(desc)
+    return { description = describe(desc), editable = filters ~= nil, filters = filters }
+end
+
+function CollectionsHandler.setSmartCollectionRules(args)
+    local replacement = SearchHandler.replacementDescription(args.filters)
+    local catalog = LrApplication.activeCatalog()
+    catalog:withWriteAccessDo("Set Smart Collection Rules", function()
+        local collection = smartCollection(catalog, args.collection_name)
+        if not SearchHandler.savedFilters(collection:getSearchDescription()) then
+            error("Cannot replace unsupported smart collection rules without losing information")
+        end
+        collection:setSearchDescription(replacement)
+    end)
+    return { success = true }
+end
+
 function CollectionsHandler.addToCollection(args)
     if not args.collection_name then
         error("collection_name is required")
