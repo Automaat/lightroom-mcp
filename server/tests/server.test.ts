@@ -211,14 +211,16 @@ describe('read-only mode', () => {
   });
 });
 
-async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean } = {}): Promise<Pair> {
+async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean; protocolVersion?: string } = {}): Promise<Pair> {
   const server = createMcpServer({
     isReady: () => opts.ready ?? true,
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: null })),
     },
   }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false });
-  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  const client = new Client({ name: 'test-client', version: '1.0.0' }, {
+    supportedProtocolVersions: opts.protocolVersion ? [opts.protocolVersion] : undefined,
+  });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return { server, client };
@@ -525,6 +527,7 @@ describe('createMcpServer', () => {
     const result = await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 914 } });
 
     expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({ photo_id: 914, bytes: 3 });
     expect(result.content).toEqual([
       { type: 'text', text: '{"photo_id":914,"bytes":3}' },
       { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' },
@@ -539,11 +542,57 @@ describe('createMcpServer', () => {
     } }) });
     const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: { photo_ids: [1, 2, 3] } });
     expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({
+      complete: true, remaining_ids: [],
+      previews: [1, 2, 3].map(id => ({ requested_id: id, photo_id: id, image_index: id })),
+    });
     expect(result.content).toEqual([
       { type: 'text', text: JSON.stringify({ complete: true, remaining_ids: [],
         previews: [1, 2, 3].map(id => ({ requested_id: id, photo_id: id, image_index: id })) }) },
       ...[1, 2, 3].map(() => ({ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' })),
     ]);
+  });
+
+  it('indexes only returned images in a partial batch and keeps failures and remaining IDs', async () => {
+    const error = { requested_id: 1, error: 'missing photo' };
+    const data = 'QUJD'.repeat(100_000);
+    pair = await connect({ call: async () => ({ id: '1', result: {
+      complete: false, remaining_ids: [3],
+      previews: [error, { requested_id: 2, photo_id: 2, image: { mime_type: 'image/jpeg', data } }],
+    } }) });
+    const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: { photo_ids: [1, 2, 3] } });
+    const metadata = {
+      complete: false, remaining_ids: [3],
+      previews: [error, { requested_id: 2, photo_id: 2, image_index: 1 }],
+    };
+    expect(result.structuredContent).toEqual(metadata);
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify(metadata) },
+      { type: 'image', data, mimeType: 'image/jpeg' },
+    ]);
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    expect(bytes(result) - bytes({ content: result.content })).toBe(bytes(metadata) + Buffer.byteLength(',"structuredContent":'));
+  });
+
+  it.each(['2025-03-26', '2025-06-18'])('preserves preview compatibility on MCP %s', async protocolVersion => {
+    pair = await connect({ protocolVersion, call: async () => ({
+      id: '1', result: { photo_id: 1, image: { mime_type: 'image/jpeg', data: 'QUJD' } },
+    }) });
+    expect(pair.server.getNegotiatedProtocolVersion()).toBe(protocolVersion);
+    const result = await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 1 } });
+    expect(result.content).toEqual([
+      { type: 'text', text: '{"photo_id":1}' },
+      { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' },
+    ]);
+    if (protocolVersion === '2025-03-26') expect(result).not.toHaveProperty('structuredContent');
+    else expect(result.structuredContent).toEqual({ photo_id: 1 });
+  });
+
+  it.each([null, 0, 'text', false, [1, 2]] as unknown[])('keeps non-object result %j text-only', async value => {
+    pair = await connect({ call: async () => ({ id: '1', result: value }) });
+    const result = await pair.client.callTool({ name: 'list_collections' });
+    expect(result).not.toHaveProperty('structuredContent');
+    expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(value) }]);
   });
 
   it('serves the bundled skill prompt with its workflow references', async () => {
@@ -602,11 +651,12 @@ describe('createMcpServer', () => {
       expect(captured).toEqual({ action: 'search_photos', params: { rating: 5 } });
     });
 
-    it('returns pretty-printed JSON text on success', async () => {
+    it('returns the same object as structured data and JSON text on success', async () => {
       const data = { count: 2, items: ['a', 'b'] };
       pair = await connect({ call: async () => ({ id: '1', result: data }) });
       const result = asToolResult(await pair.client.callTool({ name: 'get_selected_photos', arguments: {} }));
       expect(result.isError).toBeFalsy();
+      expect(result).toHaveProperty('structuredContent', data);
       expect(JSON.parse(result.content[0].text)).toEqual(data);
     });
 
@@ -629,6 +679,7 @@ describe('createMcpServer', () => {
       pair = await connect({ call: async () => ({ id: '1', error: 'No catalog open' }) });
       const result = asToolResult(await pair.client.callTool({ name: 'list_collections', arguments: {} }));
       expect(result.isError).toBe(true);
+      expect(result).not.toHaveProperty('structuredContent');
       expect(result.content[0].text).toBe('Error: No catalog open');
     });
 

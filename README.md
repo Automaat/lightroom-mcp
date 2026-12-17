@@ -332,6 +332,25 @@ remain unpredicted: SDK-generated values such as `GrainSeed` and preset
 bookkeeping. This preview does not predict the complete result of applying a
 preset.
 
+### Reading tool results
+
+With [MCP 2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#structured-content)
+or later, a successful object result appears in `structuredContent` and as
+JSON in `content[0].text`. Older clients can keep reading the text. Arrays,
+scalars, `null` and tool errors (`isError: true`) stay text-only. Check
+`isError` before parsing the text. Tool definitions omit `outputSchema`.
+
+- A single preview puts its JPEG in `content[1]`. Both metadata forms omit
+  image data. With `save_to`, read the file `path` instead.
+- For a batch, use each successful preview's `image_index` directly as
+  `content[image_index]`. Entries with an `error` or saved `path` have no
+  image block. Partial results retain `complete` and `remaining_ids`.
+
+The extra field costs 21 bytes plus the UTF-8 size of the compact JSON
+object. In the partial batch test with 400,000 bytes of base64, the serialized
+tool result grows from 400,250 to 400,413 bytes. The bridge adds this field
+after forwarding, so the broker message stays the same size.
+
 ### Checking a Develop edit
 
 `get_photo_preview`, `get_photo_previews` and `get_photo_stats` use Lightroom's

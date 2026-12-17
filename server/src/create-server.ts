@@ -68,12 +68,24 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
       if (refused) return refused;
     }
     const progressToken = request.params._meta?.progressToken;
-    return callTool(name, args ?? {}, {
+    const result = await callTool(name, args ?? {}, {
       signal: ctx.mcpReq.signal,
       onProgress: progressToken === undefined ? undefined : (progress) => {
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
+    // Expand only at the client boundary. The broker has a 16 MiB frame limit,
+    // and the first block already excludes preview bytes and indexes the images.
+    const version = server.getNegotiatedProtocolVersion();
+    if (result.isError || !version || version < "2025-06-18") return result;
+    const text = result.content[0].text;
+    if (!text.startsWith("{")) return result;
+    try {
+      return { ...result, structuredContent: JSON.parse(text) as Record<string, unknown> };
+    } catch {
+      // Preserve a non-JSON reply from a different bridge version.
+      return result;
+    }
   });
 
   return server;
