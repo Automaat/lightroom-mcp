@@ -289,6 +289,13 @@ and detail for at most five targets. `detail_truncated` flags omitted detail;
 `missing_count` and one-based `missing_indices` identify missing inputs when
 `missing_truncated` limits their path detail.
 
+Both tools count each resolved photo once per call for previews, progress,
+writes and AI updates.
+When several IDs or paths resolve to the same photo, the first selector sets
+its place in the batch and appears in preview details and `remaining_ids`.
+Use local IDs to target distinct virtual copies that share a path. Missing
+selectors retain their original input positions, including repeated misses.
+
 `apply_develop_preset` and `copy_develop_settings` write 10 photos per catalog
 transaction and report progress between transactions. A cancel stops at the
 next boundary and skips the AI mask pass; the reply has `complete: false` and

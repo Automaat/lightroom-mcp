@@ -774,6 +774,69 @@ describe("HandlerDevelop chunked preset and copy batches", function()
         return catalog, Handler, preset
     end
 
+    for _, tool in ipairs({ "applyDevelopPreset", "copyDevelopSettings" }) do
+        local function run(list, targets, context, dryRun)
+            list[#list + 1] = helper.fakePhoto({ id = "100", developSettings = AI_MASK_SETTINGS })
+            local _, Handler = presetSetup(list, AI_MASK_SETTINGS)
+            if tool == "applyDevelopPreset" then
+                return Handler.applyDevelopPreset({
+                    photo_ids = targets, preset_name = "Subject", dry_run = dryRun,
+                }, context)
+            end
+            return Handler.copyDevelopSettings({
+                source_id = "100", target_ids = targets, dry_run = dryRun,
+            }, context)
+        end
+
+        it(tool .. " writes and updates each resolved photo once, including distinct virtual copies", function()
+            local list = photos(3, { aiUpdate = "ok" })
+            list[1]:setRawMetadata("virtualCopies", { list[2] })
+            list[2]:setRawMetadata("masterPhoto", list[1])
+            list[2]:setRawMetadata("path", "/1.jpg")
+            local writes = {}
+            local method = tool == "applyDevelopPreset" and "applyDevelopPreset" or "applyDevelopSettings"
+            for _, photo in ipairs(list) do
+                photo[method] = function(self) writes[#writes + 1] = self.localIdentifier end
+            end
+            local context = fakeContext()
+            local r = run(list, { "/1.jpg", 2, "2", "1", "1", 3, "/3.jpg", "ghost" }, context)
+
+            assert.are.same({ "2", "1", "3" }, writes)
+            assert.are.equal(3, r.applied or r.copied)
+            assert.are.equal(3, r.ai_updated)
+            assert.are.same({ "ghost" }, r.missing)
+            assert.are.equal(6, context.reports[2].total)
+            for i = 1, 3 do assert.are.equal(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
+        it(tool .. " previews first selectors and keeps missing indices relative to the original input", function()
+            local list = photos(2)
+            for _, photo in ipairs(list) do
+                photo.getDevelopSettings = function() return { Exposure2012 = 0 } end
+            end
+            local r = run(list, { "/2.jpg", 2, "ghost", "1", "1", "ghost" }, nil, true)
+
+            assert.are.equal(2, r.targets)
+            assert.are.equal(2, r.changed_targets)
+            assert.are.equal(2, r.setting_totals.Exposure2012)
+            assert.are.same({ "/2.jpg", "1" }, { r.details[1].id, r.details[2].id })
+            assert.are.same({ "ghost", "ghost" }, r.missing)
+            assert.are.same({ 3, 6 }, r.missing_indices)
+        end)
+
+        it(tool .. " cancels after ten unique photos and returns each untouched target once", function()
+            local list = photos(12, { aiUpdate = "ok" })
+            local context = fakeContext(1)
+            local r = run(list, { 1, "1", 2, 3, 4, 5, 6, 7, 8, 9, 10, "/1.jpg", "/12.jpg", 11, 12, 11 }, context)
+
+            assert.is_false(r.complete)
+            assert.are.equal(10, r.applied or r.copied)
+            assert.are.equal(24, context.reports[1].total)
+            assert.are.same({ "/12.jpg", "11" }, r.remaining_ids)
+            assert.are.equal(0, r.ai_updated)
+        end)
+    end
+
     it("applies a preset 10 photos per write transaction and reports progress between them", function()
         local list = photos(25)
         local catalog, Handler, preset = presetSetup(list, {})
