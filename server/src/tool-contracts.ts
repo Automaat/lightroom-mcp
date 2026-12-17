@@ -135,8 +135,8 @@ const normalizedPoint = (description: string) => ({
   type: "object",
   additionalProperties: false,
   properties: {
-    x: { type: "number", minimum: 0, maximum: 1, description: "Horizontal position, 0 = left edge, 1 = right edge" },
-    y: { type: "number", minimum: 0, maximum: 1, description: "Vertical position, 0 = top edge, 1 = bottom edge" },
+    x: { type: "number", minimum: 0, maximum: 1, description: "0 left, 1 right" },
+    y: { type: "number", minimum: 0, maximum: 1, description: "0 top, 1 bottom" },
   },
   required: ["x", "y"],
   description,
@@ -163,7 +163,7 @@ const gradientGeometryProperties = {
     minimum: -360,
     maximum: 360,
     description:
-      "Radial only: clockwise rotation in degrees around the center, in the photo's pixel space (default 0). Lightroom keeps a turn past 45 degrees as the same ellipse with width and height swapped and the rotation turned back by 90 degrees, so results report that form",
+      "Radial only, clockwise degrees around the center in pixel space (default 0). Lightroom normalizes turns past 45° by swapping axes and shifting 90°.",
   },
   feather: {
     type: "number",
@@ -184,7 +184,7 @@ const brushStrokeProperties = {
     minItems: 1,
     maxItems: 50,
     description:
-      "Strokes to paint, in order. Each stroke is a path of points; Lightroom fills dabs along the path. A stroke adds paint unless it sets erase, which removes the paint earlier strokes of the same brush left under it",
+      "Ordered paths of points. Lightroom stamps dabs along each path.",
     items: {
       type: "object",
       additionalProperties: false,
@@ -200,13 +200,13 @@ const brushStrokeProperties = {
           type: "number",
           exclusiveMinimum: 0,
           maximum: 1,
-          description: "Brush size as a fraction of the longer edge of the image (default 0.14, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather 100: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it",
+          description: "Radius at feather 100 as a fraction of the longer edge (default 0.14). Lower feather stores a smaller radius for the same brush size.",
         },
         feather: {
           type: "number",
           minimum: 0,
           maximum: 100,
-          description: "Edge softness like Lightroom's Feather slider: 0 is a hard edge, 100 the default soft brush. Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)",
+          description: "Lightroom Feather, from 0 (hard) to 100 (soft, default). Intermediate values are interpolated.",
         },
         density: {
           type: "number",
@@ -216,7 +216,7 @@ const brushStrokeProperties = {
         },
         erase: {
           type: "boolean",
-          description: "Erase instead of add (default false): the stroke removes the paint that earlier strokes of the same brush left under it. It is stored as a stroke with density 0, so it cannot erase a different brush or mask, and a stroke over unpainted area changes nothing",
+          description: "Remove earlier paint from this brush only (default false). Stored as density 0.",
         },
         flow: {
           type: "number",
@@ -397,7 +397,7 @@ const maskCurveProperties = Object.fromEntries(
     channel,
     maskCurveSchema(
       channel === "main"
-        ? "Flat input/output pairs for the RGB (luminance) curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]"
+        ? "Flat input/output pairs for the RGB (luminance) curve"
         : `Flat input/output pairs for the ${channel} channel curve`,
     ),
   ]),
@@ -502,7 +502,7 @@ const pointCurveDevelopSettingValueSchema = {
   maxItems: POINT_CURVE_MAX_PAIRS * 2,
   anyOf: evenLengthSchemas,
   description:
-    "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 32 pairs, so its length is always even. Inputs must be strictly increasing and the curve must start at input 0 and end at input 255.",
+    "Flat input/output pairs (2-32 pairs of integers 0-255, length always even). Inputs must increase strictly from 0 to 255.",
 };
 
 // Published without the 31 even-length alternatives: the description states
@@ -631,6 +631,16 @@ const searchFilterProperties = {
   folder: { type: "string", minLength: 1, pattern: "\\S", description: "Folder text, including parent folders shown in Lightroom's Folders panel (contains all words)" },
 };
 
+const collectionNameSchema = {
+  type: "string",
+  description: "Path from list_collections (exact match wins) or unique bare name",
+};
+
+const includePathSchema = {
+  type: "boolean",
+  description: "Include each photo's file path (default false)",
+};
+
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
     name: "search_photos",
@@ -645,7 +655,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
+        include_path: includePathSchema,
         ...searchFilterProperties,
         limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
@@ -663,7 +673,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
+        include_path: includePathSchema,
         limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
       },
@@ -840,7 +850,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         latitude: {
           type: "number",
           minimum: -90,
@@ -879,7 +889,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         sublocation: {
           type: "string",
           description: "Sublocation: a venue, landmark or neighbourhood (e.g. 'Sydney Opera House')",
@@ -907,7 +917,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         title: { type: "string", description: "Title" },
         caption: { type: "string", description: "Caption (IPTC description)" },
         headline: { type: "string", description: "Headline" },
@@ -934,7 +944,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         score: { oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { const: "" }] },
         reason: { type: "string", maxLength: 1024 },
       },
@@ -953,7 +963,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { photo_ids: photoIdArray("Array of photo IDs or file paths") },
+      properties: { photo_ids: photoIdArray("Photo IDs or file paths") },
       required: ["photo_ids"],
     },
   },
@@ -1094,12 +1104,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        collection_name: collectionNameSchema,
+        photo_ids: photoIdArray("Photo IDs or file paths"),
       },
       required: ["collection_name", "photo_ids"],
     },
@@ -1120,12 +1126,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "boolean",
           description: "Include uuid, lastEditTime (seconds since 2001-01-01 UTC) and editCount when available. Rapid edits can share a count. Default false.",
         },
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
+        include_path: includePathSchema,
+        collection_name: collectionNameSchema,
         limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
         offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
       },
@@ -1144,12 +1146,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        collection_name: collectionNameSchema,
+        photo_ids: photoIdArray("Photo IDs or file paths"),
       },
       required: ["collection_name", "photo_ids"],
     },
@@ -1166,11 +1164,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
+        collection_name: collectionNameSchema,
       },
       required: ["collection_name"],
     },
@@ -1209,7 +1203,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         add_keywords: stringArray(
           "Keywords to add: plain names or 'Parent|Child' hierarchy paths",
           MAX_KEYWORDS,
@@ -1371,7 +1365,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         rating: {
           type: "number",
           description: "Star rating (0-5); supply rating, flag, or both",
@@ -1399,7 +1393,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         label: {
           type: "string",
           enum: ["red", "yellow", "green", "blue", "purple", "none"],
@@ -1468,7 +1462,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths to export"),
+        photo_ids: photoIdArray("Photo IDs or file paths to export"),
         destination: {
           type: "string",
           description:
@@ -1558,7 +1552,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths (default: current selection)"),
+        photo_ids: photoIdArray("Photo IDs or file paths (default: current selection)"),
         ...jsonFileProperties,
       },
       required: ["destination"],
@@ -1716,7 +1710,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           default: false,
           description: "Preview without writes or AI recomputation. Returns setting_totals across all targets and details for at most 5 targets within a 12,000-character detail budget; detail_truncated marks omitted detail. Missing path detail has a 4,000-character budget and is trimmed further to keep the reply within 20,000 characters: missing_count and one-based missing_indices identify all missing inputs, and missing_truncated flags an incomplete missing list. Tables are summarized by entry count and strings over 128 characters by length and prefix. Preset previews compare only declared settings whose current values the SDK exposes. preview_scope is readable_declared_preset_settings; unknown_current_totals counts unreadable values per key, which are excluded from changes and setting_totals. unknown_effects explicitly excludes SDK-generated values including GrainSeed and preset bookkeeping. These effects are not predicted.",
         },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         preset_name: {
           type: "string",
           description: "Preset name",
@@ -1801,7 +1795,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           },
           minProperties: 1,
           description:
-            "Allowlisted SDK setting key/value pairs (e.g., {\"Exposure2012\": 0.5, \"SaturationAdjustmentOrange\": -10})",
+            "Allowlisted SDK setting key/value pairs",
         },
         items: {
           type: "array",
@@ -2479,7 +2473,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           additionalProperties: false,
           minProperties: 1,
           description:
-            "Local slider names and the numbers to set (e.g., {\"local_Exposure\": 0.5, \"local_Shadows\": -20})",
+            "Local slider names and the numbers to set",
         },
       },
       required: ["photo_id", "mask_id", "adjustments"],
@@ -2636,7 +2630,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           additionalProperties: false,
           minProperties: 1,
           properties: maskCurveProperties,
-          description: "Channel names and the point arrays to set (e.g., {\"main\": [0, 0, 128, 140, 255, 255]})",
+          description: "Channel names and the point arrays to set",
         },
       },
       required: ["photo_id", "mask_id", "curves"],

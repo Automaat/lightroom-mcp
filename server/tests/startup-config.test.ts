@@ -39,7 +39,7 @@ describe('resolveStartupConfig', () => {
       { toolsets: 'all', readOnly: 'true' },
       { LIGHTROOM_MCP_TOOLSETS: 'develop', LIGHTROOM_MCP_READ_ONLY: 'false' },
     );
-    expect(config.toolsets).toEqual({ value: ['core', 'develop', 'masks'], source: 'flag' });
+    expect(config.toolsets).toEqual({ value: ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery'], source: 'flag' });
     expect(config.readOnly).toEqual({ value: true, source: 'flag' });
   });
 
@@ -54,7 +54,7 @@ describe('resolveStartupConfig', () => {
 
   it('names the flag in an invalid flag value error', () => {
     expect(() => resolveStartupConfig({ toolsets: 'develp' }, {})).toThrow(
-      '--toolsets has unknown toolset "develp". Valid names: core, develop, masks, all.',
+      '--toolsets has unknown toolset "develp". Valid names: core, develop, masks, analysis, workflow, delivery, all.',
     );
     expect(() => resolveStartupConfig({ readOnly: 'yes' }, {})).toThrow(
       '--read-only has invalid value "yes". Accepted values: true, 1, false, 0',

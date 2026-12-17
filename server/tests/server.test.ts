@@ -560,6 +560,9 @@ describe('createMcpServer', () => {
     expect(result.messages[0].content).toMatchObject({
       text: expect.stringContaining('# RAW-First Lightroom Workflow v2'),
     });
+    const curve = '[0, 0, 64, 48, 192, 210, 255, 255]';
+    expect(result.messages[0].content).toMatchObject({ text: expect.stringContaining(curve) });
+    expect(JSON.stringify(TOOL_CONTRACTS)).not.toContain(curve);
   });
 
   it('rejects an unknown skill prompt', async () => {

@@ -4,7 +4,7 @@
 
 Upstream repository: `https://github.com/Automaat/lightroom-mcp`
 
-Detect available tools at runtime because main can differ from the installed release. Enable `LIGHTROOM_MCP_TOOLSETS=develop` in the MCP server environment for this workflow, or `develop,masks` for local masks (`all` enables both). In the desktop bundle, set **Enabled toolsets**. Restart the server after changing the setting; the default exposes only core catalog and metadata tools.
+Detect available tools at runtime because main can differ from the installed release. Enable `LIGHTROOM_MCP_TOOLSETS=develop` in the MCP server environment for this workflow, or `develop,masks` for local masks. The `all` option enables every group, including future additions. In the desktop bundle, set **Enabled toolsets**. Restart the server after changing the setting. The default exposes only core catalog and metadata tools.
 
 ## Why it helps
 
@@ -29,6 +29,14 @@ The integration adds the missing feedback loop:
 - `get_mask`, `set_mask_adjustments`, `set_mask_curves`, and `edit_mask_point_colors`: read and adjust a mask's local sliders, curves, and Point Color. `get_mask` reads all three in one session; pass `kinds: ["adjustments"]`, `["curves"]` or `["point_colors"]` to read only selected kinds.
 
 This improves setting selection. It does not by itself create a canonical preset XMP.
+
+## Adjustment examples
+
+Use the approved photo ID and a mask ID from `list_masks`. Check the tool list first. Apply only the requested change and verify each pass.
+
+- For `set_develop_settings`, a `settings` example is `{"Exposure2012": 0.5, "SaturationAdjustmentOrange": -10}`. A separate curve pass can use `{"ToneCurvePV2012": [0, 0, 64, 48, 192, 210, 255, 255]}`.
+- For `set_mask_adjustments`, an `adjustments` example is `{"local_Exposure": 0.5, "local_Shadows": -20}`.
+- For `set_mask_curves`, a `curves` example is `{"main": [0, 0, 128, 140, 255, 255]}`. Read the flat array as alternating input and output values.
 
 ## Current gaps
 
