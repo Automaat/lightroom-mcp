@@ -259,11 +259,22 @@ describe("plugin rebind cycle (issue #110)", () => {
       );
       responseB.connect();
       await waitFor(() => responseB.isConnected(), 3_000, "response B connected");
+      await waitFor(
+        () => plugin.events.some((evt) => evt.kind === "response_connected"),
+        3_000,
+        "plugin accepted response B before the send wait starts",
+      );
 
-      await expect(dispatcherA.call("get_selected_photos", {})).rejects.toThrow(/timeout/i);
+      const timedOutA = expect(dispatcherA.call("get_selected_photos", {})).rejects.toThrow(/timeout/i);
+      await waitFor(
+        () => responsesOnB.length > 0,
+        5_000,
+        "response read on B, independent of when A's timeout fires",
+      );
+      await timedOutA;
       expect(handledActions).toEqual(["get_selected_photos"]);
       expect(responsesOnB).toHaveLength(1);
     },
-    10_000,
+    20_000,
   );
 });
