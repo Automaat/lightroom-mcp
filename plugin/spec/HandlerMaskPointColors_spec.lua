@@ -102,6 +102,7 @@ local function setup(overrides)
                 end
                 if overrides.ignoreAdd then return true end
                 local added = swatch(wanted.SrcHue, fake.deepCopy(wanted))
+                if overrides.alterSource then added.SrcHue = overrides.alterSource end
                 if overrides.alterAdd then added.HueShift = overrides.alterAdd end
                 list[#list + 1] = added
                 selectedSwatch[selection(ctx)] = #list
@@ -630,6 +631,38 @@ describe("global Point Color", function()
         assert.are.equal(0, ctx.controllerCalls.add + ctx.controllerCalls.update + ctx.controllerCalls.delete)
         assert.are.same({}, ctx.controllerCalls.select)
         assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("updates nearby sources without changing which swatch is selected", function()
+        local ctx = setup({ global = true })
+        ctx.global = { swatch(1), swatch(1.005), swatch(4) }
+        local edit = ctx.Handler.editPointColors
+        local changed = edit({ photo_id = 1, action = "update", index = 1, swatch = { HueShift = 0.6 } })
+        assert.are.equal(0.6, changed.swatches[1].HueShift)
+        assert.are.equal(0, changed.swatches[2].HueShift)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+        edit({ photo_id = 1, action = "delete", index = 3 })
+        assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("rolls back a uniquely identifiable addition even if the source drifted", function()
+        local ctx = setup({ global = true, alterSource = 3.05 })
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "add", swatch = swatch(3) })
+        end)
+        assert.matches("new swatch was removed", message)
+        assert.are.same({ swatch(1), swatch(2) }, ctx.global)
+        assert.are.same({ false }, ctx.calls.stopTracking)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("never deletes a candidate when two insertions fit the original list", function()
+        local ctx = setup({ global = true, alterSource = 2 })
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "add", swatch = swatch(3) })
+        end)
+        assert.matches("no swatch was removed", message)
+        assert.are.equal(0, ctx.controllerCalls.delete)
     end)
 
     it("removes a mismatched addition and restores the previous selection", function()

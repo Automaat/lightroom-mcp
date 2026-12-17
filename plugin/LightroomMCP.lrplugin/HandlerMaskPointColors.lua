@@ -175,17 +175,20 @@ local function addSwatch(target, request)
     end
 
     local after = readSwatches(target)
+    -- Lightroom can change a submitted value. Only undo a unique insertion.
     local index
-    for i, item in ipairs(after) do
-        if MaskPointColors.sameSource(item, request.swatch) and listHolds(without(after, i), before) then
+    for i = 1, #after do
+        if listHolds(without(after, i), before) then
+            if index then
+                error("Ambiguous Point Color insertion; no swatch was removed", 0)
+            end
             index = i
-            break
         end
     end
-    if not index then error("Could not identify the new Point Color swatch safely", 0) end
+    if not index then error("Point Color list changed unexpectedly; no swatch was removed", 0) end
 
     local function removeAdded(actual)
-        if active(target) and actual[index] and MaskPointColors.sameSource(actual[index], request.swatch)
+        if active(target) and actual[index] and MaskPointColors.sameSource(actual[index], after[index])
             and listHolds(without(actual, index), before) then
             local ok, removed = LrTasks.pcall(LrDevelopController.deletePointColorSwatch, false, index, target.maskId ~= nil)
             if ok and removed and saved(target, before) and DevelopSession.waitFor(function()
@@ -205,7 +208,9 @@ local function updateSwatch(target, request)
     local before, index = target.before, request.index
     local original = before[index]
     local merged = MaskPointColors.merge(original, request.swatch)
-    rejectDuplicate(target, merged, index)
+    if request.swatch.SrcHue or request.swatch.SrcSat or request.swatch.SrcLum then
+        rejectDuplicate(target, merged, index)
+    end
     if MaskPointColors.holds(original, merged) then
         return { index = index, changed = false, swatches = before }
     end
@@ -275,16 +280,19 @@ local function edit(target, request)
     local previous = readSelectedIndex(target)
     local ok, result = LrTasks.pcall(EDIT[request.action], target, request)
     if previous and target.before[previous] and active(target) then
-        -- An insertion or deletion can move the selected swatch.
+        -- Nearby sources can compare equal. Track the slot across known edits.
         LrTasks.pcall(function()
             local current = readSwatches(target)
-            local wanted = target.before[previous]
-            if ok and request.action == "update" and previous == request.index then wanted = result.swatches[previous] end
-            for i, swatch in ipairs(current) do
-                if MaskPointColors.sameSource(swatch, wanted) then
-                    selectSwatchAndWait(target, i)
-                    break
-                end
+            local index = previous
+            if ok and request.action == "add" and result.index <= previous then
+                index = previous + 1
+            elseif ok and request.action == "delete" then
+                if request.index == previous then return end
+                if request.index < previous then index = previous - 1 end
+            end
+            local expected = ok and result.swatches or target.before
+            if #current == #expected and current[index] and MaskPointColors.sameSource(current[index], expected[index]) then
+                selectSwatchAndWait(target, index)
             end
         end)
     end
