@@ -865,18 +865,21 @@ end
 -- applyDevelopSettings has no AI flag and the applyDevelopPreset one reportedly
 -- reopens the modal-dialog lockup, so recompute in a second write transaction
 -- (same-transaction calls do not see the new settings).
-local function recomputeAISettings(catalog, applied, progress)
+local function recomputeAISettings(catalog, applied, context)
     local updated = 0
     local failed = {}
-    if #applied == 0 then
-        return updated, failed, true
-    end
-    if type(applied[1].photo.updateAISettings) ~= "function" then
-        return updated, failed, false
-    end
     for start = 1, #applied, DEVELOP_BATCH_CHUNK_SIZE do
+        -- Let a queued cancel run even when the client requested no progress.
+        if context and LrTasks.yield then LrTasks.yield() end
+        if context and context:isCanceled() then return updated, failed, true end
         local stop = math.min(start + DEVELOP_BATCH_CHUNK_SIZE - 1, #applied)
+        local cancelled = false
         catalog:withWriteAccessDo("Update AI Settings", function()
+            -- The write gate itself can take time to open.
+            if context and context:isCanceled() then
+                cancelled = true
+                return
+            end
             for i = start, stop do
                 local entry = applied[i]
                 local ok = LrTasks.pcall(function() entry.photo:updateAISettings() end)
@@ -887,9 +890,14 @@ local function recomputeAISettings(catalog, applied, progress)
                 end
             end
         end)
-        if progress then progress(stop) end
+        if cancelled then return updated, failed, true end
+        if context then
+            context:report(#applied + stop, 2 * #applied,
+                string.format("Update AI Settings: %d of %d", stop, #applied))
+            if context:isCanceled() then return updated, failed, true end
+        end
     end
-    return updated, failed, true
+    return updated, failed, false
 end
 
 local function aiUpdateMessage(supported, failed)
@@ -905,9 +913,7 @@ end
 -- Runs apply(photo) on every found photo, DEVELOP_BATCH_CHUNK_SIZE photos per
 -- write transaction, then recomputes AI masks the same way. Progress goes out
 -- between transactions, never inside one: a progress frame waits on the
--- response socket, which would hold the catalog write lock. A cancel stops at
--- a chunk boundary and skips the AI pass, since applying the same AI preset
--- again later stacks its masks on the photos already changed.
+-- response socket, which would hold the catalog write lock.
 local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, context, apply)
     local found, missing = {}, {}
     for _, entry in ipairs(resolved) do
@@ -949,17 +955,27 @@ local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, cont
     end
     local cancelled = outcome.cancelled or chunkContext.isCanceled()
     local aiUpdated, aiFailed, aiSupported = 0, {}, true
-    if hasAIMasks and not cancelled then
-        aiUpdated, aiFailed, aiSupported = recomputeAISettings(catalog, applied, context and function(done)
-            context:report(#found + done, total, string.format("Update AI Settings: %d of %d", done, #applied))
-        end)
+    if hasAIMasks and #applied > 0 and not cancelled then
+        aiSupported = type(applied[1].photo.updateAISettings) == "function"
+        if aiSupported then
+            aiUpdated, aiFailed, cancelled = recomputeAISettings(catalog, applied, context)
+        end
     end
     local message = aiUpdateMessage(aiSupported, aiFailed)
+    local pendingAI
     if cancelled then
-        message = string.format("Cancelled after %d of %d photos; remaining_ids were not changed.",
+        message = string.format("Cancelled after %d of %d photos were changed. Retry only remaining_ids.",
             #applied, #found)
-        if hasAIMasks and #applied > 0 then
-            message = message .. " AI masks were not recomputed on the photos already changed."
+        if hasAIMasks then
+            pendingAI = {}
+            for i = aiUpdated + #aiFailed + 1, #applied do
+                pendingAI[#pendingAI + 1] = tonumber(applied[i].photo.localIdentifier)
+            end
+            if #pendingAI > 0 then
+                message = message .. " AI masks were not recomputed for pending_ai_ids."
+                    .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
+            end
+            if #aiFailed > 0 then message = message .. " " .. aiUpdateMessage(aiSupported, aiFailed) end
         end
     end
     return {
@@ -969,6 +985,7 @@ local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, cont
         complete = not cancelled,
         aiUpdated = aiUpdated,
         aiFailed = aiFailed,
+        pendingAI = pendingAI,
         message = message,
     }
 end
@@ -1174,7 +1191,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
     end)
     local message = batch.message
     if not batch.complete and hasAIMasks and #batch.applied > 0 then
-        message = message .. " Applying the preset to them again stacks their masks."
+        message = message .. " Reapplying the preset to changed photos stacks their masks."
     end
 
     Log.info(string.format("Applied preset %s to %d photos (AI masks recomputed: %d, failed: %d)%s",
@@ -1193,6 +1210,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
         remaining_ids = not batch.complete and batch.remaining or nil,
         ai_updated = batch.aiUpdated,
         ai_update_failed = batch.aiFailed,
+        pending_ai_ids = batch.pendingAI,
         message = message,
     }
 end
@@ -1254,6 +1272,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         remaining_ids = not batch.complete and batch.remaining or nil,
         ai_updated = batch.aiUpdated,
         ai_update_failed = batch.aiFailed,
+        pending_ai_ids = batch.pendingAI,
         message = batch.message,
     }
 end

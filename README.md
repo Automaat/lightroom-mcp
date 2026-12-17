@@ -296,11 +296,17 @@ its place in the batch and appears in preview details and `remaining_ids`.
 Use local IDs to target distinct virtual copies that share a path. Missing
 selectors retain their original input positions, including repeated misses.
 
-`apply_develop_preset` and `copy_develop_settings` write 10 photos per catalog
-transaction and report progress between transactions. A cancel stops at the
-next boundary and skips the AI mask pass; the reply has `complete: false` and
-`remaining_ids`. Apply the preset again only to `remaining_ids`: applying it
-again to a photo it already changed stacks that photo's masks.
+`apply_develop_preset` and `copy_develop_settings` write settings, then
+recompute AI masks. Both passes report progress between transactions of up
+to 10 photos. Cancellation finishes the current transaction and returns
+`complete: false`. Use the two lists separately to resume safely.
+
+- Retry the original operation only for `remaining_ids`. These photos are
+  untouched. Reapplying a preset to changed photos stacks their masks.
+- For each numeric catalog ID in `pending_ai_ids`, call `update_ai_settings`
+  with that `photo_id` (LrC 13.3+). These photos already have the settings
+  but the AI pass hasn't reached them. Inspect `ai_update_failed` separately
+  for updates that ran and failed. Skip empty lists.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
