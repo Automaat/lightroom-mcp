@@ -1,6 +1,6 @@
 {
   "name": "lightroom",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "description": "Lightroom Classic tools and a RAW photo preset workflow.",
   "author": {
     "name": "Marcin Skalski"
