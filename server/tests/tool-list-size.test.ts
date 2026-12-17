@@ -1,10 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 import { listToolsHandler } from '../src/list-tools-handler.js';
-import type { Toolset } from '../src/toolsets.js';
+import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// Current full list: 110945 characters; nonempty headroom is 1000–1999 characters.
+// Each new group starts with an empty listing (12 characters). Review its first
+// contract and the combined sizes explicitly before allocating a larger budget.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 41_500, readOnly: 18_000 },
@@ -23,6 +24,11 @@ const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readO
     readOnly: enabled,
     budget: enabled ? readOnly : write,
   })),
+);
+
+const newGroups = ['analysis', 'workflow', 'delivery'] as const;
+const combinations = newGroups.reduce<Toolset[][]>(
+  (sets, group) => [...sets, ...sets.map(set => [...set, group])], [[]],
 );
 
 type ToolList = ReturnType<typeof listToolsHandler>;
@@ -50,6 +56,18 @@ function syntheticTool(name: string, description: string): ListedTool {
 }
 
 describe('tools/list size', () => {
+  it('covers every group combination in both modes within the approved limits', () => {
+    const covered = new Set<string>();
+    for (const { toolsets, readOnly, budget } of configurations) {
+      for (const additions of combinations) {
+        const enabled = new Set([...toolsets, ...additions]);
+        covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
+        assertToolListSize(listToolsHandler(enabled, readOnly), budget);
+      }
+    }
+    expect(covered.size).toBe(2 ** TOOLSET_NAMES.length * 2);
+  });
+
   describe.each(configurations)('$name', ({ name, toolsets, readOnly, budget }) => {
     it('prints every tool largest first and guards the serialized total', () => {
       const list = listToolsHandler(toolsets, readOnly);

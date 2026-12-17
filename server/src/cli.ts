@@ -1,3 +1,5 @@
+import { TOOLSET_NAMES } from "./toolsets.js";
+
 export interface StdioFlags {
   toolsets?: string;
   readOnly?: string;
@@ -16,13 +18,13 @@ USAGE
   lightroom-mcp --help | --version
 
 OPTIONS (override the matching env var)
-  --toolsets <list>            core plus develop, masks, or all, comma-separated
+  --toolsets <list>            Comma-separated: ${TOOLSET_NAMES.join(", ")}, all
   --read-only[=<value>]        hide and refuse writes; value true/1 or false/0 (default true)
 
 ENV
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)
-  LIGHTROOM_MCP_TOOLSETS       core plus develop, masks, or all (default core)
+  LIGHTROOM_MCP_TOOLSETS       same as --toolsets (default core, always included)
   LIGHTROOM_MCP_READ_ONLY      hide and refuse writes: true/1 or false/0 (default false)
   LIGHTROOM_MCP_ALLOWED_CATALOGS
                                refuse writes unless the open catalog matches a

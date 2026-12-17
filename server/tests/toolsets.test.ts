@@ -1,7 +1,18 @@
-import { describe, it, expect } from '@jest/globals';
+import { afterEach, describe, it, expect, jest } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseToolsets } from '../src/toolsets.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import type { ToolCaller } from '../src/broker.js';
+import { helpText, parseCli } from '../src/cli.js';
+import { createMcpServer } from '../src/create-server.js';
+import { resolveStartupConfig } from '../src/startup-config.js';
+import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
+import { parseToolsets, TOOLSET_NAMES } from '../src/toolsets.js';
+
+const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '..', 'mcpb/manifest.json'), 'utf8')) as {
+  user_config: Record<string, { default: string | boolean; type: string; description: string }>;
+  server: { mcp_config: { env: Record<string, string> } };
+};
 
 describe('toolset parser', () => {
   it.each([undefined, '', '   ', '\t\n'])('defaults %p to core', (raw) => {
@@ -12,23 +23,24 @@ describe('toolset parser', () => {
     ['core', ['core']],
     ['develop', ['core', 'develop']],
     ['masks', ['core', 'masks']],
+    ['delivery, analysis, workflow,analysis', ['core', 'analysis', 'workflow', 'delivery']],
     ['masks, develop,core,develop', ['core', 'develop', 'masks']],
-    ['all', ['core', 'develop', 'masks']],
-    ['all,develop', ['core', 'develop', 'masks']],
+    ['all', ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
+    ['all,develop', ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
   ])('parses %s', (raw, expected) => {
     expect(parseToolsets(raw)).toEqual(expected);
   });
 
   it.each(['develp', 'Develop', 'all,typo', ',', 'develop,', '${user_config.toolsets}'])('rejects %s with valid names', (raw) => {
     expect(() => parseToolsets(raw)).toThrow('LIGHTROOM_MCP_TOOLSETS');
-    expect(() => parseToolsets(raw)).toThrow('Valid names: core, develop, masks, all');
+    expect(() => parseToolsets(raw)).toThrow('Valid names: core, develop, masks, analysis, workflow, delivery, all');
   });
 
   it('wires every bundle environment reference to a defined setting with a default', () => {
-    const manifest = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), '..', 'mcpb/manifest.json'), 'utf8')) as {
-      user_config: Record<string, { default: string | boolean; type: string }>;
-      server: { mcp_config: { env: Record<string, string> } };
-    };
+    for (const group of TOOLSET_NAMES) {
+      expect(manifest.user_config.toolsets.description.toLowerCase()).toContain(group);
+      expect(helpText()).toContain(group);
+    }
     const env = manifest.server.mcp_config.env;
     expect(env.LIGHTROOM_MCP_TOOLSETS).toBe('${user_config.toolsets}');
     expect(manifest.user_config.toolsets.default).toBe('core');
@@ -39,6 +51,63 @@ describe('toolset parser', () => {
       for (const match of value.matchAll(/\$\{user_config\.([^}]+)\}/g)) {
         expect(manifest.user_config).toHaveProperty(match[1]);
         expect(manifest.user_config[match[1]].default).toBeDefined();
+      }
+    }
+  });
+});
+
+function bundleEnv(toolsets: string, readOnly: boolean): NodeJS.ProcessEnv {
+  const values: Record<string, string | boolean> = { toolsets, read_only: readOnly };
+  return Object.fromEntries(Object.entries(manifest.server.mcp_config.env).map(([key, value]) => [
+    key, value.replace(/\$\{user_config\.([^}]+)\}/g, (_, name: string) => String(values[name] ?? manifest.user_config[name].default)),
+  ]));
+}
+
+describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group => {
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it.each(['flag', 'env', 'bundle'])('gates discovery and forwarding via %s', async source => {
+    // Exercise the real listing and call gates before these groups have their first contracts.
+    const read = 'list_masks';
+    const write = 'create_mask';
+    for (const name of [read, write]) {
+      jest.replaceProperty(TOOL_CONTRACTS.find(tool => tool.name === name)!, 'toolset', group);
+    }
+
+    for (const selection of ['core', 'masks', group, 'all']) {
+      for (const readOnly of [false, true]) {
+        const flags = source === 'flag'
+          ? parseCli(['node', 'index.js', '--toolsets', selection, `--read-only=${readOnly}`]).flags
+          : {};
+        const env = source === 'bundle'
+          ? bundleEnv(selection, readOnly)
+          : {
+            LIGHTROOM_MCP_TOOLSETS: source === 'flag' ? 'develop' : selection,
+            LIGHTROOM_MCP_READ_ONLY: String(source === 'flag' ? !readOnly : readOnly),
+          };
+        const config = resolveStartupConfig(flags, env);
+        const callTool = jest.fn<ToolCaller>().mockResolvedValue({ content: [{ type: 'text', text: '{}' }] });
+        const server = createMcpServer({ callTool }, {
+          toolsets: config.toolsets.value, readOnly: config.readOnly.value, allowedCatalogs: null,
+        });
+        const client = new Client({ name: 'toolset-test', version: '1' });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        try {
+          await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+          const names = (await client.listTools()).tools.map(tool => tool.name);
+          expect(names).toContain('search_photos');
+          for (const name of [read, write]) {
+            const allowed = (selection === group || selection === 'all') && (name === read || !readOnly);
+            expect(names.includes(name)).toBe(allowed);
+            callTool.mockClear();
+            const result = await client.callTool({ name });
+            expect(Boolean(result.isError)).toBe(!allowed);
+            expect(callTool).toHaveBeenCalledTimes(allowed ? 1 : 0);
+          }
+        } finally {
+          await client.close();
+          await server.close();
+        }
       }
     }
   });

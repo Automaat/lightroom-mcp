@@ -30,6 +30,14 @@ The integration adds the missing feedback loop:
 
 This improves setting selection. It does not by itself create a canonical preset XMP.
 
+## Adjustment examples
+
+Use the approved photo ID and a mask ID from `list_masks`. Check the tool list first. Apply only the requested change and verify each pass.
+
+- For `set_develop_settings`, a `settings` example is `{"Exposure2012": 0.5, "SaturationAdjustmentOrange": -10}`. A separate curve pass can use `{"ToneCurvePV2012": [0, 0, 64, 48, 192, 210, 255, 255]}`.
+- For `set_mask_adjustments`, an `adjustments` example is `{"local_Exposure": 0.5, "local_Shadows": -20}`.
+- For `set_mask_curves`, a `curves` example is `{"main": [0, 0, 128, 140, 255, 255]}`. Read the flat array as alternating input and output values.
+
 ## Current gaps
 
 - Export returns a destination and count, not exact output filenames. Export one representative per unique folder and inspect the new file.
