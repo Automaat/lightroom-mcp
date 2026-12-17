@@ -17,6 +17,13 @@ local AI_MASK_SETTINGS = {
     },
 }
 
+local function aiTarget(meta)
+    meta.developSettings = { MaskGroupBasedCorrections = {
+        { CorrectionMasks = { { What = "Mask/Image", MaskDigest = "saved" } } },
+    } }
+    return helper.fakePhoto(meta)
+end
+
 local function fakeFolder(name, presets)
     return {
         getName = function() return name end,
@@ -639,8 +646,8 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     end)
 
     it("recomputes AI masks on each target after a preset with an AI mask", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
+        local p1 = aiTarget({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
+        local p2 = aiTarget({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
         local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
         local catalog, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
 
@@ -655,7 +662,7 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     end)
 
     it("runs the AI update after the preset is applied", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
+        local p1 = aiTarget({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
         local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
         local _, Handler = setup({ photos = { p1 }, folders = { fakeFolder("User", { preset }) } })
 
@@ -665,8 +672,8 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     end)
 
     it("lists photos whose AI mask recompute failed and keeps the rest", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "fail" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
+        local p1 = aiTarget({ id = "1", path = "/a.jpg", aiUpdate = "fail" })
+        local p2 = aiTarget({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
         local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
         local _, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
 
@@ -680,7 +687,7 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     end)
 
     it("does not touch AI settings for a preset without AI masks", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
+        local p1 = aiTarget({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
         local gradient = { MaskGroupBasedCorrections = { { CorrectionMasks = { { What = "Mask/Gradient" } } } } }
         local preset = fakePreset("Plain", { settings = gradient })
         local catalog, Handler = setup({ photos = { p1 }, folders = { fakeFolder("User", { preset }) } })
@@ -743,7 +750,8 @@ describe("HandlerDevelop chunked preset and copy batches", function()
     local function photos(count, opts)
         local list = {}
         for i = 1, count do
-            list[i] = helper.fakePhoto({ id = tostring(i), path = "/" .. i .. ".jpg", aiUpdate = opts and opts.aiUpdate })
+            local create = opts and opts.aiUpdate and aiTarget or helper.fakePhoto
+            list[i] = create({ id = tostring(i), path = "/" .. i .. ".jpg", aiUpdate = opts and opts.aiUpdate })
         end
         return list
     end
@@ -775,9 +783,10 @@ describe("HandlerDevelop chunked preset and copy batches", function()
     end
 
     for _, tool in ipairs({ "applyDevelopPreset", "copyDevelopSettings" }) do
-        local function run(list, targets, context, dryRun)
-            list[#list + 1] = helper.fakePhoto({ id = "100", developSettings = AI_MASK_SETTINGS })
-            local _, Handler = presetSetup(list, AI_MASK_SETTINGS)
+        local function run(list, targets, context, dryRun, settings)
+            settings = settings or AI_MASK_SETTINGS
+            list[#list + 1] = helper.fakePhoto({ id = "100", developSettings = settings })
+            local _, Handler = presetSetup(list, settings)
             if tool == "applyDevelopPreset" then
                 return Handler.applyDevelopPreset({
                     photo_ids = targets, preset_name = "Subject", dry_run = dryRun,
@@ -807,6 +816,102 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.same({ "ghost" }, r.missing)
             assert.are.equal(6, context.reports[2].total)
             for i = 1, 3 do assert.are.equal(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
+        it(tool .. " separates verified, failed and unsupported targets by catalog ID", function()
+            local list = photos(7, { aiUpdate = "ok" })
+            list[1].updateAISettings = nil
+            list[2].updateAISettings = function() return false end
+            list[3].updateAISettings = function() error("SDK exception") end
+            list[4].getDevelopSettings = function() return nil end
+            list[5].updateAISettings = function(self)
+                self.getDevelopSettings = function() error("read failed") end
+            end
+            list[6].updateAISettings = function(self)
+                self.getDevelopSettings = function() return {} end
+            end
+            local context = fakeContext()
+            local r = run(list, { 1, "/2.jpg", 2, 3, 4, 5, 6, 7 }, context)
+            assert.is_true(r.success)
+            assert.is_true(r.complete)
+            assert.are.equal(7, r.applied or r.copied)
+            assert.are.equal(1, r.ai_updated)
+            assert.are.same({ 7 }, r.ai_updated_ids)
+            assert.are.same({ 2, 3, 4, 5, 6 }, r.ai_failed_ids)
+            assert.are.same({ "/2.jpg", "3", "4", "5", "6" }, r.ai_update_failed)
+            assert.are.same({ 1 }, r.pending_ai_ids)
+            assert.is_truthy(r.message:find("13.3", 1, true))
+            assert.is_false(context.reportedInsideWrite)
+        end)
+
+        it(tool .. " polls only missing digests outside writes and never replays settings", function()
+            local list = photos(4, { aiUpdate = "ok" })
+            local reads, writes = { 0, 0, 0, 0 }, {}
+            local method = tool == "applyDevelopPreset" and "applyDevelopPreset" or "applyDevelopSettings"
+            for i, photo in ipairs(list) do
+                photo[method] = function() writes[#writes + 1] = i end
+                photo.getDevelopSettings = function()
+                    assert.is_false(helper.insideWriteGate)
+                    reads[i] = reads[i] + 1
+                    local mask = { What = "Mask/Image" }
+                    if i == 1 and reads[i] >= 4 then mask.MaskDigest = "late" end
+                    if i == 2 then mask.MaskDigest = "" end
+                    if i == 3 then mask.ErrorReason = 1 end
+                    return { MaskGroupBasedCorrections = { { CorrectionMasks = {
+                        { What = "Mask/Image", MaskDigest = "ready" },
+                        { What = "Mask/Aggregate", Masks = { mask } },
+                    } } } }
+                end
+            end
+            local r = run(list, ids(4))
+            assert.are.same({ 1 }, r.ai_updated_ids)
+            assert.are.same({ 2, 3, 4 }, r.ai_failed_ids)
+            assert.are.same({}, r.pending_ai_ids)
+            assert.are.same({ 1, 2, 3, 4 }, writes)
+            assert.are.equal(4, reads[1])
+            assert.are.equal(2, reads[3])
+            assert.is_true(reads[2] > 4 and reads[2] < 200)
+            assert.are.equal(reads[2], reads[4])
+            for i = 1, 4 do assert.are.equal(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
+        it(tool .. " recomputes masks found only in aggregates and rejects nested errors", function()
+            local component = { What = "Mask/Image", MaskDigest = "source" }
+            local source = { MaskGroupBasedCorrections = { { CorrectionMasks = {
+                { What = "Mask/Aggregate", Masks = { component } },
+            } } } }
+            local list = photos(1, { aiUpdate = "ok" })
+            list[1].getDevelopSettings = function()
+                return { MaskGroupBasedCorrections = { { CorrectionMasks = {
+                    { What = "Mask/Aggregate", Masks = {
+                        { What = "Mask/Image", ErrorReason = 3, MaskDigest = "target" },
+                    } },
+                } } } }
+            end
+            local r = run(list, { 1 }, nil, false, source)
+            assert.are.equal(1, list[1]:getRawMetadata("__aiUpdateCalls"))
+            assert.are.same({ 1 }, r.ai_failed_ids)
+            assert.are.same({}, r.ai_updated_ids)
+            if tool == "copyDevelopSettings" then
+                local applied = list[1]:getRawMetadata("__appliedSettings")
+                assert.is_nil(applied.MaskGroupBasedCorrections[1].CorrectionMasks[1].Masks[1].MaskDigest)
+                assert.are.equal("source", component.MaskDigest)
+            end
+        end)
+
+        it(tool .. " never verifies a missing mask or a rejected AI write gate", function()
+            local list = photos(2, { aiUpdate = "ok" })
+            list[1].getDevelopSettings = function() return {} end
+            local context = fakeContext()
+            function context:report()
+                local catalog = import("LrApplication").activeCatalog()
+                catalog.withWriteAccessDo = function() return "aborted" end
+            end
+            local r = run(list, ids(2), context)
+            assert.are.equal(0, r.ai_updated)
+            assert.are.same({ 1, 2 }, r.ai_failed_ids)
+            assert.are.same({}, r.pending_ai_ids)
+            assert.is_nil(list[2]:getRawMetadata("__aiUpdateCalls"))
         end)
 
         it(tool .. " previews first selectors and keeps missing indices relative to the original input", function()
@@ -1350,8 +1455,8 @@ describe("HandlerDevelop.copyDevelopSettings", function()
 
     it("recomputes AI masks on each target when the copy carries them", function()
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = AI_MASK_SETTINGS })
-        local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
-        local t2 = helper.fakePhoto({ id = "12", path = "/t2.jpg", aiUpdate = "ok" })
+        local t1 = aiTarget({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
+        local t2 = aiTarget({ id = "12", path = "/t2.jpg", aiUpdate = "ok" })
         local catalog, Handler = setup({ photos = { source, t1, t2 } })
 
         local r = Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11", "12" } })
@@ -1386,7 +1491,7 @@ describe("HandlerDevelop.copyDevelopSettings", function()
             },
         }
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = sourceSettings })
-        local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
+        local t1 = aiTarget({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
         local _, Handler = setup({ photos = { source, t1 } })
 
         Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11" } })
@@ -1403,8 +1508,8 @@ describe("HandlerDevelop.copyDevelopSettings", function()
 
     it("lists targets whose AI mask recompute failed", function()
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = AI_MASK_SETTINGS })
-        local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
-        local t2 = helper.fakePhoto({ id = "12", path = "/t2.jpg", aiUpdate = "fail" })
+        local t1 = aiTarget({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
+        local t2 = aiTarget({ id = "12", path = "/t2.jpg", aiUpdate = "fail" })
         local _, Handler = setup({ photos = { source, t1, t2 } })
 
         local r = Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11", "12" } })
@@ -1417,7 +1522,7 @@ describe("HandlerDevelop.copyDevelopSettings", function()
 
     it("does not touch AI settings when the copy has no AI masks", function()
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = { Exposure2012 = 1.0 } })
-        local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
+        local t1 = aiTarget({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
         local catalog, Handler = setup({ photos = { source, t1 } })
 
         local r = Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11" } })
@@ -1429,7 +1534,7 @@ describe("HandlerDevelop.copyDevelopSettings", function()
 
     it("does not touch AI settings when the whitelist drops the masks", function()
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = AI_MASK_SETTINGS })
-        local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
+        local t1 = aiTarget({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
         local _, Handler = setup({ photos = { source, t1 } })
 
         local r = Handler.copyDevelopSettings({

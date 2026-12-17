@@ -832,13 +832,6 @@ end
 
 local AI_UPDATE_UNSUPPORTED_NOTE = "AI mask update needs Lightroom Classic 13.3 or later"
 
-local containsAIMasks = AIMaskData.containsAIMasks
-local withoutComputedAIMaskData = AIMaskData.withoutComputedData
-
-local function presetContainsAIMasks(preset)
-    return containsAIMasks(callPresetMethod(preset, "getSetting"))
-end
-
 -- Photos per write transaction in a preset or copy batch. Lightroom takes
 -- 15-20 s per photo to compute AI masks from scratch, so a chunk is the unit
 -- of progress and of cancel.
@@ -862,59 +855,111 @@ local function resolveDevelopTargets(catalog, ids)
     return targets
 end
 
+local AI_UPDATE_WAIT_SECONDS = 15
+
+local function readAIComponents(catalog, photo)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    if type(settings) ~= "table" then error("Develop settings unavailable") end
+    return AIMaskData.scan(settings)
+end
+
+local function updateAI(photo)
+    if photo:updateAISettings() == false then
+        error("AI update did not complete. Inspect the photo before retrying.")
+    end
+end
+
+local function verifiedAI(catalog, photo, expected)
+    local after = readAIComponents(catalog, photo)
+    if after.count ~= expected then
+        error("AI mask count changed. Inspect the photo before exporting.")
+    end
+    if after.failed then
+        error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+    end
+    return not after.pending
+end
+
+-- All committed photos share one wait budget. Never repeat an SDK write while
+-- waiting for Lightroom to save a digest, even if cancellation has arrived.
+local function verifyAIUpdates(catalog, checking)
+    DevelopSession.waitFor(function()
+        local waiting = {}
+        for _, entry in ipairs(checking) do
+            local ok, verified = LrTasks.pcall(verifiedAI, catalog, entry.photo, entry.aiCount)
+            if ok and not verified then
+                waiting[#waiting + 1] = entry
+            else
+                entry.aiStatus = ok and "verified" or "failed"
+            end
+        end
+        checking = waiting
+        return #waiting == 0
+    end, AI_UPDATE_WAIT_SECONDS)
+    for _, entry in ipairs(checking) do entry.aiStatus = "failed" end
+end
+
 -- applyDevelopSettings has no AI flag and the applyDevelopPreset one reportedly
 -- reopens the modal-dialog lockup, so recompute in a second write transaction
 -- (same-transaction calls do not see the new settings).
-local function recomputeAISettings(catalog, applied, context)
-    local updated = 0
-    local failed = {}
+local function recomputeAISettings(catalog, applied, expected, context)
+    local checking = {}
+    local cancelled, unsupported = false, false
     for start = 1, #applied, DEVELOP_BATCH_CHUNK_SIZE do
-        -- Let a queued cancel run even when the client requested no progress.
         if context and LrTasks.yield then LrTasks.yield() end
-        if context and context:isCanceled() then return updated, failed, true end
+        if context and context:isCanceled() then cancelled = true; break end
         local stop = math.min(start + DEVELOP_BATCH_CHUNK_SIZE - 1, #applied)
-        local cancelled = false
-        catalog:withWriteAccessDo("Update AI Settings", function()
-            -- The write gate itself can take time to open.
-            if context and context:isCanceled() then
-                cancelled = true
-                return
-            end
-            for i = start, stop do
-                local entry = applied[i]
-                local ok = LrTasks.pcall(function() entry.photo:updateAISettings() end)
-                if ok then
-                    updated = updated + 1
+        local ready = {}
+        for i = start, stop do
+            local entry = applied[i]
+            if type(entry.photo.updateAISettings) ~= "function" then
+                unsupported = true
+            else
+                local ok, before = LrTasks.pcall(readAIComponents, catalog, entry.photo)
+                if ok and before.count >= expected then
+                    entry.aiCount = before.count
+                    ready[#ready + 1] = entry
                 else
-                    failed[#failed + 1] = tostring(entry.id)
+                    entry.aiStatus = "failed"
                 end
             end
-        end)
-        if cancelled then return updated, failed, true end
+        end
+        if #ready > 0 then
+            local committed = LrTasks.pcall(CatalogWrite.write, catalog, "Update AI Settings", function()
+                if context and context:isCanceled() then
+                    cancelled = true
+                    return
+                end
+                for _, entry in ipairs(ready) do
+                    entry.aiStatus = LrTasks.pcall(updateAI, entry.photo) and "checking" or "failed"
+                end
+            end)
+            if cancelled then break end
+            for _, entry in ipairs(ready) do
+                if not committed then
+                    entry.aiStatus = "failed"
+                elseif entry.aiStatus == "checking" then
+                    checking[#checking + 1] = entry
+                end
+            end
+        end
         if context then
             context:report(#applied + stop, 2 * #applied,
                 string.format("Update AI Settings: %d of %d", stop, #applied))
-            if context:isCanceled() then return updated, failed, true end
+            if context:isCanceled() then cancelled = true; break end
         end
     end
-    return updated, failed, false
-end
-
-local function aiUpdateMessage(supported, failed)
-    if not supported then
-        return AI_UPDATE_UNSUPPORTED_NOTE
-    end
-    if #failed > 0 then
-        return string.format("AI mask update failed for %d photos", #failed)
-    end
-    return nil
+    verifyAIUpdates(catalog, checking)
+    return cancelled or (context ~= nil and context:isCanceled()), unsupported
 end
 
 -- Runs apply(photo) on every found photo, DEVELOP_BATCH_CHUNK_SIZE photos per
 -- write transaction, then recomputes AI masks the same way. Progress goes out
 -- between transactions, never inside one: a progress frame waits on the
 -- response socket, which would hold the catalog write lock.
-local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, context, apply)
+local function applyDevelopBatch(catalog, actionName, resolved, expectedAI, context, apply)
+    local hasAIMasks = expectedAI > 0
     local found, missing = {}, {}
     for _, entry in ipairs(resolved) do
         if entry.photo then
@@ -954,39 +999,49 @@ local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, cont
         end
     end
     local cancelled = outcome.cancelled or chunkContext.isCanceled()
-    local aiUpdated, aiFailed, aiSupported = 0, {}, true
-    if hasAIMasks and #applied > 0 and not cancelled then
-        aiSupported = type(applied[1].photo.updateAISettings) == "function"
-        if aiSupported then
-            aiUpdated, aiFailed, cancelled = recomputeAISettings(catalog, applied, context)
+    local unsupported = false
+    local verified, failed, failedIds, pending = {}, {}, {}, {}
+    if hasAIMasks then
+        if not cancelled then
+            cancelled, unsupported = recomputeAISettings(catalog, applied, expectedAI, context)
+        end
+        for _, entry in ipairs(applied) do
+            local id = tonumber(entry.photo.localIdentifier)
+            if entry.aiStatus == "verified" then
+                verified[#verified + 1] = id
+            elseif entry.aiStatus == "failed" then
+                failed[#failed + 1] = tostring(entry.id)
+                failedIds[#failedIds + 1] = id
+            else
+                pending[#pending + 1] = id
+            end
         end
     end
-    local message = aiUpdateMessage(aiSupported, aiFailed)
-    local pendingAI
+    local messages = {}
     if cancelled then
-        message = string.format("Cancelled after %d of %d photos were changed. Retry only remaining_ids.",
+        messages[#messages + 1] = string.format("Cancelled after %d of %d photos were changed. Retry only remaining_ids.",
             #applied, #found)
-        if hasAIMasks then
-            pendingAI = {}
-            for i = aiUpdated + #aiFailed + 1, #applied do
-                pendingAI[#pendingAI + 1] = tonumber(applied[i].photo.localIdentifier)
-            end
-            if #pendingAI > 0 then
-                message = message .. " AI masks were not recomputed for pending_ai_ids."
-                    .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
-            end
-            if #aiFailed > 0 then message = message .. " " .. aiUpdateMessage(aiSupported, aiFailed) end
-        end
+    end
+    if unsupported then messages[#messages + 1] = AI_UPDATE_UNSUPPORTED_NOTE .. "." end
+    if #pending > 0 then
+        messages[#messages + 1] = "AI masks were not recomputed for pending_ai_ids."
+            .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
+    end
+    if #failed > 0 then
+        messages[#messages + 1] = string.format("AI mask update failed for %d photos. Check AI Edit Status before retrying.",
+            #failed)
     end
     return {
         applied = applied,
         missing = missing,
         remaining = remaining,
         complete = not cancelled,
-        aiUpdated = aiUpdated,
-        aiFailed = aiFailed,
-        pendingAI = pendingAI,
-        message = message,
+        aiUpdated = #verified,
+        verifiedIds = verified,
+        aiFailed = failed,
+        failedIds = failedIds,
+        pendingAI = pending,
+        message = #messages > 0 and table.concat(messages, " ") or nil,
     }
 end
 
@@ -998,35 +1053,6 @@ local function requireDryRun(args)
     if args.dry_run ~= nil and type(args.dry_run) ~= "boolean" then
         error("dry_run must be a boolean")
     end
-end
-
-local AI_UPDATE_WAIT_SECONDS = 15
-
-local function scanAIComponents(masks, scan, depth)
-    for _, mask in ipairs(type(masks) == "table" and masks or {}) do
-        if type(mask) == "table" and mask.What == AIMaskData.KIND then
-            scan.count = scan.count + 1
-            local digest = mask[AIMaskData.COMPUTATION_MARKER_KEY]
-            if mask.ErrorReason ~= nil and mask.ErrorReason ~= 0 then
-                scan.failed = true
-            elseif type(digest) ~= "string" or digest == "" then
-                scan.pending = true
-            end
-        elseif type(mask) == "table" and mask.What == "Mask/Aggregate" and depth < 8 then
-            scanAIComponents(mask.Masks, scan, depth + 1)
-        end
-    end
-end
-
-local function readAIComponents(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
-    if type(settings) ~= "table" then error("Develop settings unavailable") end
-    local scan = { count = 0, pending = false, failed = false }
-    for _, group in ipairs(settings.MaskGroupBasedCorrections or {}) do
-        scanAIComponents(group.CorrectionMasks, scan, 0)
-    end
-    return scan
 end
 
 -- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
@@ -1049,20 +1075,12 @@ function DevelopHandler.updateAISettings(args, context)
         if not args.dry_run then
             CatalogWrite.write(catalog, "Update AI Settings", function()
                 checkCancellation()
-                if photo:updateAISettings() == false then
-                    error("AI update did not complete. Inspect the photo before retrying.")
-                end
+                updateAI(photo)
             end)
             -- The write has committed: a later cancel must not invite a second update.
-            local after
-            DevelopSession.waitFor(function()
-                after = readAIComponents(catalog, photo)
-                return not after.pending or after.failed or after.count ~= count
-            end, AI_UPDATE_WAIT_SECONDS)
-            if after.count ~= count then
-                error("AI mask count changed. Inspect the photo before exporting.")
-            end
-            if after.failed or after.pending then
+            if not DevelopSession.waitFor(function()
+                return verifiedAI(catalog, photo, count)
+            end, AI_UPDATE_WAIT_SECONDS) then
                 error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
             end
         end
@@ -1105,7 +1123,7 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
         result.unknown_effects = { "SDK-generated values, including GrainSeed", "Preset bookkeeping" }
     end
     local keys = sortedSettingKeys(settings)
-    local normalized = withoutVolatileIds(withoutComputedAIMaskData(settings))
+    local normalized = withoutVolatileIds(AIMaskData.withoutComputedData(settings))
     local detailBytes, missingBytes = 0, 0
     for _, entry in ipairs(resolved) do
         if not entry.photo then
@@ -1123,7 +1141,7 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
             result.targets = result.targets + 1
             local current
             catalog:withReadAccessDo(function() current = entry.photo:getDevelopSettings() end)
-            current = withoutVolatileIds(withoutComputedAIMaskData(current))
+            current = withoutVolatileIds(AIMaskData.withoutComputedData(current))
             local detail = { id = tostring(entry.id), changes = {} }
             local changed = false
             for _, key in ipairs(keys) do
@@ -1181,8 +1199,8 @@ function DevelopHandler.applyDevelopPreset(args, context)
         return previewDevelopSettings(catalog, resolved, normalizedPresetSettings(selectedPreset.preset), true)
     end
 
-    local hasAIMasks = presetContainsAIMasks(selectedPreset.preset)
-    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, hasAIMasks, context, function(photo)
+    local expectedAI = AIMaskData.scan(callPresetMethod(selectedPreset.preset, "getSetting")).count
+    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context, function(photo)
         if selectedPreset.scope == "plugin" then
             photo:applyDevelopPreset(selectedPreset.preset, _PLUGIN)
         else
@@ -1190,7 +1208,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
         end
     end)
     local message = batch.message
-    if not batch.complete and hasAIMasks and #batch.applied > 0 then
+    if expectedAI > 0 and #batch.applied > 0 and message then
         message = message .. " Reapplying the preset to changed photos stacks their masks."
     end
 
@@ -1209,6 +1227,8 @@ function DevelopHandler.applyDevelopPreset(args, context)
         missing = batch.missing,
         remaining_ids = not batch.complete and batch.remaining or nil,
         ai_updated = batch.aiUpdated,
+        ai_updated_ids = batch.verifiedIds,
+        ai_failed_ids = batch.failedIds,
         ai_update_failed = batch.aiFailed,
         pending_ai_ids = batch.pendingAI,
         message = message,
@@ -1248,7 +1268,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 .. " Name the settings to copy with settings to leave masks out.", 0)
         end
     end
-    toApply = withoutComputedAIMaskData(toApply)
+    toApply = AIMaskData.withoutComputedData(toApply)
     if not args.settings then toApply.orientation = nil end
 
     local resolved = resolveDevelopTargets(catalog, args.target_ids)
@@ -1256,7 +1276,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         return previewDevelopSettings(catalog, resolved, toApply)
     end
 
-    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, containsAIMasks(toApply), context,
+    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, AIMaskData.scan(toApply).count, context,
         function(photo)
             photo:applyDevelopSettings(toApply, "Copy Develop Settings")
         end)
@@ -1271,6 +1291,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
         missing = batch.missing,
         remaining_ids = not batch.complete and batch.remaining or nil,
         ai_updated = batch.aiUpdated,
+        ai_updated_ids = batch.verifiedIds,
+        ai_failed_ids = batch.failedIds,
         ai_update_failed = batch.aiFailed,
         pending_ai_ids = batch.pendingAI,
         message = batch.message,
