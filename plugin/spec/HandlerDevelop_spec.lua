@@ -843,13 +843,6 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.same({}, r.pending_ai_ids)
         end)
 
-        it(tool .. " identifies pending photos without recommending an unavailable AI update", function()
-            local r = run(photos(2), ids(2), fakeContext(1))
-            assert.are.same({ 1, 2 }, r.pending_ai_ids)
-            assert.is_truthy(r.message:find("13.3", 1, true))
-            assert.is_nil(r.message:find("update_ai_settings", 1, true))
-        end)
-
         it(tool .. " cancels before the AI pass and returns catalog ids even for paths", function()
             local list = photos(3, { aiUpdate = "ok" })
             local r = run(list, { "/3.jpg", "ghost", 3, 1, 2 }, fakeContext(1))

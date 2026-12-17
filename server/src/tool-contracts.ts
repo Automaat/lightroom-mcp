@@ -1700,7 +1700,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyDevelopPreset",
     description:
-      "Apply an exact Develop preset by preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. Cancel in Lightroom to stop after the current 10-photo write or AI chunk (complete false). Retry only untouched remaining_ids to avoid stacking masks. Use update_ai_settings per pending_ai_ids entry on LrC 13.3+. Client cancellation discards the reply.",
+      "Apply an exact Develop preset by preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. LrC 13.3+ recomputes AI masks per target. Cancel stops between 10-photo chunks of either pass (complete false). Retry only untouched remaining_ids to avoid stacking masks. Call update_ai_settings per pending_ai_ids entry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1730,7 +1730,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.copyDevelopSettings",
     description:
-      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and warnings. Cancel in Lightroom to stop after the current 10-photo write or AI chunk (complete false). Retry only untouched remaining_ids. Use update_ai_settings per pending_ai_ids entry on LrC 13.3+. Client cancellation discards the reply.",
+      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and warnings. Cancel stops between 10-photo chunks of either pass (complete false). Retry only untouched remaining_ids. Call update_ai_settings per pending_ai_ids entry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
