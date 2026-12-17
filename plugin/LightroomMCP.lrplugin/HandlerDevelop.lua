@@ -884,19 +884,27 @@ end
 -- All committed photos share one wait budget. Never repeat an SDK write while
 -- waiting for Lightroom to save a digest, even if cancellation has arrived.
 local function verifyAIUpdates(catalog, checking)
-    DevelopSession.waitFor(function()
+    local deadline = LrDate.currentTime() + AI_UPDATE_WAIT_SECONDS
+    -- One poll per second at most, even if the system clock moves backwards.
+    for pass = 1, AI_UPDATE_WAIT_SECONDS do
         local waiting = {}
         for _, entry in ipairs(checking) do
-            local ok, verified = LrTasks.pcall(verifiedAI, catalog, entry.photo, entry.aiCount)
-            if ok and not verified then
-                waiting[#waiting + 1] = entry
+            if LrDate.currentTime() >= deadline then
+                entry.aiStatus = "failed"
             else
-                entry.aiStatus = ok and "verified" or "failed"
+                local ok, verified = LrTasks.pcall(verifiedAI, catalog, entry.photo, entry.aiCount)
+                if ok and not verified then
+                    waiting[#waiting + 1] = entry
+                else
+                    entry.aiStatus = ok and "verified" or "failed"
+                end
             end
         end
         checking = waiting
-        return #waiting == 0
-    end, AI_UPDATE_WAIT_SECONDS)
+        if #checking == 0 then return end
+        if pass == AI_UPDATE_WAIT_SECONDS or deadline - LrDate.currentTime() < 1 then break end
+        LrTasks.sleep(1)
+    end
     for _, entry in ipairs(checking) do entry.aiStatus = "failed" end
 end
 

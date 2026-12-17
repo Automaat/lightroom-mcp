@@ -308,7 +308,9 @@ Check the three numeric catalog ID lists before export.
 - `ai_updated_ids` lists verified photos. `ai_updated` counts them. Lightroom
   accepted the update, the saved AI component count held steady and every
   component, including those inside aggregates, has a digest and no error.
-  The batch waits up to 15 seconds for missing digests after the AI pass.
+  The batch allows 15 seconds for verification after the AI pass, including
+  read time. Verification checks saved state. It cannot establish when
+  Lightroom generated a digest already present in a user preset.
 - `ai_failed_ids` lists failed writes, rejected updates and photos that
   could not be verified. `ai_update_failed` keeps the original selectors for
   existing clients. Inspect AI Edit Status before retrying an update.

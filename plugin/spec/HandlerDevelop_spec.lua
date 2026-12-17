@@ -870,9 +870,33 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.same({ 1, 2, 3, 4 }, writes)
             assert.are.equal(4, reads[1])
             assert.are.equal(2, reads[3])
-            assert.is_true(reads[2] > 4 and reads[2] < 200)
+            assert.are.equal(16, reads[2])
             assert.are.equal(reads[2], reads[4])
             for i = 1, 4 do assert.are.equal(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
+        it(tool .. " charges slow verification reads against one elapsed deadline", function()
+            local list = photos(4, { aiUpdate = "ok" })
+            local now, reads = 0, 0
+            for _, photo in ipairs(list) do
+                photo.updateAISettings = function(self)
+                    self.getDevelopSettings = function()
+                        reads = reads + 1
+                        now = now + 5
+                        return AI_MASK_SETTINGS
+                    end
+                end
+            end
+            local context = fakeContext()
+            function context:report()
+                import("LrDate").currentTime = function() return now end
+                import("LrTasks").sleep = function(seconds) now = now + seconds end
+            end
+            local r = run(list, ids(4), context)
+            assert.are.same({ 1, 2, 3, 4 }, r.ai_failed_ids)
+            assert.are.same({}, r.pending_ai_ids)
+            assert.are.equal(3, reads)
+            assert.are.equal(15, now)
         end)
 
         it(tool .. " recomputes masks found only in aggregates and rejects nested errors", function()
