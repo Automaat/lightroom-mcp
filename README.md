@@ -332,6 +332,27 @@ remain unpredicted: SDK-generated values such as `GrainSeed` and preset
 bookkeeping. This preview does not predict the complete result of applying a
 preset.
 
+### Checking a Develop edit
+
+`get_photo_preview`, `get_photo_previews` and `get_photo_stats` use Lightroom's
+cached JPEGs by default. Each successful result reports `rendered_by: "cache"`
+and `freshness: "unknown"`. Even after a long wait, a full-sized JPEG or the
+same histogram twice can still reflect an earlier edit. Read back the Develop
+settings to verify the values. Use a new render to judge their visual effect.
+
+- Compare `requested_size` (target long edge in pixels) with `width` and
+  `height`. For a region, those dimensions describe the crop and
+  `source_width` and `source_height` describe the full JPEG. `undersized` is
+  true when the source's long edge falls short, including after size retries.
+  Statistics report the JPEG dimensions before resampling for sharpness.
+- Only `get_photo_preview` accepts `render: "export"`. This renders the
+  settings at export time (`rendered_by: "export"`, `freshness: "at_render"`)
+  and adds a History entry. It requires write access to the active catalog
+  and is refused for photos with AI masks. Cache failures never trigger it.
+- If Lightroom times out or has no usable preview, retry later. When a batch
+  stops early, retry `remaining_ids`. Saving a cached JPEG with `save_to`
+  preserves its unknown freshness.
+
 ### First-pass cull workflow
 
 Use vision as a first-pass reject filter for clear blur, closed eyes, missed
@@ -340,7 +361,7 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
 
 1. Collect photo IDs with `search_photos`. Read existing flags and labels with
    `get_photo_metadata`, and private reasons with `get_ai_metadata`.
-2. Call `get_photo_previews` with at most 20 IDs at a time. The default minimum
+2. Call `get_photo_previews` with at most 20 IDs at a time. The default target
    edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
    8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.
    Inspect errors separately. Retry `remaining_ids` when `complete` is false.

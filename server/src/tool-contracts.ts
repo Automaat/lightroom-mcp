@@ -97,6 +97,9 @@ const MASK_ADJUSTMENT_PROPERTIES = {
   noise: maskAdjustmentSlider(-100, 100, "Noise reduction"),
 };
 
+const cachedPreviewInfo = "Edits can lag for minutes (rendered_by=cache, freshness=unknown). "
+  + "Check requested_size, width/height and undersized.";
+
 const previewSaveTo = (what: string) => ({
   type: "string",
   minLength: 1,
@@ -723,14 +726,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoPreview",
     description:
-      "Lightroom-rendered JPEG with Develop edits (raw supported). region crops the rendered frame after develop crop/rotation: normalized x/y/width/height, origin top-left, x right, y down. width/height/bytes are actual; requested_size is the source request. See size for cost/edge rules.",
+      "Lightroom JPEG (raw supported). " + cachedPreviewInfo
+      + " region crops after Develop crop/rotation (normalized x/y/width/height, top-left origin, x right, y down). width/height/bytes describe output, source_width/source_height the uncropped preview.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
         size: {
-          description: "Minimum longest edge: cull requests 512 (about 900px on the tested raw), detail requests 1024 (about 1800px); numeric 64-2048, default 512. Lightroom returns its smallest cached preview meeting the edge, often larger. Over 3.5 MB or 2000px retries smaller; fails if even 64 is over 3.5 MB or 8000px. cull is for culling (about 650 tokens), detail for inspecting details (about 2.5k tokens): earlier Claude estimates, varying by image/model and repeated each turn in history.",
+          description: "Target long edge 64-2048, default 512. Cache can return larger or smaller. Over 3.5 MB or 2000px retries smaller. Fails if even 64 exceeds 3.5 MB or 8000px. cull requests 512 for culling (~900px, 650 tokens), detail 1024 for details (~1800px, 2.5k tokens). These earlier Claude estimates vary by image/model and repeat each turn in history.",
           oneOf: [
             { type: "number", minimum: 64, maximum: 2048 },
             { type: "string", enum: Object.keys(PREVIEW_SIZES) },
@@ -751,7 +755,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         render: {
           type: "string",
           enum: ["export"],
-          description: "export: render the current settings through an export (about 2 s; rendered_by export) instead of Lightroom's cached preview, which can fail or lag after a Develop change. Lightroom lists the export in the photo's History; refused for photos with AI masks",
+          description: "Request export to render settings at the time of export (about 2 s, rendered_by=export, freshness=at_render). Lightroom lists the export in the photo's History. Refused for photos with AI masks.",
         },
         save_to: previewSaveTo("returns the saved path instead of the image"),
       },
@@ -765,7 +769,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoPreviews",
     description:
-      "Get JPEG thumbnails for 1–20 photos in input order for culling. Maps requested_id/photo_id to 1-based image_index; errors have no image and do not fail the batch. Default size 256; max edge 2000px; total budget 8 MiB. After 20 s returns complete:false and remaining_ids to retry. Catalog unchanged.",
+      "Cull 1–20 ordered JPEG thumbnails. " + cachedPreviewInfo
+      + " Each requested_id gets a photo_id and 1-based image_index or an error. Default 256, max edge 2000px, total 8 MiB. After 20 s retry remaining_ids when complete=false. Catalog unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -774,7 +779,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 20,
           description: "Between 1 and 20 IDs or paths, in image order",
         },
-        size: { type: "number", minimum: 64, maximum: 2048, description: "Minimum longest edge (64–2048, default 256)" },
+        size: { type: "number", minimum: 64, maximum: 2048, description: "Target long edge (64–2048, default 256)" },
         save_to: previewSaveTo("returns saved paths instead of images"),
       },
       required: ["photo_ids"],
@@ -806,7 +811,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoStats",
     description:
-      "Measure current rendered JPEG previews for up to 20 photos; result/error per input ID. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction <=1, highlight_fraction >=254. sharpness: four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews); higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. Catalog unchanged.",
+      "Measure 1–20 JPEG previews, result/error per ID. " + cachedPreviewInfo
+      + " histogram has 64 normalized Rec.709 luma bins (0-255, four levels/bin), mean_luminance same scale, shadow_fraction <=1, highlight_fraction >=254. sharpness is four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews). Higher means sharper. Raw clipping and full-resolution focus remain unknown. Catalog unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

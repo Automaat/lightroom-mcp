@@ -13,7 +13,8 @@ function fixture() {
     }
   }
   const image = jpeg.encode({ width: 32, height: 16, data }, 100).data;
-  return { photo_id: 914, requested_size: 1024, width: 32, height: 16, bytes: image.length,
+  return { photo_id: 914, rendered_by: 'cache', freshness: 'unknown', requested_size: 1024,
+    undersized: true, width: 32, height: 16, bytes: image.length,
     image: { mime_type: 'image/jpeg', data: image.toString('base64') } };
 }
 
@@ -37,7 +38,8 @@ describe('get_photo_preview region', () => {
     const cropped = jpeg.decode(encoded);
     expect([cropped.width, cropped.height]).toEqual([16, 8]);
     expect(JSON.parse(result.content[0].text)).toEqual({
-      photo_id: 914, requested_size: 1024, width: 16, height: 8, bytes: encoded.length,
+      photo_id: 914, rendered_by: 'cache', freshness: 'unknown', requested_size: 1024,
+      undersized: true, source_width: 32, source_height: 16, width: 16, height: 8, bytes: encoded.length,
     });
     for (let i = 0; i < cropped.data.length; i += 4) {
       expect(cropped.data[i]).toBeLessThan(5);
