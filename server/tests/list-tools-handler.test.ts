@@ -62,6 +62,8 @@ const EXPECTED_TOOL_NAMES = [
   'copy_develop_settings',
   'match_photo_style',
   'set_develop_settings',
+  'get_point_colors',
+  'edit_point_colors',
   'get_lens_blur',
   'set_lens_blur',
   'get_develop_range',
@@ -114,8 +116,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 81 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(81);
+  it('contains exactly 83 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(83);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -351,6 +353,8 @@ describe('tool required fields', () => {
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
     ['match_photo_style', ['reference_id', 'target_ids']],
+    ['get_point_colors', ['photo_id']],
+    ['edit_point_colors', ['photo_id', 'action']],
     ['get_lens_blur', ['photo_id']],
     ['set_lens_blur', ['photo_id']],
     ['get_develop_range', ['photo_id', 'names']],

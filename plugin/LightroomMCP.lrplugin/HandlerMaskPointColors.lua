@@ -1,15 +1,15 @@
+local LrApplication = import 'LrApplication'
 local LrDevelopController = import 'LrDevelopController'
 local LrTasks = import 'LrTasks'
 
 local DevelopSession = require 'DevelopSession'
-local Log = require 'Log'
+local RuntimeSupport = require 'RuntimeSupport'
+local ProcessVersionLabel = require 'ProcessVersionLabel'
 local MaskPointColors = require 'MaskPointColors'
 local MaskSelection = require 'MaskSelection'
 
 local MaskPointColorsHandler = {}
 
-local LOCAL_POINT_COLORS = "local_PointColors"
-local FOR_MASKING = true
 local CHANGE_TIMEOUT_SECONDS = 3
 local SELECT_TIMEOUT_SECONDS = 4
 local RESELECT_SECONDS = 1
@@ -20,8 +20,6 @@ local PERSIST_SETTLE_SECONDS = 0.5
 local ACTIONS = { "add", "update", "delete", "clear" }
 local ACTION_LOOKUP = {}
 for _, action in ipairs(ACTIONS) do ACTION_LOOKUP[action] = true end
-
-local EDIT_CONTROLLER_FUNCTIONS = require('RuntimeSupport').pointColor
 
 local function requireSupport(toolName, functionNames)
     MaskSelection.requireControllerFunctions(toolName, functionNames, MaskPointColors.MINIMUM_VERSION_LABEL)
@@ -61,27 +59,39 @@ local function requireRequest(args)
     return request
 end
 
-local function readSwatches()
-    local ok, raw = LrTasks.pcall(LrDevelopController.getValue, LOCAL_POINT_COLORS)
-    if not ok then
-        error(string.format("Lightroom could not read local Point Color swatches (%s); they need %s or later",
-            tostring(raw), MaskPointColors.MINIMUM_VERSION_LABEL), 0)
+local function active(target)
+    return target.catalog:getTargetPhoto() == target.photo
+        and (not target.maskId or MaskSelection.readSelectedMask() == target.maskId)
+end
+
+local function requireActive(target)
+    if not active(target) then error("Another photo or mask became active during Point Color editing", 0) end
+end
+
+local function readSwatches(target)
+    requireActive(target)
+    local key = target.maskId and "local_PointColors" or "PointColors"
+    local ok, raw = LrTasks.pcall(LrDevelopController.getValue, key)
+    if not ok or (raw ~= nil and type(raw) ~= "table") then
+        error(string.format("Lightroom could not read %s (%s); needs %s or later",
+            key, tostring(raw), MaskPointColors.MINIMUM_VERSION_LABEL), 0)
     end
     return MaskPointColors.normalizeList(raw)
 end
 
-local function readSelectedIndex()
-    local ok, index = LrTasks.pcall(LrDevelopController.getSelectedPointColorSwatchIndex, FOR_MASKING)
+local function readSelectedIndex(target)
+    local ok, index = LrTasks.pcall(LrDevelopController.getSelectedPointColorSwatchIndex, target.maskId ~= nil)
     if ok and type(index) == "number" then return index end
     return nil
 end
 
-local function selectSwatchAndWait(index)
+local function selectSwatchAndWait(target, index)
     local sinceSelect = RESELECT_SECONDS
     return DevelopSession.waitFor(function()
-        if readSelectedIndex() == index then return true end
+        requireActive(target)
+        if readSelectedIndex(target) == index then return true end
         if sinceSelect >= RESELECT_SECONDS then
-            LrTasks.pcall(LrDevelopController.selectPointColorSwatch, index, FOR_MASKING)
+            LrTasks.pcall(LrDevelopController.selectPointColorSwatch, index, target.maskId ~= nil)
             sinceSelect = 0
         end
         sinceSelect = sinceSelect + POLL_SECONDS
@@ -89,14 +99,8 @@ local function selectSwatchAndWait(index)
     end, SELECT_TIMEOUT_SECONDS)
 end
 
-local function restoreSelection(previousIndex, count)
-    if previousIndex and previousIndex >= 1 and previousIndex <= count
-        and readSelectedIndex() ~= previousIndex then
-        LrTasks.pcall(LrDevelopController.selectPointColorSwatch, previousIndex, FOR_MASKING)
-    end
-end
-
-local function callController(label, name, ...)
+local function callController(target, label, name, ...)
+    requireActive(target)
     local called, succeeded, message = LrTasks.pcall(LrDevelopController[name], ...)
     if not called then
         error(string.format("Lightroom rejected %s: %s", label, tostring(succeeded)), 0)
@@ -106,9 +110,9 @@ local function callController(label, name, ...)
     end
 end
 
-local function waitForCount(expected)
+local function waitForCount(target, expected)
     return DevelopSession.waitFor(function()
-        return #readSwatches() == expected
+        return #readSwatches(target) == expected
     end, CHANGE_TIMEOUT_SECONDS)
 end
 
@@ -120,192 +124,231 @@ local function listHolds(actual, expected)
     return true
 end
 
-local function confirmPersisted(expected, maskId, what, restoreLost)
-    LrTasks.sleep(PERSIST_SETTLE_SECONDS)
-    local stillSelected = MaskSelection.readSelectedMask() == maskId
-    if not listHolds(readSwatches(), expected) then
-        if restoreLost and stillSelected then
-            if restoreLost() then
-                error("Lightroom did not keep " .. what .. "; the original values were restored", 0)
-            end
-            error("Lightroom did not keep " .. what .. "; the original values could not be restored", 0)
-        end
-        error("Lightroom did not keep " .. what, 0)
-    end
-    if not stillSelected then
-        error("Another mask became selected while writing " .. what .. "; the swatch was not restored", 0)
-    end
-end
-
-local function copyList(swatches)
-    local copied = {}
-    for index, swatch in ipairs(swatches) do copied[index] = MaskPointColors.copySwatch(swatch) end
-    return copied
-end
-
-local function findNewIndex(after, swatch)
-    for index = #after, 1, -1 do
-        if MaskPointColors.sameSource(after[index], swatch) then return index end
-    end
-    return nil
-end
-
-local function addSwatch(request, maskId)
-    local before = readSwatches()
-    if #before >= MaskPointColors.MAX_SWATCHES then
-        error(string.format("Mask %s already holds %d Point Color swatches, the most Lightroom allows",
-            maskId, MaskPointColors.MAX_SWATCHES))
-    end
-    local previousIndex = readSelectedIndex()
-    callController("the new Point Color swatch", "addPointColorSwatch", request.swatch, FOR_MASKING)
-    if not waitForCount(#before + 1) then
-        local existing = findNewIndex(before, request.swatch)
-        if existing then
-            error(string.format("Mask %s already has a swatch with that source color at index %d; nothing was added",
-                maskId, existing), 0)
-        end
-        error("Lightroom did not add the Point Color swatch to mask " .. maskId, 0)
-    end
-
-    local after = readSwatches()
-    local index = findNewIndex(after, request.swatch)
-    if index == nil or not MaskPointColors.holds(after[index], request.swatch) then
-        if index then
-            LrTasks.pcall(LrDevelopController.deletePointColorSwatch, false, index, FOR_MASKING)
-        end
-        error("Lightroom did not keep the Point Color swatch values; the new swatch was removed", 0)
-    end
-
-    local expected = copyList(before)
-    table.insert(expected, index, MaskPointColors.copySwatch(after[index]))
-    confirmPersisted(expected, maskId, "the new Point Color swatch")
-    restoreSelection(previousIndex, #before)
-    return { index = index, changed = true }
-end
-
-local function restoreSwatch(index, original, count)
-    if #readSwatches() ~= count or readSelectedIndex() ~= index then return false end
-    local called, succeeded = LrTasks.pcall(LrDevelopController.updateSelectedPointColorSwatch,
-        MaskPointColors.copySwatch(original), FOR_MASKING)
-    if not called or succeeded ~= true then return false end
+local function saved(target, expected)
+    if target.maskId then return true end
+    -- The controller can echo an update that disappears when leaving Develop.
+    requireActive(target)
+    LrDevelopController.stopTracking(false)
     return DevelopSession.waitFor(function()
-        local now = readSwatches()
-        return #now == count and MaskPointColors.holds(now[index], original)
+        requireActive(target)
+        local stored = target.photo:getDevelopSettings().PointColors
+        return listHolds(MaskPointColors.normalizeList(stored), expected)
     end, CHANGE_TIMEOUT_SECONDS)
 end
 
-local function updateSwatch(request, maskId)
-    local before = readSwatches()
-    local index = request.index
-    if index > #before then
-        error(string.format("No swatch at index %d on mask %s (the mask has %d)", index, maskId, #before))
+local function confirmPersisted(target, expected, what, rollback)
+    local committed = saved(target, expected)
+    LrTasks.sleep(PERSIST_SETTLE_SECONDS)
+    local actual = readSwatches(target)
+    if committed and listHolds(actual, expected) then return actual end
+    local message = "Lightroom did not keep " .. what
+    if rollback then message = message .. "; " .. rollback(actual) end
+    error(message, 0)
+end
+
+local function rejectDuplicate(target, swatch, skip)
+    for index, existing in ipairs(target.before) do
+        if index ~= skip and MaskPointColors.sameSource(existing, swatch) then
+            error(string.format("%s already has a swatch with that source color at index %d", target.label, index), 0)
+        end
     end
-    local previousIndex = readSelectedIndex()
-    if not selectSwatchAndWait(index) then
-        error(string.format("Could not select Point Color swatch %d on mask %s", index, maskId), 0)
+end
+
+local function without(list, index)
+    local result = {}
+    for i, item in ipairs(list) do
+        if i ~= index then table.insert(result, item) end
+    end
+    return result
+end
+
+local function addSwatch(target, request)
+    local before = target.before
+    if #before >= MaskPointColors.MAX_SWATCHES then
+        error(string.format("%s already holds %d Point Color swatches, the most Lightroom allows",
+            target.label, MaskPointColors.MAX_SWATCHES))
+    end
+    rejectDuplicate(target, request.swatch)
+    callController(target, "the new Point Color swatch", "addPointColorSwatch", request.swatch, target.maskId ~= nil)
+    if not waitForCount(target, #before + 1) then
+        error("Lightroom did not add the Point Color swatch to " .. target.label, 0)
     end
 
+    local after = readSwatches(target)
+    local index
+    for i, item in ipairs(after) do
+        if MaskPointColors.sameSource(item, request.swatch) and listHolds(without(after, i), before) then
+            index = i
+            break
+        end
+    end
+    if not index then error("Could not identify the new Point Color swatch safely", 0) end
+
+    local function removeAdded(actual)
+        if active(target) and actual[index] and MaskPointColors.sameSource(actual[index], request.swatch)
+            and listHolds(without(actual, index), before) then
+            local ok, removed = LrTasks.pcall(LrDevelopController.deletePointColorSwatch, false, index, target.maskId ~= nil)
+            if ok and removed and saved(target, before) and DevelopSession.waitFor(function()
+                return listHolds(readSwatches(target), before)
+            end, CHANGE_TIMEOUT_SECONDS) then return "the new swatch was removed" end
+        end
+        return "the new swatch could not be removed safely"
+    end
+    if not MaskPointColors.holds(after[index], request.swatch) then
+        error("Lightroom did not keep the Point Color swatch values; " .. removeAdded(after), 0)
+    end
+    local kept = confirmPersisted(target, after, "the new Point Color swatch", removeAdded)
+    return { index = index, changed = true, swatches = kept }
+end
+
+local function updateSwatch(target, request)
+    local before, index = target.before, request.index
     local original = before[index]
     local merged = MaskPointColors.merge(original, request.swatch)
+    rejectDuplicate(target, merged, index)
     if MaskPointColors.holds(original, merged) then
-        restoreSelection(previousIndex, #before)
-        return { index = index, changed = false }
+        return { index = index, changed = false, swatches = before }
+    end
+    if not selectSwatchAndWait(target, index) then
+        error(string.format("Could not select Point Color swatch %d on %s", index, target.label), 0)
     end
 
-    local kept = false
-    for _ = 1, UPDATE_ATTEMPTS do
-        callController("the Point Color swatch update", "updateSelectedPointColorSwatch",
-            MaskPointColors.copySwatch(merged), FOR_MASKING)
-        kept = DevelopSession.waitFor(function()
-            local now = readSwatches()
-            return #now == #before and MaskPointColors.holds(now[index], merged)
-        end, CHANGE_TIMEOUT_SECONDS)
-        if kept then break end
+    local expected = without(before, index)
+    table.insert(expected, index, merged)
+    local function safeToWrite(actual)
+        return active(target) and readSelectedIndex(target) == index
+            and actual[index] and listHolds(without(actual, index), without(before, index))
+            and (MaskPointColors.sameSource(actual[index], original) or MaskPointColors.sameSource(actual[index], merged))
     end
-    if not kept then
-        local restored = restoreSwatch(index, original, #before)
-        error(string.format("Lightroom did not keep the update of swatch %d; the original values %s", index,
-            restored and "were restored" or "could not be restored"), 0)
+    local function rollback(actual)
+        if safeToWrite(actual) then
+            local ok, restored = LrTasks.pcall(LrDevelopController.updateSelectedPointColorSwatch,
+                MaskPointColors.copySwatch(original), target.maskId ~= nil)
+            if ok and restored and saved(target, before) and DevelopSession.waitFor(function()
+                return listHolds(readSwatches(target), before)
+            end, CHANGE_TIMEOUT_SECONDS) then return "the original values were restored" end
+        end
+        return "the original values could not be restored"
     end
 
-    local expected = copyList(before)
-    expected[index] = merged
-    confirmPersisted(expected, maskId, string.format("the update of swatch %d", index), function()
-        return restoreSwatch(index, original, #before)
-    end)
-    restoreSelection(previousIndex, #before)
-    return { index = index, changed = true }
+    local what = string.format("the update of swatch %d", index)
+    for attempt = 1, UPDATE_ATTEMPTS do
+        local actual = readSwatches(target)
+        if not safeToWrite(actual) or (attempt == 1 and not listHolds(actual, before)) then
+            error("Point Color selection or swatches changed before " .. what, 0)
+        end
+        callController(target, "the Point Color swatch update", "updateSelectedPointColorSwatch",
+            MaskPointColors.copySwatch(merged), target.maskId ~= nil)
+        if DevelopSession.waitFor(function()
+            return listHolds(readSwatches(target), expected)
+        end, CHANGE_TIMEOUT_SECONDS) then
+            return { index = index, changed = true, swatches = confirmPersisted(target, expected, what, rollback) }
+        end
+    end
+    error("Lightroom did not keep " .. what .. "; " .. rollback(readSwatches(target)), 0)
 end
 
-local function deleteSwatch(request, maskId)
-    local before = readSwatches()
-    local index = request.index
-    if index > #before then
-        error(string.format("No swatch at index %d on mask %s (the mask has %d)", index, maskId, #before))
+local function deleteSwatches(target, request)
+    local before, index = target.before, request.index
+    if #before == 0 then return { changed = false, swatches = before } end
+    local clear = request.action == "clear"
+    local expected = clear and {} or without(before, index)
+    callController(target, "the Point Color swatch deletion", "deletePointColorSwatch", clear, index or 1,
+        target.maskId ~= nil)
+    if not waitForCount(target, #expected) then
+        local action = clear and "clear the Point Color swatches" or ("delete swatch " .. index)
+        error("Lightroom did not " .. action .. " of " .. target.label, 0)
     end
-    local previousIndex = readSelectedIndex()
-    callController("the Point Color swatch deletion", "deletePointColorSwatch", false, index, FOR_MASKING)
-    if not waitForCount(#before - 1) then
-        error(string.format("Lightroom did not delete swatch %d of mask %s", index, maskId), 0)
-    end
-
-    local expected = copyList(before)
-    table.remove(expected, index)
-    confirmPersisted(expected, maskId, string.format("the deletion of swatch %d", index))
-    local newPrevious = previousIndex
-    if previousIndex and previousIndex > index then newPrevious = previousIndex - 1 end
-    restoreSelection(newPrevious, #expected)
-    return { index = index, changed = true }
+    local kept = confirmPersisted(target, expected, "the Point Color deletion")
+    return { index = index, changed = true, swatches = kept }
 end
 
-local function clearSwatches(_, maskId)
-    local before = readSwatches()
-    if #before == 0 then return { changed = false } end
-    callController("clearing the Point Color swatches", "deletePointColorSwatch", true, 1, FOR_MASKING)
-    if not waitForCount(0) then
-        error("Lightroom did not clear the Point Color swatches of mask " .. maskId, 0)
-    end
-    confirmPersisted({}, maskId, "the cleared Point Color swatches")
-    return { changed = true }
-end
+local EDIT = { add = addSwatch, update = updateSwatch, delete = deleteSwatches, clear = deleteSwatches }
 
-local EDIT = {
-    add = addSwatch,
-    update = updateSwatch,
-    delete = deleteSwatch,
-    clear = clearSwatches,
-}
+local function edit(target, request)
+    target.before = readSwatches(target)
+    local count = #target.before
+    if request.index and request.index > count then
+        error(string.format("No swatch at index %d on %s (the %s has %d)", request.index, target.label,
+            target.maskId and "mask" or "photo", count))
+    end
+    local previous = readSelectedIndex(target)
+    local ok, result = LrTasks.pcall(EDIT[request.action], target, request)
+    if previous and target.before[previous] and active(target) then
+        -- An insertion or deletion can move the selected swatch.
+        LrTasks.pcall(function()
+            local current = readSwatches(target)
+            local wanted = target.before[previous]
+            if ok and request.action == "update" and previous == request.index then wanted = result.swatches[previous] end
+            for i, swatch in ipairs(current) do
+                if MaskPointColors.sameSource(swatch, wanted) then
+                    selectSwatchAndWait(target, i)
+                    break
+                end
+            end
+        end)
+    end
+    if not ok then error(result, 0) end
+    result.success = true
+    result.photo_id = target.photoId
+    result.mask_id = target.maskId
+    result.action = request.action
+    result.swatches = MaskPointColors.indexed(result.swatches)
+    return result
+end
 
 function MaskPointColorsHandler.editMaskPointColors(args)
     local photoId, maskId = MaskSelection.requireTarget(args)
     local request = requireRequest(args)
-    requireSupport("edit_mask_point_colors", EDIT_CONTROLLER_FUNCTIONS)
+    requireSupport("edit_mask_point_colors", RuntimeSupport.pointColor)
     local catalog, photo = MaskSelection.resolvePhotoForWrite(photoId)
-
-    local outcome = DevelopSession.withPhoto("edit_mask_point_colors", catalog, photo, function()
+    return DevelopSession.withPhoto("edit_mask_point_colors", catalog, photo, function()
         return MaskSelection.withMaskSelected(photoId, maskId, function()
-            local result = EDIT[request.action](request, maskId)
-            result.swatches = MaskPointColors.indexed(readSwatches())
-            return result
+            return edit({ catalog = catalog, photo = photo, photoId = photoId, maskId = maskId,
+                label = "mask " .. maskId }, request)
         end)
     end)
-
-    Log.info(string.format("Point Color %s on mask %s of photo %s: %d swatches now",
-        request.action, maskId, photoId, #outcome.swatches))
-
-    return {
-        success = true,
-        photo_id = photoId,
-        mask_id = maskId,
-        action = request.action,
-        index = outcome.index,
-        changed = outcome.changed,
-        swatches = outcome.swatches,
-    }
 end
 
-function MaskPointColorsHandler.readSelected()
-    return { swatches = MaskPointColors.indexed(readSwatches()) }
+function MaskPointColorsHandler.readSelected(_, maskId)
+    local catalog = LrApplication.activeCatalog()
+    local selected = { catalog = catalog, photo = catalog:getTargetPhoto(), maskId = maskId }
+    return { swatches = MaskPointColors.indexed(readSwatches(selected)) }
+end
+
+local function global(args, request)
+    local name = request and "edit_point_colors" or "get_point_colors"
+    local photoId = MaskSelection.requirePhotoId(args.photo_id)
+    local version = LrApplication.versionTable and LrApplication.versionTable() or {}
+    local support = RuntimeSupport.globalPointColor(version, LrDevelopController)
+    if not support.available then
+        local detail = support.call and (": missing " .. support.call) or ""
+        error(name .. " needs " .. MaskPointColors.MINIMUM_VERSION_LABEL .. " or later" .. detail)
+    end
+    local resolve = request and MaskSelection.resolvePhotoForWrite or MaskSelection.resolvePhoto
+    local catalog, photo = resolve(photoId)
+    local settings
+    catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
+    local stored = tonumber(settings and settings.ProcessVersion)
+    -- Avoid materializing defaults on legacy photos by opening Develop.
+    if stored == 5 or stored == 5.7 then error("Point Color needs Process Version 3 or later") end
+    return DevelopSession.withPhoto(name, catalog, photo, function()
+        local process = ProcessVersionLabel.canonical(LrDevelopController.getProcessVersion())
+        if not process or process == "Version 1" or process == "Version 2" then
+            error("Point Color needs Process Version 3 or later")
+        end
+        local target = { catalog = catalog, photo = photo, photoId = photoId, label = "photo " .. photoId }
+        if request then return edit(target, request) end
+        return { success = true, photo_id = photoId, swatches = MaskPointColors.indexed(readSwatches(target)) }
+    end)
+end
+
+function MaskPointColorsHandler.getPointColors(args)
+    return global(args)
+end
+
+function MaskPointColorsHandler.editPointColors(args)
+    return global(args, requireRequest(args))
 end
 
 return MaskPointColorsHandler

@@ -228,6 +228,14 @@
       "description": "Set Develop settings on one photo, or per-photo settings on up to 100 photos."
     },
     {
+      "name": "get_point_colors",
+      "description": "Read the global Point Color swatches of a photo."
+    },
+    {
+      "name": "edit_point_colors",
+      "description": "Add, update, delete or clear global Point Color swatches."
+    },
+    {
       "name": "get_lens_blur",
       "description": "Read Lens Blur state and controls on one photo (Lightroom Classic 13.3+)."
     },

@@ -28,14 +28,20 @@ local function setup(overrides)
     local selectedSwatch = {}
     local controllerCalls = { add = 0, update = 0, delete = 0, select = {} }
 
+    local function selection(ctx)
+        if overrides.global then return "global" end
+        return ctx.selectedMaskOf[ctx.active]
+    end
+
     local function swatchesOf(ctx)
+        if overrides.global then return ctx.global end
         local values = ctx.requireMask()
         values.local_PointColors = values.local_PointColors or {}
         return values.local_PointColors
     end
 
     local function requireMasking(forMasking)
-        if forMasking ~= true then error("isForMasking must be true") end
+        assert.are.equal(not overrides.global, forMasking)
     end
 
     local opts = {
@@ -55,17 +61,30 @@ local function setup(overrides)
         modules = { "HandlerMaskPointColors", "MaskPointColors", "MaskSelection", "DevelopSession" },
         handler = "HandlerMaskPointColors",
         extend = function(controller, ctx)
+            if overrides.global then
+                ctx.global = { swatch(1), swatch(2) }
+                ctx.photos[1].getDevelopSettings = function()
+                    return { PointColors = ctx.saved or ctx.global }
+                end
+                selectedSwatch.global = 2
+                controller.getProcessVersion = function() return overrides.process or "Version 6" end
+                controller.getValue = function(key)
+                    assert.are.equal("PointColors", key)
+                    return fake.deepCopy(ctx.global)
+                end
+                controller.getSelectedMask = nil
+            end
             ctx.controllerCalls = controllerCalls
             ctx.selectedSwatch = selectedSwatch
             controller.getSelectedPointColorSwatchIndex = function(forMasking)
                 requireMasking(forMasking)
-                return selectedSwatch[ctx.selectedMaskOf[ctx.active]] or 0
+                return selectedSwatch[selection(ctx)] or 0
             end
             controller.selectPointColorSwatch = function(index, forMasking)
                 requireMasking(forMasking)
                 controllerCalls.select[#controllerCalls.select + 1] = index
                 if index <= #swatchesOf(ctx) then
-                    selectedSwatch[ctx.selectedMaskOf[ctx.active]] = index
+                    selectedSwatch[selection(ctx)] = index
                 end
             end
             controller.addPointColorSwatch = function(wanted, forMasking)
@@ -77,7 +96,7 @@ local function setup(overrides)
                 for index, existing in ipairs(list) do
                     if existing.SrcHue == wanted.SrcHue and existing.SrcSat == wanted.SrcSat
                         and existing.SrcLum == wanted.SrcLum then
-                        selectedSwatch[ctx.selectedMaskOf[ctx.active]] = index
+                        selectedSwatch[selection(ctx)] = index
                         return true
                     end
                 end
@@ -85,7 +104,7 @@ local function setup(overrides)
                 local added = swatch(wanted.SrcHue, fake.deepCopy(wanted))
                 if overrides.alterAdd then added.HueShift = overrides.alterAdd end
                 list[#list + 1] = added
-                selectedSwatch[ctx.selectedMaskOf[ctx.active]] = #list
+                selectedSwatch[selection(ctx)] = #list
                 return true
             end
             controller.updateSelectedPointColorSwatch = function(updated, forMasking)
@@ -93,7 +112,7 @@ local function setup(overrides)
                 controllerCalls.update = controllerCalls.update + 1
                 if overrides.refuseUpdate then return false, overrides.refuseUpdate end
                 if overrides.ignoreUpdate then return true end
-                local index = selectedSwatch[ctx.selectedMaskOf[ctx.active]]
+                local index = selectedSwatch[selection(ctx)]
                 swatchesOf(ctx)[index] = fake.deepCopy(updated)
                 return true
             end
@@ -573,4 +592,114 @@ describe("HandlerMaskPointColors version gate", function()
         assert.are.same({}, ctx.calls.modules)
     end)
 
+end)
+
+describe("global Point Color", function()
+    it("reads and edits global swatches without using masking or disturbing local values", function()
+        local ctx = setup({ global = true, process = "版本 3" })
+        local localBefore = fake.deepCopy(listOf(ctx, 1, "mask-b"))
+        local edit = ctx.Handler.editPointColors
+        local get = ctx.Handler.getPointColors
+        assert.are.equal(2, get({ photo_id = 1 }).swatches[2].index)
+        local added = edit({ photo_id = 1, action = "add", swatch = swatch(3) })
+        assert.are.equal(3, added.index)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+        local changed = edit({ photo_id = 1, action = "update", index = 1, swatch = { HueShift = 0.6 } })
+        assert.are.equal(0.6, changed.swatches[1].HueShift)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+        assert.are.same(changed.swatches, get({ photo_id = 1 }).swatches)
+        local deleted = edit({ photo_id = 1, action = "delete", index = 1 })
+        assert.are.equal(2, deleted.swatches[1].SrcHue)
+        assert.are.equal(1, ctx.selectedSwatch.global)
+        assert.are.same({}, edit({ photo_id = 1, action = "clear" }).swatches)
+        assert.is_false(edit({ photo_id = 1, action = "clear" }).changed)
+        assert.are.same({}, get({ photo_id = 1 }).swatches)
+        assert.are.same(localBefore, listOf(ctx, 1, "mask-b"))
+        assert.are.equal(0, ctx.calls.goToMasking)
+    end)
+
+    it("rejects duplicate additions and patches before changing the selection", function()
+        local ctx = setup({ global = true })
+        for _, args in ipairs({
+            { photo_id = 1, action = "add", swatch = swatch(1) },
+            { photo_id = 1, action = "update", index = 1, swatch = { SrcHue = 2 } },
+        }) do
+            local message = errorOf(function() ctx.Handler.editPointColors(args) end)
+            assert.matches("already has a swatch", message)
+        end
+        assert.are.equal(0, ctx.controllerCalls.add + ctx.controllerCalls.update + ctx.controllerCalls.delete)
+        assert.are.same({}, ctx.controllerCalls.select)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("removes a mismatched addition and restores the previous selection", function()
+        local ctx = setup({ global = true, alterAdd = 0.9 })
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "add", swatch = swatch(4) })
+        end)
+        assert.matches("new swatch was removed", message)
+        assert.are.same({ swatch(1), swatch(2) }, ctx.global)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("rolls back a dropped update and restores selection on error", function()
+        local ctx = setup({ global = true, onSleep = function(world)
+            if world.controllerCalls.update == 1 then world.global[1].HueShift = -0.5 end
+        end })
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "update", index = 1, swatch = { HueShift = 0.5 } })
+        end)
+        assert.matches("original values were restored", message)
+        assert.are.same({ swatch(1), swatch(2) }, ctx.global)
+        assert.are.equal(2, ctx.selectedSwatch.global)
+    end)
+
+    it("refuses a controller-only change that never reached the saved photo", function()
+        local ctx = setup({ global = true })
+        ctx.saved = fake.deepCopy(ctx.global)
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "update", index = 1, swatch = { HueShift = 0.6 } })
+        end)
+        assert.matches("original values were restored", message)
+        assert.are.same(ctx.saved, ctx.global)
+        assert.are.same({ false, false }, ctx.calls.stopTracking)
+    end)
+
+    it("does not retry or restore on another photo", function()
+        local ctx = setup({ global = true, onSleep = function(world)
+            if world.controllerCalls.update > 0 then world.active = world.photos[2] end
+        end })
+        local message = errorOf(function()
+            ctx.Handler.editPointColors({ photo_id = 1, action = "update", index = 1, swatch = { HueShift = 0.5 } })
+        end)
+        assert.matches("Another photo", message)
+        assert.are.equal(1, ctx.controllerCalls.update)
+        assert.are.same({ 1 }, ctx.controllerCalls.select)
+    end)
+
+    for _, opts in ipairs({
+        { version = { major = 13, minor = 1 } },
+        { version = false },
+        { extend = function(controller) controller.addPointColorSwatch = nil end },
+        { extend = function(controller) controller.getProcessVersion = nil end },
+        { process = "Version 1" }, { process = "Version 2" }, { process = "unknown" },
+    }) do
+        it("refuses unsupported " .. (opts.process or "SDK") .. " without editing", function()
+            opts.global = true
+            local ctx = setup(opts)
+            local reason = opts.process and "Process Version 3" or "Lightroom Classic 13.2"
+            local message = errorOf(function() ctx.Handler.editPointColors({ photo_id = 1, action = "clear" }) end)
+            assert.matches(reason, message)
+            assert.matches(reason, errorOf(function() ctx.Handler.getPointColors({ photo_id = 1 }) end))
+            assert.are.equal(0, ctx.controllerCalls.delete)
+        end)
+    end
+
+    it("rejects a legacy stored process before opening Develop", function()
+        local ctx = setup({ global = true })
+        ctx.photos[1].getDevelopSettings = function() return { ProcessVersion = "5.7" } end
+        local message = errorOf(function() ctx.Handler.editPointColors({ photo_id = 1, action = "clear" }) end)
+        assert.matches("Process Version 3", message)
+        assert.are.same({}, ctx.calls.modules)
+    end)
 end)
