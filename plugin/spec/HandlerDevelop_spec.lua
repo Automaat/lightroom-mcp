@@ -834,6 +834,72 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.equal(24, context.reports[1].total)
             assert.are.same({ "/12.jpg", "11" }, r.remaining_ids)
             assert.are.equal(0, r.ai_updated)
+            assert.are.same({ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, r.pending_ai_ids)
+        end)
+
+        it(tool .. " leaves all targets untouched on early cancellation", function()
+            local r = run(photos(2, { aiUpdate = "ok" }), ids(2), fakeContext(0))
+            assert.are.same({ "1", "2" }, r.remaining_ids)
+            assert.are.same({}, r.pending_ai_ids)
+        end)
+
+        it(tool .. " cancels before the AI pass and returns catalog ids even for paths", function()
+            local list = photos(3, { aiUpdate = "ok" })
+            local r = run(list, { "/3.jpg", "ghost", 3, 1, 2 }, fakeContext(1))
+
+            assert.is_false(r.complete)
+            assert.are.same({}, r.remaining_ids)
+            assert.are.same({ 3, 1, 2 }, r.pending_ai_ids)
+            assert.are.same({ "ghost" }, r.missing)
+            assert.is_nil(list[3]:getRawMetadata("__aiUpdateCalls"))
+        end)
+
+        it(tool .. " finishes the active AI chunk on cancel and keeps failed attempts separate", function()
+            local list = photos(12, { aiUpdate = "ok" })
+            local context = fakeContext()
+            local cancelled = false
+            function context:isCanceled() return cancelled end
+            list[2].updateAISettings = function()
+                cancelled = true
+                error("AI update failed")
+            end
+            local r = run(list, ids(12), context)
+
+            assert.is_false(r.success)
+            assert.is_false(r.complete)
+            assert.are.equal(12, r.applied or r.copied)
+            assert.are.equal(9, r.ai_updated)
+            assert.are.same({ "2" }, r.ai_update_failed)
+            assert.are.same({ 11, 12 }, r.pending_ai_ids)
+            assert.are.same({}, r.remaining_ids)
+            assert.are.equal(1, list[10]:getRawMetadata("__aiUpdateCalls"))
+            assert.is_nil(list[11]:getRawMetadata("__aiUpdateCalls"))
+        end)
+
+        it(tool .. " honors cancellation in the first AI progress report", function()
+            local list = photos(12, { aiUpdate = "ok" })
+            local context = fakeContext(3)
+            local targets = ids(12)
+            targets[11] = "/11.jpg"
+            local r = run(list, targets, context)
+
+            assert.is_false(r.complete)
+            assert.are.equal(10, r.ai_updated)
+            assert.are.same({ 11, 12 }, r.pending_ai_ids)
+            assert.are.same({}, r.remaining_ids)
+            assert.are.equal(3, #context.reports)
+            assert.are.equal(22, context.reports[3].progress)
+            assert.is_false(context.reportedInsideWrite)
+            assert.is_nil(list[12]:getRawMetadata("__aiUpdateCalls"))
+            assert.is_truthy(r.message:find("update_ai_settings", 1, true))
+        end)
+
+        it(tool .. " offers no retries for a cancel on the final AI report", function()
+            local r = run(photos(12, { aiUpdate = "ok" }), ids(12), fakeContext(4))
+            assert.is_false(r.complete)
+            assert.are.equal(12, r.ai_updated)
+            assert.are.same({}, r.pending_ai_ids)
+            assert.are.same({}, r.remaining_ids)
         end)
     end
 

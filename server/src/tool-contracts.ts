@@ -1700,7 +1700,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyDevelopPreset",
     description:
-      "Apply an exact Develop preset; provide preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. AI masks recompute per target on LrC 13.3+; earlier versions or non-AI presets apply normally. Cancel stops between 10-photo writes and skips AI recompute (complete false, remaining_ids); reapplying stacks masks.",
+      "Apply an exact Develop preset by preset_uuid or preset_name. Returns success, applied, resolved preset identity, missing IDs, ai_updated and ai_update_failed. LrC 13.3+ recomputes AI masks per target. Cancel stops between 10-photo chunks of either pass (complete false). Retry only untouched remaining_ids to avoid stacking masks. Call update_ai_settings per pending_ai_ids entry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1730,7 +1730,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.copyDevelopSettings",
     description:
-      "Copy Develop settings; omitted settings includes AI masks. LrC 13.3+ recomputes each AI mask per target; earlier versions and non-AI copies behave normally. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and AI/cancel warning message. Cancel stops between 10-photo writes and skips AI recompute (complete false, remaining_ids).",
+      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns success, copied, missing IDs, ai_updated count, ai_update_failed IDs and warnings. Cancel stops between 10-photo chunks of either pass (complete false). Retry only untouched remaining_ids. Call update_ai_settings per pending_ai_ids entry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
