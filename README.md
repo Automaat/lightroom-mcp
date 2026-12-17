@@ -298,15 +298,30 @@ selectors retain their original input positions, including repeated misses.
 
 `apply_develop_preset` and `copy_develop_settings` write settings, then
 recompute AI masks. Both passes report progress between transactions of up
-to 10 photos. Cancellation finishes the current transaction and returns
-`complete: false`. Use the two lists separately to resume safely.
+to 10 photos. On a write, `success` and `complete` retain their existing
+meaning. Both are true when the batch finishes without cancellation, even
+with missing photos or AI failures. Cancellation finishes the current
+transaction and sets both flags to false.
 
-- Retry the original operation only for `remaining_ids`. These photos are
-  untouched. Reapplying a preset to changed photos stacks their masks.
-- For each numeric catalog ID in `pending_ai_ids`, call `update_ai_settings`
-  with that `photo_id` (LrC 13.3+). These photos already have the settings
-  but the AI pass hasn't reached them. Inspect `ai_update_failed` separately
-  for updates that ran and failed. Skip empty lists.
+Check the three numeric catalog ID lists before export.
+
+- `ai_updated_ids` lists verified photos. `ai_updated` counts them. Lightroom
+  accepted the update, the saved AI component count held steady and every
+  component, including those inside aggregates, has a digest and no error.
+  The batch allows 15 seconds for verification after the AI pass, including
+  read time. Verification checks saved state. It cannot establish when
+  Lightroom generated a digest already present in a user preset.
+- `ai_failed_ids` lists failed writes, rejected updates and photos that
+  could not be verified. `ai_update_failed` keeps the original selectors for
+  existing clients. Inspect AI Edit Status before retrying an update.
+- `pending_ai_ids` lists changed photos skipped due to cancellation or an
+  unavailable SDK method. Call `update_ai_settings` once per `photo_id`
+  in Lightroom Classic 13.3 or later.
+
+Retry the original operation only for untouched `remaining_ids`. Reapplying
+a preset stacks masks. For example, with `ai_updated_ids: [4]`,
+`ai_failed_ids: [5]` and `pending_ai_ids: [6]`, leave photo 4 alone,
+inspect photo 5 and call `update_ai_settings` with `{"photo_id":6}`.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
