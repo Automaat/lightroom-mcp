@@ -69,7 +69,8 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
   it.each(['flag', 'env', 'bundle'])('gates discovery and forwarding via %s', async source => {
     // Stand-ins exercise groups that still lack a reader or writer.
     const reads = group === 'workflow' ? ['list_metadata_presets', 'get_smart_collection_rules'] : ['list_masks'];
-    const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews', 'apply_metadata_preset', 'set_smart_collection_rules'] : ['create_mask'];
+    const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews', 'apply_metadata_preset',
+      'set_smart_collection_rules', 'rename_collection', 'move_collection'] : ['create_mask'];
     for (const name of group === 'workflow' ? [] : [...reads, ...writes]) {
       jest.replaceProperty(TOOL_CONTRACTS.find(tool => tool.name === name)!, 'toolset', group);
     }

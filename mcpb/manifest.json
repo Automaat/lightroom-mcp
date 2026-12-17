@@ -136,6 +136,14 @@
       "description": "Replace supported smart collection rules."
     },
     {
+      "name": "rename_collection",
+      "description": "Rename a regular or smart collection in place."
+    },
+    {
+      "name": "move_collection",
+      "description": "Move a collection to an existing set or the top level."
+    },
+    {
       "name": "create_collection",
       "description": "Create a new collection."
     },

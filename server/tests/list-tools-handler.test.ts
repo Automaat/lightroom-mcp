@@ -40,6 +40,8 @@ const EXPECTED_TOOL_NAMES = [
   'create_smart_collection',
   'get_smart_collection_rules',
   'set_smart_collection_rules',
+  'rename_collection',
+  'move_collection',
   'add_to_collection',
   'get_collection_photos',
   'remove_from_collection',
@@ -122,8 +124,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 89 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(89);
+  it('contains exactly 91 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(91);
   });
 
   it('replaces the separate rating and flag tools', () => {

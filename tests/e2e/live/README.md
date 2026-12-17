@@ -12,6 +12,8 @@ For `import-presets.mjs` (Lightroom Classic 12.5+), also copy [the exposure pres
 
 Run `node tests/e2e/live/smart-collection-rules.mjs` on isolated ports in the marked throwaway catalog. It creates temporary collections, rejects regular and ambiguous targets, round-trips filters, switches membership from `wide_plain` to `ramp256` and removes the collections and their sets.
 
+Run `node tests/e2e/live/collection-changes.mjs` on isolated ports in the marked throwaway catalog. It renames and moves temporary regular and smart collections, checks paths, members and saved rules, and tests ambiguous names, missing parents and collisions. It removes the temporary collections and sets and checks both fixture photos remain.
+
 ## Safety rules
 
 - Live tests run only in a throwaway catalog. `lib/catalog-guard.mjs` finds the open catalog from Lightroom's open files (`lsof`) and refuses unless its folder holds `lrmcp-live-catalog.json` (written by `setup-catalog.mjs`) or `LRMCP_LIVE_THROWAWAY_CATALOG` names it. The real catalog (`~/Pictures/Lightroom`) is always refused, marker or not.
