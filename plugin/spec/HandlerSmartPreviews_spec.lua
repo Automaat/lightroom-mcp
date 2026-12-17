@@ -4,7 +4,7 @@ local function setup(photos)
     local catalog = helper.fakeCatalog({ photos = photos })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrTasks = { pcall = pcall, yield = function() end },
+        LrTasks = { pcall = pcall, yield = function() end, sleep = coroutine.yield },
         LrFileUtils = { exists = function(path)
             if path == "/denied" then error("permission denied") end
             if path == "/offline" then return false end
@@ -82,6 +82,44 @@ describe("Smart Previews", function()
         assert.equals(1, calls)
         assert.is_false(result.complete)
         assert.is_false(result.success)
+    end)
+
+    it("waits for the same original, rechecks its preview and allows cancellation while waiting", function()
+        local raw = { id = 1, path = "/shared", smartPreviewInfo = {} }
+        local photo = helper.fakePhoto(raw)
+        local copy = helper.fakePhoto({ id = 2, path = raw.path, smartPreviewInfo = raw.smartPreviewInfo })
+        local other = helper.fakePhoto({ id = 3, path = "/other", smartPreviewInfo = {} })
+        local handler = setup({ photo, copy, other })
+        function photo:buildSmartPreview()
+            coroutine.yield("building")
+            raw.smartPreviewInfo.smartPreviewPath = "/shared.dng"
+            return "created"
+        end
+        function other:buildSmartPreview() return "created" end
+        local cancelled = false
+        local context = { isCanceled = function() return cancelled end, report = function() end }
+        local first = coroutine.wrap(handler.build)
+        local second = coroutine.wrap(handler.build)
+        local waiting = coroutine.wrap(handler.build)
+        assert.equals("building", first({ photo_ids = { 1 } }))
+        assert.is_number(second({ photo_ids = { 2 } }))
+        assert.is_number(waiting({ photo_ids = { 1, 3 } }, context))
+        cancelled = true
+        local stopped = waiting()
+        assert.is_false(stopped.complete)
+        assert.same({ "not_attempted", "not_attempted" }, statuses(stopped))
+        assert.same({ "created" }, statuses(handler.build({ photo_ids = { 3 } })))
+        assert.same({ "created" }, statuses(first()))
+        assert.same({ "existed" }, statuses(second()))
+    end)
+
+    it("releases the original after a thrown SDK build", function()
+        local photo = helper.fakePhoto({ id = 1, path = "/retry", smartPreviewInfo = {} })
+        local handler = setup({ photo })
+        function photo:buildSmartPreview() error("disk full") end
+        assert.same({ "failed" }, statuses(handler.build({ photo_ids = { 1 } })))
+        function photo:buildSmartPreview() return "created" end
+        assert.same({ "created" }, statuses(handler.build({ photo_ids = { 1 } })))
     end)
 
     it("requires literal confirmation and never deletes an absent or unknown preview", function()

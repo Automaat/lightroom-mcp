@@ -44,7 +44,7 @@ function Handler.availability(photo, raw)
     }
 end
 
-local function process(photo, remove)
+local function process(photo, remove, path)
     local state = previewState(photo, photo:getRawMetadata("fileFormat"))
     if state == "unsupported_video" then return state end
     if remove then
@@ -54,12 +54,29 @@ local function process(photo, remove)
         return "failed", detail
     end
     if state == "present" then return "existed" end
-    local original = originalState(photo:getRawMetadata("path"))
+    local original = originalState(path)
     if original ~= "online" then return original end
     -- The catalog bulk API can return early without identifying why it stopped.
     local status = photo:buildSmartPreview()
     if status == "created" or status == "existed" then return status end
     return "failed"
+end
+
+-- Overlapping SDK builds of the same original can return a spurious failure.
+-- Virtual copies share its preview. Recheck state after the first build ends.
+local building = {}
+local function buildOne(photo, context)
+    local path = photo:getRawMetadata("path")
+    local key = path or photo
+    while building[key] do
+        LrTasks.sleep(0.05)
+        if context and context:isCanceled() then return "not_attempted" end
+    end
+    building[key] = true
+    local ok, status, detail = LrTasks.pcall(process, photo, false, path)
+    building[key] = nil
+    if not ok then error(status, 0) end
+    return status, detail
 end
 
 local function run(ids, context, remove)
@@ -87,8 +104,14 @@ local function run(ids, context, remove)
             row.status = "not_attempted"
         else
             seen[photo] = true
-            local ok, status, detail = LrTasks.pcall(process, photo, remove)
+            local ok, status, detail
+            if remove then
+                ok, status, detail = LrTasks.pcall(process, photo, true)
+            else
+                ok, status, detail = LrTasks.pcall(buildOne, photo, context)
+            end
             row.status = ok and status or "failed"
+            if row.status == "not_attempted" then complete = false end
             if not ok then row.error = tostring(status)
             elseif detail then row.error = tostring(detail) end
         end
