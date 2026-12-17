@@ -970,6 +970,21 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('list_metadata_presets', { path: '/Studio.lrtemplate' })).not.toBeNull();
   });
 
+  it('import_photos accepts only UUID selectors for import presets', () => {
+    const validate = (args: Record<string, unknown>) =>
+      validateToolArgs('import_photos', { source_path: '/shoot', ...args });
+    const metadata_preset_uuid = '7636F391-6AAA-4010-91CB-E6A8DE564583';
+    const develop_preset_uuid = '19eb7aa99044abcb7e4f1a8e1ba3ef97';
+    expect(validate({})).toBeNull();
+    expect(validate({ metadata_preset_uuid, develop_preset_uuid, separate_jpegs: true })).toBeNull();
+    for (const key of ['metadata_preset_uuid', 'develop_preset_uuid']) {
+      for (const value of [false, null, '', 'Studio', '/preset.lrtemplate', 'x'.repeat(32), 'a'.repeat(31)]) {
+        expect(validate({ [key]: value })).not.toBeNull();
+      }
+    }
+    expect(validate({ preset_name: 'Studio' })).not.toBeNull();
+  });
+
   it('set_metadata accepts text and rejects other types or unknown fields', () => {
     const base = { photo_ids: [914] };
 

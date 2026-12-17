@@ -85,13 +85,21 @@ end
 local function setup(opts)
     local catalog = helper.fakeCatalog({ collectionSets = opts.collectionSets, collections = opts.collections or {}, photos = opts.photos, folders = opts.folders })
     helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
+        LrApplication = {
+            activeCatalog = function() return catalog end,
+            versionTable = function() return opts.version end,
+            metadataPresets = function() return opts.metadataPresets end,
+            developPresetByUuid = function(uuid)
+                if uuid == opts.developUuid then return { getUuid = function() return uuid end } end
+            end,
+        },
         LrLogger = helper.defaultLrLogger(),
         LrTasks = { pcall = pcall, sleep = function() end },
         LrFileUtils = fakeFileUtils(opts.fs or {}),
         LrPathUtils = fakePathUtils(),
     })
     package.loaded.HandlerImport = nil
+    package.loaded.HandlerMetadataPresets = nil
     return catalog, require 'HandlerImport'
 end
 
@@ -104,6 +112,85 @@ local function importedPaths(catalog)
 end
 
 describe("HandlerImport.importPhotos", function()
+    describe("import presets", function()
+        local metadata = "7636F391-6AAA-4010-91CB-E6A8DE564583"
+        local develop = "19EB7AA99044ABCB7E4F1A8E1BA3EF97"
+        local function batch(version)
+            local collection = helper.fakeCollection("Shoot", {})
+            local fs = {
+                directories = { ["/dir"] = true },
+                dirContents = { "/dir/old.jpg", "/dir/new.jpg", "/dir/pair.ARW", "/dir/pair.jpg", "/dir/skip.txt" },
+            }
+            local catalog, handler = setup({
+                fs = fs, collections = { collection },
+                photos = { helper.fakePhoto({ id = 1, path = "/dir/old.jpg" }) },
+                version = version or { major = 12, minor = 5 },
+                metadataPresets = { Rights = metadata, Path = "/preset.lrtemplate" },
+                developUuid = develop,
+            })
+            local calls, addPhoto = {}, catalog.addPhoto
+            catalog.addPhoto = function(self, ...)
+                calls[#calls + 1] = { n = select("#", ...), ... }
+                return addPhoto(self, ...)
+            end
+            return handler.importPhotos, calls, catalog, fs, collection
+        end
+
+        it("passes both UUIDs only for new photos and keeps the existing collection behavior", function()
+            local importPhotos, calls, _, _, collection = batch()
+            local result = importPhotos({
+                source_path = "/dir", collection_name = "Shoot",
+                metadata_preset_uuid = metadata, develop_preset_uuid = develop,
+            })
+            assert.are.same({
+                { n = 5, "/dir/new.jpg", nil, nil, metadata, develop },
+                { n = 5, "/dir/pair.ARW", nil, nil, metadata, develop },
+            }, calls)
+            assert.are.equal(3, #collection.getAddedPhotos())
+            assert.are.equal(1, result.skipped_sidecar_jpegs)
+            assert.are.equal(1, result.already_in_catalog)
+            assert.are.equal(1, result.skipped)
+        end)
+
+        it("keeps the SDK slots for either preset and includes separately imported JPEGs", function()
+            local importPhotos, calls = batch()
+            importPhotos({ source_path = "/dir", separate_jpegs = true, develop_preset_uuid = develop })
+            assert.are.same({ n = 5, "/dir/pair.jpg", nil, nil, nil, develop }, calls[3])
+            importPhotos, calls = batch()
+            importPhotos({ source_path = "/dir", metadata_preset_uuid = metadata })
+            assert.are.same({ n = 5, "/dir/new.jpg", nil, nil, metadata }, calls[1])
+        end)
+
+        it("refuses unsupported, malformed and unknown selectors before copying or writing", function()
+            for _, case in ipairs({
+                { metadata, develop, { major = 12, minor = 4 }, "12.5" },
+                { metadata, nil, {}, "12.5" },
+                { "/preset.lrtemplate", nil, nil, "metadata_preset_uuid" },
+                { false, nil, nil, "metadata_preset_uuid" },
+                { metadata, "Studio", nil, "develop_preset_uuid" },
+                { metadata, string.rep("0", 32), nil, "Develop preset not found" },
+                { string.rep("0", 32), develop, nil, "Metadata preset not found" },
+            }) do
+                local importPhotos, calls, catalog, fs = batch(case[3])
+                local ok, err = pcall(importPhotos, {
+                    source_path = "/dir", copy_to = "/dest",
+                    metadata_preset_uuid = case[1], develop_preset_uuid = case[2],
+                })
+                assert.is_false(ok)
+                assert.truthy(tostring(err):find(case[4], 1, true))
+                assert.are.equal(0, catalog.getWriteAccessCount())
+                assert.is_nil(fs.directories["/dest"])
+                assert.are.same({}, calls)
+            end
+        end)
+
+        it("keeps the one-argument call on old Lightroom without presets", function()
+            local importPhotos, calls = batch({ major = 10, minor = 3 })
+            importPhotos({ source_path = "/dir" })
+            assert.are.same({ n = 1, "/dir/new.jpg" }, calls[1])
+        end)
+    end)
+
     describe("collection_name", function()
         local function folder(extra)
             local opts = {

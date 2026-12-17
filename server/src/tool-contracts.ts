@@ -552,6 +552,11 @@ export const developSettingKeysValidationSchema = {
   items: { type: "string", enum: [...DEVELOP_SETTING_KEYS] },
 };
 
+const importPresetUuid = {
+  type: "string",
+  pattern: "^(?:[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$",
+};
+
 // Export dialog settings accepted by export_photos.settings, spelled as in an
 // .lrtemplate file (no LR_ prefix). Must match ExportSettings.lua; a Jest test
 // compares the two lists. Every value is also type-checked in the plug-in.
@@ -1508,7 +1513,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerImport.importPhotos",
     description:
-      "Import a photo or a folder recursively. A JPEG next to a non-DNG raw of the same name (extension case aside) stays the raw's sidecar: folder imports skip it (skipped_sidecar_jpegs) and importing it alone fails, naming the raw; other JPEGs import as their own photos. Files already in the catalog stay unchanged (already_in_catalog). On a case-sensitive volume, a file fails when its folder or name differs only in case from a catalog folder or a photo in the same folder, since Lightroom matches names case-insensitively; on a case-insensitive volume it is the same file (already_in_catalog). Lightroom and Photos library packages are skipped. Returns imported/skipped counts, failed per file, added_to_collection, the skipped_* lists, already_in_catalog, complete and remaining_paths; message keeps only unsupported-extension notes.",
+      "Import a file or folder recursively. Skip library packages and cataloged photos (already_in_catalog). A JPEG matching a non-DNG raw stem is a sidecar by default (skipped_sidecar_jpegs, error if imported alone). Case-only file or folder conflicts on case-sensitive volumes fail. Returns counts, failed, complete and remaining_paths. Presets apply only to new photos (LrC 12.5+).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1521,6 +1526,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         copy_to: {
           type: "string",
           description: "Copy files and sidecars here, keeping subfolders, and import the copies (optional)",
+        },
+        metadata_preset_uuid: {
+          ...importPresetUuid,
+          description: "UUID from list_metadata_presets (workflow), no paths",
+        },
+        develop_preset_uuid: {
+          ...importPresetUuid,
+          description: "Lightroom UUID from list_develop_presets (develop). No AI update pass.",
         },
         separate_jpegs: {
           type: "boolean",
