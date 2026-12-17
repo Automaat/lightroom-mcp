@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkRestoration, maskCases, renderedChange } from "../lib/guarded-masks.mjs";
+import { checkRestoration, maskCases, matrixRequest, renderedChange } from "../lib/guarded-masks.mjs";
 
 const fixtures = Object.fromEntries([
   "wide_plain", "ramp256", "chart80", "arw_14bit", "arw_12bit",
@@ -8,8 +8,11 @@ const fixtures = Object.fromEntries([
 ].map((name) => [name, { path: "private/" + name }]));
 
 test("unavailable geometry skips every guarded write, including AI and depth", () => {
-  const cases = maskCases({ capabilities: { mask_geometry: false, depth_range: true } }, fixtures);
-  assert.ok(cases.every((row) => row.status === "skip"));
+  const all = { ...fixtures, people_photo: { path: "portrait" }, depth_heic: { path: "device" } };
+  const cases = maskCases({ capabilities: { mask_geometry: false, depth_range: true } }, all);
+  assert.ok(cases.every((row) => row.status === "skip" && row.reason === "geometry unavailable"));
+  assert.ok(cases.some((row) => row.name === "people"));
+  assert.ok(cases.some((row) => row.name === "depth_device"));
   assert.equal(cases.filter((row) => row.name === "linear").length, 8);
   assert.ok(cases.some((row) => row.name === "batch_sky"));
   assert.doesNotMatch(JSON.stringify(cases), /private/);
@@ -52,6 +55,25 @@ test("sky masks darken the sky patch and preserve the tree on both raw fixtures"
 const empty = { count: 0, state: "none" };
 const existing = { count: 1, state: "computed", masks: [{ id: "created" }] };
 const selection = async () => ["original"];
+
+test("a timeout before the first write stops cleanup without claiming restoration", async () => {
+  for (const client of [true, false]) {
+    let reads = 0;
+    const row = {};
+    const saved = async () => { reads++; return empty; };
+    const session = {
+      async tool(name, args, { timeoutMs }) {
+        assert.ok(timeoutMs > 300_000);
+        if (client) throw new Error("rpc timeout after 330000 ms: tools/call");
+        return { isError: true, text: "Error: Plugin response timeout (300s)" };
+      },
+    };
+    await assert.rejects(checkRestoration(row, [1], { saved, selection }, () =>
+      matrixRequest(session, "create_mask_batch", { photo_ids: [1] })), /timeout/);
+    assert.equal(reads, 1);
+    assert.deepEqual(row, { reason: "request timed out, restoration unverified" });
+  }
+});
 
 test("refuse a non-empty copy before exercise or removal", async () => {
   let touched = false;

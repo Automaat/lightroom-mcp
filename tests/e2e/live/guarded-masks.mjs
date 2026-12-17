@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { storedSettingsRow } from "./lib/catalog-db.mjs";
 import { requireThrowawayCatalog } from "./lib/catalog-guard.mjs";
 import { completeRuntime, runtime } from "./lib/compatibility.mjs";
-import { checkRestoration, maskCases, radial, renderedChange } from "./lib/guarded-masks.mjs";
+import { checkRestoration, maskCases, matrixRequest, radial, renderedChange, UnsettledPreview } from "./lib/guarded-masks.mjs";
 import { readCatalogMarker } from "./lib/live-catalog.mjs";
 import { McpSession } from "./lib/mcp.mjs";
 import { classifyOrientation, sampleCorners } from "./lib/patterns.mjs";
@@ -25,7 +25,7 @@ async function request(name, args) {
     assert.equal(fs.realpathSync(info.data.path), catalog);
   }
   stage = name;
-  return session.tool(name, args);
+  return matrixRequest(session, name, args);
 }
 
 async function tool(name, args) {
@@ -67,7 +67,8 @@ async function pixels(photo_id, ai) {
       try {
         return await fetchStablePixels(session, photo_id);
       } catch (error) {
-        if (attempt === 4 || !/error loading thumb|byte limit/i.test(error.message)) throw error;
+        if (!/error loading thumb|byte limit/i.test(error.message)) throw error;
+        if (attempt === 4) throw new UnsettledPreview();
         await sleep(3500);
       }
     }
@@ -132,16 +133,13 @@ async function geometry(name, photo_id, before) {
 async function create(name, ids, before) {
   const [photo_id] = ids;
   if (name === "batch_sky") {
-    const batch = await tool("create_mask_batch", { photo_ids: ids, type: "sky", adjustments: { exposure: -2 } });
+    const batch = await tool("create_mask_batch", { photo_ids: ids, type: "sky" });
     assert.ok(batch.complete && batch.success && batch.created === ids.length);
     return batch.results;
   }
   if (name === "people" || name === "landscape") {
     const parts = name === "people" ? { parts: ["entire_person"] } : { categories: ["sky"] };
-    const mask = await tool("create_mask", { photo_id, type: name, ...parts });
-    const local_Exposure = name === "landscape" ? -2 : 2;
-    await tool("set_mask_adjustments", { photo_id, mask_id: mask.mask_id, adjustments: { local_Exposure } });
-    return [mask];
+    return [await tool("create_mask", { photo_id, type: name, ...parts })];
   }
   return [await geometry(name, photo_id, before)];
 }
@@ -167,16 +165,22 @@ async function exercise(row, ids) {
   row.measurements = [];
   for (const [index, photo_id] of ids.entries()) {
     const { mask_id, tool_id } = created[index];
-    const listed = await tool("list_masks", { photo_id });
-    const tools = listed.masks.find((mask) => mask.id === mask_id).tools;
     const metadata = await saved(photo_id);
     assert.equal(metadata.count, name === "color_copy" ? 2 : 1);
     const components = metadata.masks.find((mask) => mask.id === mask_id).components;
     if (ai) {
+      assert.equal(metadata.state, "computed");
       assert.equal(components[0].state, "computed");
       assert.equal(components[0].kind, name === "batch_sky" ? "sky" : name);
       if (name === "landscape") assert.equal(components[0].part, "sky");
       if (name === "people") assert.equal(components[0].part, "entire_person");
+      const local_Exposure = name === "people" ? 2 : -2;
+      await tool("set_mask_adjustments", { photo_id, mask_id, adjustments: { local_Exposure } });
+    }
+    const listed = await tool("list_masks", { photo_id });
+    const tools = listed.masks.find((mask) => mask.id === mask_id).tools;
+    if (ai) {
+      assert.ok(tools.length > 0);
       await sleep(3500);
     } else {
       const component = tools.find((item) => item.id === tool_id);
@@ -228,8 +232,9 @@ async function run() {
         }
       });
       row.status = "pass";
-    } catch {
-      row.status = "fail";
+    } catch (error) {
+      row.status = error instanceof UnsettledPreview ? "inconclusive" : "fail";
+      if (row.status === "inconclusive") row.reason = "cached preview unavailable";
       row.reason ??= "failed during " + stage;
       console.error(row.reason);
       if (row.masks_restored !== true || row.selection_restored !== true) throw new Error();
@@ -246,4 +251,4 @@ try {
   await session.stop();
 }
 console.log(JSON.stringify(report, null, 2));
-if (report.failure || report.checks.some((row) => row.status === "fail")) process.exitCode = 1;
+if (report.failure || report.checks.some((row) => !["pass", "skip"].includes(row.status))) process.exitCode = 1;

@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { ORIENTATIONS } from "./patterns.mjs";
 import { ellipseInside, intersectionOverUnion, regionDeltas } from "./preview.mjs";
 
+export class UnsettledPreview extends Error {}
+
+export async function matrixRequest(session, name, args) {
+  const timeoutMs = Math.max(300_000, Number(process.env.LIGHTROOM_MCP_TIMEOUT_MS) || 0) + 30_000;
+  const answer = await session.tool(name, args, { timeoutMs });
+  if (answer.isError && /Plugin response timeout/i.test(answer.text)) throw new Error("Plugin response timeout");
+  return answer;
+}
+
 export function maskCases({ capabilities }, fixtures) {
   const cases = [
     ...ORIENTATIONS.map((n) => ["linear", "orient_" + n]),
@@ -78,6 +87,10 @@ export async function checkRestoration(row, ids, { saved, remove, selection }, e
   try {
     await exercise();
   } catch (error) {
+    if (/rpc timeout|Plugin response timeout/i.test(error.message)) {
+      row.reason = "request timed out, restoration unverified";
+      throw error;
+    }
     failure = error;
   }
   row.masks_restored = true;
@@ -87,8 +100,9 @@ export async function checkRestoration(row, ids, { saved, remove, selection }, e
       assert.ok(state === "none" || state === "computed");
       if (masks?.length) await remove(id, masks.map((mask) => mask.id));
       assert.deepEqual(await saved(id), empty);
-    } catch {
+    } catch (error) {
       row.masks_restored = false;
+      if (/rpc timeout|Plugin response timeout/i.test(error.message)) throw error;
     }
   }
   row.selection_restored = (await selection()).join(",") === previous.join(",");
