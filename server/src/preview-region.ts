@@ -47,7 +47,8 @@ export function cropPreview(result: unknown, region: PreviewRegion): unknown {
   for (const quality of [90, 80, 70, 60, 50, 40, 30]) {
     const cropped = jpeg.encode({ width, height, data }, quality).data;
     if (cropped.length <= MAX_BYTES) {
-      return { ...preview, width, height, bytes: cropped.length,
+      return { ...preview, source_width: source.width, source_height: source.height,
+        width, height, bytes: cropped.length,
         image: { mime_type: "image/jpeg", data: cropped.toString("base64") } };
     }
   }

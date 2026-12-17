@@ -71,11 +71,21 @@ export async function getPhotoStats(
     try {
       const response = await dispatcher.call("get_photo_stats", { photo_ids: [photoId] }, undefined, options);
       if (response.error) throw new Error(response.error);
-      const preview = response.result as { image?: { data?: unknown; mime_type?: unknown } } | undefined;
+      const preview = response.result as {
+        requested_size?: number;
+        image?: { data?: unknown; mime_type?: unknown };
+      } | undefined;
       if (preview?.image?.mime_type !== "image/jpeg" || typeof preview.image.data !== "string") {
         throw new Error("Plugin returned no JPEG preview");
       }
-      results.push({ photo_id: photoId, ...photoStats(preview.image.data) });
+      const stats = photoStats(preview.image.data);
+      // Stats always use the cache. Compare the decoded JPEG before sharpness resampling.
+      const requestedSize = preview.requested_size ?? 512;
+      results.push({
+        photo_id: photoId, rendered_by: "cache", freshness: "unknown",
+        requested_size: requestedSize, undersized: Math.max(stats.width, stats.height) < requestedSize,
+        ...stats,
+      });
     } catch (error) {
       if (options?.signal?.aborted) throw new Error("Request cancelled");
       results.push({ photo_id: photoId, error: error instanceof Error ? error.message : String(error) });

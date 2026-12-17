@@ -139,7 +139,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
     end
 
     local edge = size
-    local jpeg, renderedBy
+    local jpeg
     if args.render == "export" then
         local format
         catalog:withReadAccessDo(function() format = photo:getRawMetadata('fileFormat') end)
@@ -152,7 +152,6 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
                 .. " settings opens Lightroom's AI Updates dialog, which blocks until dismissed", 0)
         end
         jpeg = require('HandlerExport').renderJpeg(photo, math.min(size, MAX_EDGE))
-        renderedBy = "export"
     else
         local rendered, data = LrTasks.pcall(render, edge)
         if not rendered then
@@ -181,7 +180,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
     end
     if #jpeg > byteLimit then
         error(string.format("Preview is %d bytes, over the %d byte limit even at size %d",
-            #jpeg, byteLimit, MIN_SIZE) .. (renderedBy and "" or hint()), 0)
+            #jpeg, byteLimit, MIN_SIZE) .. (args.render == "export" and "" or hint()), 0)
     end
 
     local width, height = jpegDimensions(jpeg)
@@ -193,8 +192,11 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
 
     return {
         photo_id = photo.localIdentifier,
-        rendered_by = renderedBy,
+        -- The cache exposes no edit revision, even for a full-sized JPEG.
+        rendered_by = args.render or "cache",
+        freshness = args.render == "export" and "at_render" or "unknown",
         requested_size = size,
+        undersized = width and math.max(width, height) < size,
         width = width,
         height = height,
         bytes = #jpeg,

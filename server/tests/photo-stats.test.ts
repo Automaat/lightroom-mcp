@@ -69,6 +69,28 @@ describe('photo stats', () => {
     expect(ratio).toBeLessThanOrEqual(1.25);
   });
 
+  it('reports cached source dimensions before resampling and isolates timeouts and unavailable previews', async () => {
+    const data = image(320, 200, () => 128);
+    const call = handler(async (_action, params) => {
+      const { photo_ids: [id] } = params as { photo_ids: number[] };
+      if (id === 2) return { id: 'timeout', error: 'Preview not ready after 20s' };
+      if (id === 3) return { id: 'offline', error: 'Preview failed: error loading thumb' };
+      return { id: 'cached', result: { requested_size: 512, image: { data, mime_type: 'image/jpeg' } } };
+    });
+
+    const response = await call('get_photo_stats', { photo_ids: [1, 2, 3, 1] });
+    const cached = expect.objectContaining({
+      photo_id: 1, rendered_by: 'cache', freshness: 'unknown',
+      requested_size: 512, width: 320, height: 200, undersized: true,
+    });
+    expect(JSON.parse(response.content[0].text)).toEqual({ results: [
+      cached,
+      { photo_id: 2, error: 'Preview not ready after 20s' },
+      { photo_id: 3, error: 'Preview failed: error loading thumb' },
+      cached,
+    ] });
+  });
+
   it('batch preserves input order and isolates a missing preview', async () => {
     const encoded = image(8, 8, () => 128);
     const call = handler(async (_action, params) => {

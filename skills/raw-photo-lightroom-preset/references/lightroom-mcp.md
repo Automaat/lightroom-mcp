@@ -12,7 +12,7 @@ The integration adds the missing feedback loop:
 
 - `get_selected_photos`: identify representatives selected in Lightroom.
 - `get_photo_metadata`: read EXIF for one `photo_id` or up to 100 `photo_ids`. Batch results contain `photos` in request order and `missing` identifiers; repeated identifiers return repeated entries. Pass `sections: ["developSettings"]` to read every Develop key supported by `set_develop_settings` for each photo. Single-photo results keep their existing shape.
-- `get_photo_preview`: inspect a Lightroom-rendered preview without exporting a file.
+- `get_photo_preview`, `get_photo_previews` and `get_photo_stats`: inspect cached JPEGs and measurements for culling.
 - `set_develop_settings`: apply bounded global/HSL/detail settings.
 - `create_develop_snapshot`, `list_develop_snapshots`, `apply_develop_snapshot`, and `delete_develop_snapshot`: save and restore a photo's Develop state and manage its snapshots.
 - `export_photos`: render the actual Lightroom result for visual comparison.
@@ -41,6 +41,10 @@ This improves setting selection. It does not by itself create a canonical preset
 - `copy_develop_settings` without an explicit field list copies the full source settings. Always provide the intended field list for cluster work.
 
 ## Safe closed-loop sequence
+
+After an edit, treat `rendered_by: "cache"` as `freshness: "unknown"`, even after waiting or reading the settings back. Compare `requested_size` with the actual long edge (`width` and `height`, or `source_width` and `source_height` for a region). An `undersized` JPEG can hide detail. A full-sized one can still show the previous edit.
+
+For a single comparison, explicitly request `get_photo_preview` with `render: "export"` only when a History entry is acceptable. This records `freshness: "at_render"` and requires write access to the active catalog. For photos with AI masks this option is refused. If no fresh render is available, mark the comparison unverified and pause adjustments.
 
 1. Require Lightroom Classic to be open and the Lightroom MCP plugin server to report connected sockets.
 2. Use a user-selected representative or an explicitly approved test photo.

@@ -408,6 +408,7 @@ describe('createCallToolHandler', () => {
 
 describe('preview save_to', () => {
   const preview = (id: number, text = 'JPEG') => ({
+    rendered_by: 'cache', freshness: 'unknown',
     photo_id: id, width: 855, height: 570, bytes: text.length,
     image: { mime_type: 'image/jpeg', data: Buffer.from(text).toString('base64') },
   });
@@ -427,6 +428,7 @@ describe('preview save_to', () => {
     expect(sent).toEqual([{ photo_id: 7 }, { photo_id: 7 }]);
     expect(first.content).toHaveLength(1);
     expect(JSON.parse(first.content[0].text)).toEqual({
+      rendered_by: 'cache', freshness: 'unknown',
       photo_id: 7, width: 855, height: 570, bytes: 4, path: path.join(target, '7-855x570.jpg'),
     });
     expect(JSON.parse(second.content[0].text).path).toBe(path.join(target, '7-855x570-2.jpg'));
@@ -441,6 +443,7 @@ describe('preview save_to', () => {
     const result = await handler('get_photo_previews', { photo_ids: [1, 2, 3], save_to: folder });
     expect(result.content).toHaveLength(1);
     const body = JSON.parse(result.content[0].text) as { previews: Array<Record<string, unknown>> };
+    expect(body.previews[0]).toMatchObject({ rendered_by: 'cache', freshness: 'unknown' });
     expect(body.previews.map(p => p.path ?? p.error)).toEqual([
       path.join(folder, '1-855x570.jpg'), 'Photo not found: 2', path.join(folder, '3-855x570.jpg'),
     ]);
