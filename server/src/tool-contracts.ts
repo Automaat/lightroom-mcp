@@ -410,30 +410,50 @@ const swatchNumber = (description: string, minimum: number, maximum: number) => 
   description,
 });
 
-const swatchRange = (description: string) => ({
+const swatchEdge = { type: "number", minimum: 0, maximum: 1 };
+const swatchRange = {
   type: "object",
   additionalProperties: false,
   properties: {
-    LowerNone: swatchNumber("Outer left limit", 0, 1),
-    LowerFull: swatchNumber("Inner left limit", 0, 1),
-    UpperFull: swatchNumber("Inner right limit", 0, 1),
-    UpperNone: swatchNumber("Outer right limit", 0, 1),
+    LowerNone: swatchEdge,
+    LowerFull: swatchEdge,
+    UpperFull: swatchEdge,
+    UpperNone: swatchEdge,
   },
   required: ["LowerNone", "LowerFull", "UpperFull", "UpperNone"],
-  description,
-});
+};
 
 const pointColorSwatchProperties = {
-  SrcHue: swatchNumber("Source color hue, 0 to 6", 0, 6),
-  SrcSat: swatchNumber("Source color saturation, 0 to 1", 0, 1),
-  SrcLum: swatchNumber("Source color luminance, 0 to 1", 0, 1),
-  HueShift: swatchNumber("Hue shift, -1 to 1 (default 0)", -1, 1),
-  SatScale: swatchNumber("Saturation shift, -1 to 1 (default 0)", -1, 1),
-  LumScale: swatchNumber("Luminance shift, -1 to 1 (default 0)", -1, 1),
-  RangeAmount: swatchNumber("Range amount, 0 to 1 (default 0.5)", 0, 1),
-  HueRange: swatchRange("Hue range limits, each 0 to 1"),
-  SatRange: swatchRange("Saturation range limits, each 0 to 1"),
-  LumRange: swatchRange("Luminance range limits, each 0 to 1"),
+  SrcHue: swatchNumber("Source hue", 0, 6),
+  SrcSat: swatchNumber("Source saturation", 0, 1),
+  SrcLum: swatchNumber("Source luminance", 0, 1),
+  HueShift: swatchNumber("Hue shift (default 0)", -1, 1),
+  SatScale: swatchNumber("Saturation shift (default 0)", -1, 1),
+  LumScale: swatchNumber("Luminance shift (default 0)", -1, 1),
+  RangeAmount: swatchNumber("Range amount (default 0.5)", 0, 1),
+  HueRange: swatchRange,
+  SatRange: swatchRange,
+  LumRange: swatchRange,
+};
+
+const pointColorEditProperties = {
+  action: {
+    type: "string",
+    enum: ["add", "update", "delete", "clear"],
+  },
+  index: {
+    type: "integer",
+    minimum: 1,
+    maximum: 8,
+    description: "Swatch number, from 1; required for update and delete",
+  },
+  swatch: {
+    type: "object",
+    additionalProperties: false,
+    minProperties: 1,
+    properties: pointColorSwatchProperties,
+    description: "Add needs SrcHue, SrcSat and SrcLum. Update takes any subset. Range edges run from outer (None) to inner (Full) limits.",
+  },
 };
 
 const stringArray = (description: string, maxItems?: number) => ({
@@ -1813,6 +1833,37 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_point_colors",
+    toolset: "develop",
+    title: "Get global Point Color swatches",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskPointColors.getPointColors",
+    description: "Read global Point Color swatches in Lightroom order, indexed from 1. Returns an empty list if none. Opens Develop (LrC 13.2+, Process Version 3+). For local swatches use get_mask.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_id: photoIdSchema("Photo ID or file path") },
+      required: ["photo_id"],
+    },
+  },
+  {
+    name: "edit_point_colors",
+    toolset: "develop",
+    title: "Edit global Point Color swatches",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskPointColors.editPointColors",
+    description: "Edit up to 8 global Point Color swatches in Develop (LrC 13.2+, Process Version 3+). Add a unique source, update or delete by index from get_point_colors, or clear all global swatches. Leaves masks alone. Returns changed and the resulting swatches.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        ...pointColorEditProperties,
+      },
+      required: ["photo_id", "action"],
+    },
+  },
+  {
     name: "get_lens_blur",
     toolset: "develop",
     title: "Get Lens Blur",
@@ -2650,24 +2701,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
         mask_id: maskIdSchema("Mask id from list_masks"),
-        action: {
-          type: "string",
-          enum: ["add", "update", "delete", "clear"],
-          description: "What to do with the mask's Point Color swatches",
-        },
-        index: {
-          type: "integer",
-          minimum: 1,
-          maximum: 8,
-          description: "Swatch number, from 1; required for update and delete",
-        },
-        swatch: {
-          type: "object",
-          additionalProperties: false,
-          minProperties: 1,
-          properties: pointColorSwatchProperties,
-          description: "Swatch fields; add needs SrcHue, SrcSat and SrcLum, update takes any subset",
-        },
+        ...pointColorEditProperties,
       },
       required: ["photo_id", "mask_id", "action"],
     },

@@ -785,6 +785,17 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_mask_curves', { photo_id: 914, curves: { main: [0, 0, 255, 255] } })).toContain('mask_id');
   });
 
+  it('separates global Point Color requests from mask edits', () => {
+    const photo = { photo_id: 1 };
+    const args = { ...photo, action: 'update', index: 1, swatch: { HueShift: 0.3 } };
+    expect(validateToolArgs('get_point_colors', photo)).toBeNull();
+    expect(validateToolArgs('edit_point_colors', args)).toBeNull();
+    expect(validateToolArgs('edit_point_colors', { ...args, mask_id: 'a' })).not.toBeNull();
+    expect(validateToolArgs('edit_point_colors', { ...args, swatch: { HueShift: 2 } })).toContain('HueShift');
+    expect(validateToolArgs('edit_point_colors', { ...args, index: 9 })).toContain('index');
+    expect(validateToolArgs('edit_mask_point_colors', args)).toContain('mask_id');
+  });
+
   it('validates edit_mask_point_colors actions, indexes and swatch fields', () => {
     const base = { photo_id: 914, mask_id: 'm-1' };
     const swatch = { SrcHue: 1.5, SrcSat: 0.4, SrcLum: 0.6, HueShift: -0.2 };

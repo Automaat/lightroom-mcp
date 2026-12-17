@@ -240,6 +240,8 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
+| `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
+| `edit_point_colors` | Add a swatch with `SrcHue`, `SrcSat`, `SrcLum`, update fields or delete by index, or clear global swatches. Up to 8 unique sources. Leaves local masks unchanged. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
 | `set_lens_blur` | Set Lens Blur controls after enabling depth computation; validates runtime ranges and saved readback, then restores the view. |
 | `get_develop_range` | Read Lightroom's minimum, maximum and current value for 1–50 Develop sliders on one photo, since ranges differ between raw and non-raw photos (white balance is in kelvin on a raw photo, -100 to 100 otherwise). An unknown name gets its own error; a `*2012` name Lightroom rejects is retried without the suffix. Briefly opens the photo in Develop and restores the view. |

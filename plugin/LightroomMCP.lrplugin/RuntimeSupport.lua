@@ -7,10 +7,17 @@ RuntimeSupport.masks = { "getAllMasks", "selectMask", "selectMaskTool" }
 RuntimeSupport.denoise = { "getEnhancePanelState", "setEnhance", "changeDenoiseAmount" }
 RuntimeSupport.processVersion = { "getProcessVersion", "setProcessVersion" }
 RuntimeSupport.curves = { "getSelectedMask", "setValue", "getValue" }
-RuntimeSupport.pointColor = {
-    "getSelectedMask", "getValue", "getSelectedPointColorSwatchIndex", "selectPointColorSwatch",
+local swatchCalls = {
+    "stopTracking", "getValue", "getSelectedPointColorSwatchIndex", "selectPointColorSwatch",
     "addPointColorSwatch", "updateSelectedPointColorSwatch", "deletePointColorSwatch",
 }
+
+RuntimeSupport.pointColor = { "getSelectedMask" }
+local globalCalls = { "getProcessVersion" }
+for _, name in ipairs(swatchCalls) do
+    table.insert(RuntimeSupport.pointColor, name)
+    table.insert(globalCalls, name)
+end
 
 function RuntimeSupport.missing(api, calls)
     for _, name in ipairs(calls) do
@@ -42,6 +49,12 @@ function RuntimeSupport.spots(version, controller)
     })
 end
 
+function RuntimeSupport.globalPointColor(version, controller)
+    local support = check(version, MaskPointColors.MINIMUM_MAJOR, MaskPointColors.MINIMUM_MINOR, controller, globalCalls)
+    support.photo_requirements = { minimum_process_version_label = "Version 3" }
+    return support
+end
+
 function RuntimeSupport.lensBlur(version, controller)
     return check(version, 13, 3, controller, {
         "getProcessVersion", "getValue", "getRange", "setValue",
@@ -62,6 +75,7 @@ function RuntimeSupport.features(version, controller, catalog, selection)
     return {
         list_masks = masks,
         mask_curves = maskFeature(MaskCurves, RuntimeSupport.curves),
+        point_color = RuntimeSupport.globalPointColor(version, controller),
         mask_point_color = maskFeature(MaskPointColors, RuntimeSupport.pointColor),
         delete_empty_masks = check(version, 14, 0, catalog, { "deleteAllEmptyMasks" }),
         remove_photos_from_catalog = check(version, 14, 3, selection, { "removeFromCatalog" }),

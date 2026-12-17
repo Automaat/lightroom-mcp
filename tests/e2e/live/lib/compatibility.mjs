@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 const FEATURES = [
-  "list_masks", "mask_geometry", "depth_range", "mask_curves", "mask_point_color",
+  "list_masks", "mask_geometry", "depth_range", "mask_curves", "mask_point_color", "point_color",
   "delete_empty_masks", "apply_denoise", "set_process_version", "spots", "lens_blur",
   "remove_photos_from_catalog", "create_virtual_copies",
 ];
