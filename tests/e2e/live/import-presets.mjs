@@ -21,7 +21,8 @@ try {
   const preset = await call("get_develop_preset", { preset_uuid: develop_preset_uuid });
   assert.deepEqual(fs.readFileSync(preset.file), fs.readFileSync(new URL("./LRMCP-584.xmp", import.meta.url)));
 
-  const dir = fs.mkdtempSync(path.join(path.dirname(catalogPath), "import-presets-"));
+  // Lightroom stores /var even when lsof reports the catalog under /private/var.
+  const dir = fs.mkdtempSync(path.join(path.dirname(catalogPath), "import-presets-")).replace(/^\/private\/var\//, "/var/");
   const copy = (key, name) => {
     const file = path.join(dir, name);
     fs.copyFileSync(marker.fixtures[key].path, file, fs.constants.COPYFILE_EXCL);
