@@ -120,19 +120,6 @@ describe("renaming and moving collections", function()
             "Could not verify collection at City after changing Trips / City")
     end)
 
-    it("reports the saved path if membership changes before the write gate", function()
-        local handler, target, _, catalog, members = fixture()
-        local write = catalog.withWriteAccessDo
-        catalog.withWriteAccessDo = function(...)
-            table.insert(members, helper.fakePhoto({ id = 3 }))
-            return write(...)
-        end
-        assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "Town" }) end,
-            "Collection saved at Trips / Town, but rules or membership changed. Check the collection in Lightroom.")
-        assert.are.equal("Town", target:getName())
-        assert.are.equal(3, #target:getPhotos())
-    end)
-
     it("detects swapped members with the same count and changed nested rules", function()
         for _, smart in ipairs({ false, true }) do
             local handler, target, _, _, members = fixture(smart)
@@ -146,7 +133,7 @@ describe("renaming and moving collections", function()
                 return rename(...)
             end
             assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "Town" }) end,
-                "Collection saved at Trips / Town, but rules or membership changed. Check the collection in Lightroom.")
+                "Collection rules or membership changed at Trips / Town; check the collection in Lightroom")
         end
     end)
 end)

@@ -670,7 +670,7 @@ local function changeCollection(selector, newName, parentNames)
     end
     if not sameRules(rules, saved:isSmartCollection() and saved:getSearchDescription())
         or not sameItems(members, memberIds(saved)) then
-        error("Collection saved at " .. path .. ", but rules or membership changed. Check the collection in Lightroom.")
+        error("Collection rules or membership changed at " .. path .. "; check the collection in Lightroom")
     end
     return { success = true, original_path = original, path = path }
 end
