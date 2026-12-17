@@ -955,9 +955,9 @@ local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, cont
     end
     local cancelled = outcome.cancelled or chunkContext.isCanceled()
     local aiUpdated, aiFailed, aiSupported = 0, {}, true
-    if hasAIMasks and #applied > 0 and not cancelled then
+    if hasAIMasks and #applied > 0 then
         aiSupported = type(applied[1].photo.updateAISettings) == "function"
-        if aiSupported then
+        if aiSupported and not cancelled then
             aiUpdated, aiFailed, cancelled = recomputeAISettings(catalog, applied, context)
         end
     end
@@ -973,9 +973,12 @@ local function applyDevelopBatch(catalog, actionName, resolved, hasAIMasks, cont
             end
             if #pendingAI > 0 then
                 message = message .. " AI masks were not recomputed for pending_ai_ids."
-                    .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
+                if aiSupported then
+                    message = message .. " Call update_ai_settings once per pending photo_id."
+                end
             end
-            if #aiFailed > 0 then message = message .. " " .. aiUpdateMessage(aiSupported, aiFailed) end
+            local warning = aiUpdateMessage(aiSupported, aiFailed)
+            if warning then message = message .. " " .. warning end
         end
     end
     return {

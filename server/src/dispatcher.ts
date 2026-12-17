@@ -86,8 +86,8 @@ const DIALOG_HINT_ACTIONS = new Set(
   TOOL_CONTRACTS.filter((tool) => tool.toolset === "develop" || tool.toolset === "masks").map((tool) => tool.name),
 );
 
-// Not cancelled on timeout: a stop between chunks skips the AI-mask
-// recompute for photos already written, and the late reply naming them is
+// Not cancelled on timeout: a stop between chunks can leave AI masks
+// pending on photos already written, and the late reply naming them is
 // dropped. Letting the batch finish keeps the photos consistent, but a retry
 // adds the masks a second time.
 export const STACKED_MASKS_HINT =

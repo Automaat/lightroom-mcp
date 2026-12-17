@@ -298,8 +298,8 @@ selectors retain their original input positions, including repeated misses.
 
 `apply_develop_preset` and `copy_develop_settings` write settings, then
 recompute AI masks. Both passes report progress between transactions of up
-to 10 photos. Cancellation finishes the current transaction and returns
-`complete: false`. Use the two lists separately to resume safely.
+to 10 photos. Cancel in Lightroom's progress bar to finish the current
+transaction and receive `complete: false` with the following retry lists.
 
 - Retry the original operation only for `remaining_ids`. These photos are
   untouched. Reapplying a preset to changed photos stacks their masks.
@@ -307,6 +307,11 @@ to 10 photos. Cancellation finishes the current transaction and returns
   with that `photo_id` (LrC 13.3+). These photos already have the settings
   but the AI pass hasn't reached them. Inspect `ai_update_failed` separately
   for updates that ran and failed. Skip empty lists.
+
+Cancelling in the MCP client also stops the batch at a transaction boundary,
+but the client discards the reply. A timeout leaves the batch running. In
+either case, wait for Lightroom to finish and inspect the photos before
+retrying.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
