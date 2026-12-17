@@ -354,7 +354,7 @@ local function deletePhotoMasks(args)
     requireDeleteApi("delete_masks")
 
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, photoId)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, photoId)
     if not photo then
         error("Photo not found: " .. photoId)
     end
@@ -406,7 +406,7 @@ local function deleteEmptyMasks(args)
         error("delete_masks with photo_ids needs " .. DELETE_EMPTY_MINIMUM_VERSION .. " or later")
     end
 
-    local resolved = PhotoLookup.resolveMany(catalog, photoIds)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, photoIds)
     local photos, missingIds, seen = {}, {}, {}
     for _, entry in ipairs(resolved) do
         if not entry.photo then

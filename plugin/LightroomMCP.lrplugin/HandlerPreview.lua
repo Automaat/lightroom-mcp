@@ -95,7 +95,8 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
     end
 
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, args.photo_id)
+    local lookup = args.render == "export" and PhotoLookup.resolveOneForWrite or PhotoLookup.resolveOne
+    local photo = lookup(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. tostring(args.photo_id))
     end

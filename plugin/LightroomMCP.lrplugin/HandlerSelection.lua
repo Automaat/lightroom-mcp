@@ -53,7 +53,7 @@ function SelectionHandler.setSelection(args)
     end
 
     local catalog = LrApplication.activeCatalog()
-    local resolved = PhotoLookup.resolveMany(catalog, ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, ids)
 
     local photos = {}
     local missing = {}

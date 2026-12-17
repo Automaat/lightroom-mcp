@@ -287,7 +287,7 @@ function MaskPointColorsHandler.editMaskPointColors(args)
     local photoId, maskId = MaskSelection.requireTarget(args)
     local request = requireRequest(args)
     requireSupport("edit_mask_point_colors", EDIT_CONTROLLER_FUNCTIONS)
-    local catalog, photo = MaskSelection.resolvePhoto(photoId)
+    local catalog, photo = MaskSelection.resolvePhotoForWrite(photoId)
 
     local outcome = DevelopSession.withPhoto("edit_mask_point_colors", catalog, photo, function()
         return MaskSelection.withMaskSelected(photoId, maskId, function()

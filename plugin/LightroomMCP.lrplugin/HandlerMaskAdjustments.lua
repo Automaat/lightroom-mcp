@@ -287,7 +287,7 @@ end
 
 local function resolvePhoto(photoId)
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, photoId)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, photoId)
     if not photo then
         error("Photo not found: " .. photoId)
     end

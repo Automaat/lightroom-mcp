@@ -721,7 +721,7 @@ local function capturedSettings(args)
     local catalog = LrApplication.activeCatalog()
     local sourceSettings
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
-    local photo = PhotoLookup.resolveOne(catalog, args.photo_id)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. args.photo_id)
     end
@@ -838,9 +838,10 @@ local AI_UPDATE_UNSUPPORTED_NOTE = "AI mask update needs Lightroom Classic 13.3 
 local DEVELOP_BATCH_CHUNK_SIZE = 10
 
 -- Paths can alias an ID or be shared by distinct virtual copies.
-local function resolveDevelopTargets(catalog, ids)
+local function resolveDevelopTargets(catalog, ids, dryRun)
+    local lookup = dryRun and PhotoLookup.resolveMany or PhotoLookup.resolveManyForWrite
     local targets, seen = {}, {}
-    for index, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+    for index, entry in ipairs(lookup(catalog, ids)) do
         if not entry.photo then
             entry.inputIndex = index
             targets[#targets + 1] = entry
@@ -1071,7 +1072,7 @@ function DevelopHandler.updateAISettings(args, context)
     end
     requireDryRun(args)
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, id)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, id)
     if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
     if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
     local function checkCancellation()
@@ -1202,7 +1203,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
     -- Resolve outside the write gate: the lookup scans the catalog and does
     -- not write, so holding the exclusive gate across it only serializes
     -- every other handler behind it.
-    local resolved = resolveDevelopTargets(catalog, args.photo_ids)
+    local resolved = resolveDevelopTargets(catalog, args.photo_ids, args.dry_run)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, normalizedPresetSettings(selectedPreset.preset), true)
     end
@@ -1253,7 +1254,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local sourceSettings
 
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
-    local source = PhotoLookup.resolveOne(catalog, args.source_id)
+    local lookup = args.dry_run and PhotoLookup.resolveOne or PhotoLookup.resolveOneForWrite
+    local source = lookup(catalog, args.source_id)
     if not source then
         error("Source photo not found: " .. args.source_id)
     end
@@ -1279,7 +1281,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
     toApply = AIMaskData.withoutComputedData(toApply)
     if not args.settings then toApply.orientation = nil end
 
-    local resolved = resolveDevelopTargets(catalog, args.target_ids)
+    local resolved = resolveDevelopTargets(catalog, args.target_ids, args.dry_run)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, toApply)
     end
@@ -1334,9 +1336,9 @@ function DevelopHandler.matchPhotoStyle(args)
     local sourceId = requirePhotoId(args.reference_id, 'reference_id')
     local targetIds = requirePhotoIdArray(args.target_ids, 'target_ids', MAX_BULK_PHOTO_IDS)
     local catalog = LrApplication.activeCatalog()
-    local source = PhotoLookup.resolveOne(catalog, sourceId)
+    local source = PhotoLookup.resolveOneForWrite(catalog, sourceId)
     if not source then error('Reference photo not found: ' .. sourceId) end
-    local resolved = PhotoLookup.resolveMany(catalog, targetIds)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, targetIds)
     for _, entry in ipairs(resolved) do
         if entry.photo and entry.photo.localIdentifier == source.localIdentifier then
             error('Reference photo must not appear in target_ids')
@@ -1416,7 +1418,7 @@ local function setDevelopSettingsBatch(args)
     end
 
     local catalog = LrApplication.activeCatalog()
-    local resolved = PhotoLookup.resolveMany(catalog, ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, ids)
     local photos, missing, byPhoto = {}, {}, {}
     for i, entry in ipairs(resolved) do
         if entry.photo then
@@ -1451,7 +1453,7 @@ function DevelopHandler.setDevelopSettings(args)
     local catalog = LrApplication.activeCatalog()
     local applied = false
 
-    local photo = PhotoLookup.resolveOne(catalog, args.photo_id)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. args.photo_id)
     end
@@ -1621,7 +1623,7 @@ function DevelopHandler.setCrop(args)
     end
 
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, photoId)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, photoId)
     if not photo then error("Photo not found: " .. photoId, 0) end
 
     local key = tostring(photo.localIdentifier)
@@ -1797,8 +1799,8 @@ function DevelopHandler.applyDenoise(args, context)
 
     local catalog = LrApplication.activeCatalog()
     local startedAt = LrDate.currentTime()
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     local outcome = DevelopSession.run("apply_denoise", catalog, args.restore_selection ~= false, function(state)
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
         local results, counts, remaining = denoiseAll(catalog, resolved, amount, state, startedAt, context)
         return { results = results, counts = counts, remaining = remaining }
     end)
@@ -1930,8 +1932,8 @@ function DevelopHandler.setProcessVersion(args, context)
     end
     local catalog = LrApplication.activeCatalog()
     local started = LrDate.currentTime()
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     return DevelopSession.run("set_process_version", catalog, args.restore_selection ~= false, function(state)
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
         local results, remaining, seen = {}, {}, {}
         local counts = { changed = 0, unchanged = 0, skipped = 0, failed = 0 }
         for _, entry in ipairs(resolved) do
@@ -2043,8 +2045,8 @@ function DevelopHandler.applyAutoAdjustments(args)
     end
     local catalog = LrApplication.activeCatalog()
     local startedAt = LrDate.currentTime()
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     return DevelopSession.run("apply_auto_adjustments", catalog, true, function(state)
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
         local results, remaining, seen = {}, {}, {}
         local counts = { applied = 0, unchanged = 0, skipped = 0, failed = 0 }
         for _, entry in ipairs(resolved) do
@@ -2165,8 +2167,8 @@ function DevelopHandler.resetDevelopAdjustments(args, context)
     end
     local catalog = LrApplication.activeCatalog()
     local startedAt = LrDate.currentTime()
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     return DevelopSession.run("reset_develop_adjustments", catalog, true, function(state)
-        local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
         local results, remaining, seen = {}, {}, {}
         local counts = { reset = 0, unchanged = 0, skipped = 0, failed = 0 }
         for _, entry in ipairs(resolved) do

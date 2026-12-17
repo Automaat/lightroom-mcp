@@ -201,7 +201,7 @@ function OrganizationHandler.setKeywords(args, context)
         end
     end
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     local missingIds = {}
     for _, entry in ipairs(resolved) do
         if not entry.photo then missingIds[#missingIds + 1] = tostring(entry.id) end
@@ -333,7 +333,7 @@ function OrganizationHandler.removeKeywordSubtree(args)
             end
         end
     else
-        resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+        resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     end
 
     local updated, removed = 0, 0
@@ -400,7 +400,7 @@ function OrganizationHandler.setRatingAndFlag(args)
     local ratingValue = args.rating
     if ratingValue == 0 then ratingValue = nil end
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     catalog:withWriteAccessDo("Set Rating and Flag", function()
         for _, entry in ipairs(resolved) do
@@ -441,7 +441,7 @@ function OrganizationHandler.setColorLabel(args)
     local missingIds = {}
     local missingCount = 0
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     catalog:withWriteAccessDo("Set Color Label", function()
         for _, entry in ipairs(resolved) do

@@ -281,7 +281,7 @@ function CollectionsHandler.addToCollection(args)
         findOneCollection(catalog, args.collection_name)
     end)
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     catalog:withWriteAccessDo("Add Photos to Collection", function()
         -- Looked up again rather than carried across gates: the check above
@@ -351,7 +351,7 @@ function CollectionsHandler.removeFromCollection(args)
         error(problem)
     end
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     catalog:withWriteAccessDo("Remove Photos from Collection", function()
         local matches = findAllCollections(catalog, args.collection_name)

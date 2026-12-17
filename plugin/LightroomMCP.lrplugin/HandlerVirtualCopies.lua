@@ -51,7 +51,7 @@ end
 
 local function resolve(catalog, ids)
     local photos, missing, seen = {}, {}, {}
-    for _, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+    for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, ids)) do
         if not entry.photo then
             missing[#missing + 1] = tostring(entry.id)
         elseif not seen[entry.photo] then

@@ -51,13 +51,21 @@ function MaskSelection.requireVersionAtLeast(toolName, major, minor, label)
     end
 end
 
-function MaskSelection.resolvePhoto(photoId)
+local function resolvePhoto(photoId, lookup)
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, photoId)
+    local photo = lookup(catalog, photoId)
     if not photo then
         error("Photo not found: " .. photoId)
     end
     return catalog, photo
+end
+
+function MaskSelection.resolvePhoto(photoId)
+    return resolvePhoto(photoId, PhotoLookup.resolveOne)
+end
+
+function MaskSelection.resolvePhotoForWrite(photoId)
+    return resolvePhoto(photoId, PhotoLookup.resolveOneForWrite)
 end
 
 local function listMaskIds()

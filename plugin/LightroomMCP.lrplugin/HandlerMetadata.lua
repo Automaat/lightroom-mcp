@@ -513,7 +513,7 @@ function MetadataHandler.setGps(args, context)
     local missingIds = {}
     local missingCount = 0
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     local progress = CatalogWrite.chunked(catalog, "Set GPS", resolved, function(entry)
         if entry.photo then
@@ -582,7 +582,7 @@ function MetadataHandler.setLocation(args, context)
     local missingIds = {}
     local missingCount = 0
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     local progress = CatalogWrite.chunked(catalog, "Set Location", resolved, function(entry)
         if entry.photo then
@@ -658,7 +658,7 @@ function MetadataHandler.setMetadata(args, context)
     local missingIds = {}
     local missingCount = 0
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     for _, entry in ipairs(resolved) do
         if entry.photo then

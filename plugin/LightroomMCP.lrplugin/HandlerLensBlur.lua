@@ -41,14 +41,14 @@ local function requireApi()
     end
 end
 
-local function target(args)
+local function target(args, lookup)
     requireApi()
     local id = args.photo_id
     if (type(id) ~= 'string' or not id:find('%S')) and not finite(id) then
         error('photo_id is required')
     end
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, id)
+    local photo = lookup(catalog, id)
     if not photo then error('Photo not found: ' .. tostring(id)) end
     local settings
     catalog:withReadAccessDo(function() settings = photo:getDevelopSettings() end)
@@ -180,7 +180,7 @@ end
 
 function Handler.get(args)
     args = args or {}
-    local catalog, photo = target(args)
+    local catalog, photo = target(args, PhotoLookup.resolveOne)
     return DevelopSession.withPhoto('get_lens_blur', catalog, photo, function()
         requireProcess()
         local result = read(catalog, photo)
@@ -191,7 +191,7 @@ end
 
 function Handler.set(args)
     args = args or {}
-    local catalog, photo = target(args)
+    local catalog, photo = target(args, PhotoLookup.resolveOneForWrite)
     return DevelopSession.withPhoto('set_lens_blur', catalog, photo, function()
         requireProcess()
         validate(args)

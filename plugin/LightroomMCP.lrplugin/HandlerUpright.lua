@@ -253,7 +253,7 @@ local function setGuidesBatch(args)
     local catalog = LrApplication.activeCatalog()
     local ids = {}
     for i, item in ipairs(items) do ids[i] = item.photoId end
-    local resolved = PhotoLookup.resolveMany(catalog, ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, ids)
     local startedAt = LrDate.currentTime()
 
     local results, remaining = {}, {}
@@ -318,7 +318,7 @@ function UprightHandler.setGuides(args)
     local displayed = UprightGuides.parseGuides(args.guides)
 
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, photoId)
+    local photo = PhotoLookup.resolveOneForWrite(catalog, photoId)
     if not photo then error("Photo not found: " .. photoId, 0) end
     local prep = prepare(catalog, photo, photoId, displayed)
 

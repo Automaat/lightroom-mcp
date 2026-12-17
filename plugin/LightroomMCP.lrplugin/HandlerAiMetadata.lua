@@ -32,7 +32,7 @@ function Handler.setAiMetadata(args)
     end
 
     local catalog = LrApplication.activeCatalog()
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     local updated, missing = 0, {}
     catalog:withWriteAccessDo('Set AI Metadata', function()
         for _, entry in ipairs(resolved) do
