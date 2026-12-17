@@ -1,10 +1,21 @@
 local helper = require 'spec_helper'
 
+-- Lightroom's protected calls allow a task to yield, unlike Lua 5.1 pcall.
+local function taskPcall(fn, ...)
+    local task = coroutine.create(fn)
+    local ok, value, detail = coroutine.resume(task, ...)
+    while ok and coroutine.status(task) == "suspended" do
+        coroutine.yield(value)
+        ok, value, detail = coroutine.resume(task)
+    end
+    return ok, value, detail
+end
+
 local function setup(photos)
     local catalog = helper.fakeCatalog({ photos = photos })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrTasks = { pcall = pcall, yield = function() end, sleep = coroutine.yield },
+        LrTasks = { pcall = taskPcall, yield = function() end, sleep = coroutine.yield },
         LrFileUtils = { exists = function(path)
             if path == "/denied" then error("permission denied") end
             if path == "/offline" then return false end
