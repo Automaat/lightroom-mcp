@@ -963,7 +963,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get catalog info",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerCatalog.getCatalogInfo",
-    description: "Return the open catalog's path and name and the Lightroom version.",
+    description: "Return catalog path/name, Lightroom build, platform, plugin version and runtime capabilities. Check available and reason before calling. Photo requirements (process version, mask schema, depth) are not evaluated.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {

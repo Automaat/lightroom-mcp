@@ -14,6 +14,16 @@ Everything that needs no Lightroom (PNG/EXIF encoders, orientation maths, manife
 - Back up the installed bundle outside `$TMPDIR` (macOS wipes it), restore it afterwards, verify with `diff -rq`.
 - End the session on the real catalog in the Library module, ports 58763/58764 listening, Plug-in Manager closed, and `node tests/e2e/mcp-runner.mjs tool list_collections '{"limit":1}'` answering.
 
+## Compatibility report
+
+Run `node tests/e2e/live/compatibility.mjs` after bootstrap with the candidate bundle loaded. Capture stdout as JSON. The report lists Lightroom and plugin builds, platform, feature flags, generated fixture names and check outcomes. It excludes paths, catalog names, photo IDs, metadata and raw error messages. A failure exits nonzero. A skip means the stated check was not run.
+
+- The script imports fresh synthetic PNGs beside the marked throwaway catalog. It creates a virtual copy of chart80 and checks both directions of the master/copy link on the first metadata read.
+- It requests a new star rating for a mixed batch containing the ramp256 ID followed by the shared chart80 path. The error must name the master and copy IDs in order, and all three ratings must stay unchanged.
+- On hosts with `remove_photos_from_catalog`, the script removes only its disposable wide_plain record. That handler selects the new folder and restores the previous source. The script repeats both checks after the switch. The generated files and remaining records stay in the throwaway catalog for inspection. Use a fresh throwaway catalog or discard the test copy after testing.
+
+`get_catalog_info` reports runtime support without examining the selected photo. A false `available` gives a `reason` and, where applicable, the missing `call` or `minimum` Lightroom version. `mask_geometry` and `depth_range` report tested major/minor versions. Their `photo_requirements.process_versions` are stored ProcessVersion values. The actual write still checks the photo's process version, existing mask schema and, for depth, device depth. Lens Blur uses the Process Version label instead. Availability does not override server toolsets, read-only mode or catalog restrictions.
+
 ## Bootstrap
 
 ```sh

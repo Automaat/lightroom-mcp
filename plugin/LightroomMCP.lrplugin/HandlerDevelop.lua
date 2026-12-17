@@ -10,6 +10,7 @@ local AIMaskData = require 'AIMaskData'
 local CatalogWrite = require 'CatalogWrite'
 local PhotoLookup = require 'PhotoLookup'
 local DevelopSession = require 'DevelopSession'
+local RuntimeSupport = require 'RuntimeSupport'
 local GuardedMaskWrite = require 'GuardedMaskWrite'
 local ImageFrame = require 'ImageFrame'
 local Log = require 'Log'
@@ -1664,9 +1665,7 @@ local function requireDenoiseAmount(value)
 end
 
 local function requireDenoiseSupport()
-    if type(LrDevelopController.getEnhancePanelState) ~= "function"
-            or type(LrDevelopController.setEnhance) ~= "function"
-            or type(LrDevelopController.changeDenoiseAmount) ~= "function" then
+    if RuntimeSupport.missing(LrDevelopController, RuntimeSupport.denoise) then
         error("apply_denoise needs Lightroom Classic 15 or later")
     end
 end
@@ -1926,8 +1925,7 @@ function DevelopHandler.setProcessVersion(args, context)
     if args.restore_selection ~= nil and type(args.restore_selection) ~= "boolean" then
         error("restore_selection must be a boolean")
     end
-    if type(LrDevelopController.getProcessVersion) ~= "function"
-        or type(LrDevelopController.setProcessVersion) ~= "function" then
+    if RuntimeSupport.missing(LrDevelopController, RuntimeSupport.processVersion) then
         error("set_process_version is unavailable in this Lightroom version")
     end
     local catalog = LrApplication.activeCatalog()

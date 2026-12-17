@@ -5,6 +5,7 @@ local LrTasks = import 'LrTasks'
 
 local Log = require 'Log'
 local PhotoSources = require 'PhotoSources'
+local RuntimeSupport = require 'RuntimeSupport'
 
 local DevelopSession = {}
 
@@ -16,7 +17,6 @@ local RESELECT_SECONDS = 1
 local POLL_SECONDS = 0.1
 local PHOTO_SETTLE_SECONDS = 0.5
 
-local MASK_API_FUNCTIONS = { "getAllMasks", "selectMask", "selectMaskTool" }
 local MASK_API_MINIMUM_VERSION = "Lightroom Classic 11"
 
 local runningTool = nil
@@ -208,10 +208,8 @@ function DevelopSession.withPhoto(toolName, catalog, photo, fn)
 end
 
 function DevelopSession.requireMaskApi(toolName)
-    for _, name in ipairs(MASK_API_FUNCTIONS) do
-        if type(LrDevelopController[name]) ~= "function" then
-            error(toolName .. " needs " .. MASK_API_MINIMUM_VERSION .. " or later")
-        end
+    if RuntimeSupport.missing(LrDevelopController, RuntimeSupport.masks) then
+        error(toolName .. " needs " .. MASK_API_MINIMUM_VERSION .. " or later")
     end
 end
 

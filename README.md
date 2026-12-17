@@ -205,7 +205,7 @@ The Develop toolset includes presets, settings, snapshots, virtual copies, style
 | `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
 | `get_ai_metadata` | Read private AI scores and reasons for up to 1000 photos in one batch. |
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
-| `get_catalog_info` | Path and name of the open catalog and the Lightroom version (`major`, `minor`, `revision`, `build`). |
+| `get_catalog_info` | Open catalog path and name, `lightroom_version` and `plugin_version` (major, minor, revision, build), platform and runtime `capabilities`. Each feature reports `available` and a reason when unavailable. See [runtime checks](tests/e2e/live/README.md#compatibility-report). |
 | `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
 | `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
 | `resolve_photo_ids` | Map up to 5000 file names to photo IDs in one call, across the catalog or one folder (optionally with subfolders). Matching ignores ASCII case and Unicode normalization (NFC or NFD); virtual copies are skipped unless `include_virtual_copies` is true. Returns `resolved`, `ambiguous` (names several photos share) and `missing`. |

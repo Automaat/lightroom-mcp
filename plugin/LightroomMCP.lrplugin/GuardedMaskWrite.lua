@@ -380,9 +380,31 @@ function GuardedMaskWrite.compareEntries(expected, actual)
     return problems
 end
 
-local function versionLabel()
-    local version = LrApplication.versionTable()
+local function versionLabel(version)
+    version = version or LrApplication.versionTable()
     return tostring(version.major) .. "." .. tostring(version.minor)
+end
+
+function GuardedMaskWrite.capability(version, maskApi, depth)
+    local label = versionLabel(version)
+    local tested = depth and DEPTH_RANGE_LIGHTROOM_VERSIONS or TESTED_LIGHTROOM_VERSIONS
+    local result = {
+        available = false,
+        tested_versions = sortedKeys(tested),
+        photo_requirements = {
+            process_versions = sortedKeys(TESTED_PROCESS_VERSIONS),
+            compatible_mask_schema = true,
+            device_depth = depth or nil,
+        },
+    }
+    if not TESTED_LIGHTROOM_VERSIONS[label] or not tested[label] then
+        result.reason = "untested_version"
+    elseif not maskApi.available then
+        result.reason, result.call = maskApi.reason, maskApi.call
+    else
+        result.available = true
+    end
+    return result
 end
 
 local function requireTestedVersions(processVersion)
