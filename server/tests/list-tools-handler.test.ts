@@ -17,6 +17,8 @@ const EXPECTED_TOOL_NAMES = [
   'search_photos',
   'get_selected_photos',
   'get_photo_metadata',
+  'build_smart_previews',
+  'remove_smart_previews',
   'summarize_develop_settings',
   'get_photo_preview',
   'get_photo_previews',
@@ -116,8 +118,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 83 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(83);
+  it('contains exactly 85 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(85);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -246,13 +248,13 @@ describe('listToolsHandler', () => {
   });
 
   it('returns { tools: TOOL_DEFINITIONS }', () => {
-    const result = listToolsHandler(new Set(['core', 'develop', 'masks']));
+    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
   });
 
   it('keeps repeated tool lists byte-identical and in contract order', () => {
-    expect(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks'])))).toBe(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks']))));
-    expect(listToolsHandler(new Set(['core', 'develop', 'masks'])).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
+    expect(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow'])))).toBe(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow']))));
+    expect(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow'])).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
   });
 
   it.each(TOOL_DEFINITIONS.filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === true).map((tool) => [tool.name, tool.description] as const))(

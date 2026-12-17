@@ -67,10 +67,10 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
   afterEach(() => { jest.restoreAllMocks(); });
 
   it.each(['flag', 'env', 'bundle'])('gates discovery and forwarding via %s', async source => {
-    // Exercise the real listing and call gates before these groups have their first contracts.
+    // Stand-ins exercise groups that still lack a reader or writer.
     const read = 'list_masks';
-    const write = 'create_mask';
-    for (const name of [read, write]) {
+    const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews'] : ['create_mask'];
+    for (const name of group === 'workflow' ? [read] : [read, ...writes]) {
       jest.replaceProperty(TOOL_CONTRACTS.find(tool => tool.name === name)!, 'toolset', group);
     }
 
@@ -96,7 +96,7 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
           await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
           const names = (await client.listTools()).tools.map(tool => tool.name);
           expect(names).toContain('search_photos');
-          for (const name of [read, write]) {
+          for (const name of [read, ...writes]) {
             const allowed = (selection === group || selection === 'all') && (name === read || !readOnly);
             expect(names.includes(name)).toBe(allowed);
             callTool.mockClear();

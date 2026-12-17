@@ -16,6 +16,7 @@ local HandlerFolders = require 'HandlerFolders'
 local HandlerCatalog = require 'HandlerCatalog'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
+local HandlerSmartPreviews = require 'HandlerSmartPreviews'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
 local HandlerLensBlur = require 'HandlerLensBlur'
 local HandlerDevelopRange = require 'HandlerDevelopRange'
@@ -232,6 +233,8 @@ local DISPATCH = {
     set_lens_blur = HandlerLensBlur.set,
     get_develop_range = HandlerDevelopRange.get,
     get_photo_metadata = HandlerMetadata.getPhotoMetadata,
+    build_smart_previews = HandlerSmartPreviews.build,
+    remove_smart_previews = HandlerSmartPreviews.remove,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_previews = HandlerPreview.getPhotoPreviews,
@@ -383,6 +386,7 @@ end
 
 local activeRequests = {}
 local LONG_ACTIONS = {
+    build_smart_previews = true, remove_smart_previews = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     update_ai_settings = true,
     create_mask_batch = true, reset_develop_adjustments = true,

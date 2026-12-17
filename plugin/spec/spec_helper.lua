@@ -19,6 +19,7 @@ end
 -- Pure helper namespaces every spec gets unless it installs its own. lower is
 -- ASCII-only here; Lightroom's folds Unicode.
 local defaultImports = {
+    LrFileUtils = {},
     LrStringUtils = { lower = string.lower },
     LrTasks = { pcall = pcall },
     LrDate = { currentTime = function() return 0 end },
@@ -57,7 +58,7 @@ end
 local VALID_METADATA_KEYS = {}
 for _, key in ipairs({
     -- File / catalog
-    "fileName", "fileSize", "fileFormat", "path", "dimensions",
+    "fileName", "fileSize", "fileFormat", "path", "dimensions", "smartPreviewInfo",
     "rating", "colorNameForLabel", "pickStatus", "keywords",
     "uuid", "isVirtualCopy", "isExported", "croppedDimensions", "dateTimeOriginalISO8601",
     "masterPhoto", "virtualCopies", "orientation", "lastEditTime", "editCount",
