@@ -844,6 +844,24 @@ end
 -- of progress and of cancel.
 local DEVELOP_BATCH_CHUNK_SIZE = 10
 
+-- Paths can alias an ID or be shared by distinct virtual copies.
+local function resolveDevelopTargets(catalog, ids)
+    local targets, seen = {}, {}
+    for index, entry in ipairs(PhotoLookup.resolveMany(catalog, ids)) do
+        if not entry.photo then
+            entry.inputIndex = index
+            targets[#targets + 1] = entry
+        else
+            local key = tostring(entry.photo.localIdentifier)
+            if not seen[key] then
+                seen[key] = true
+                targets[#targets + 1] = entry
+            end
+        end
+    end
+    return targets
+end
+
 -- applyDevelopSettings has no AI flag and the applyDevelopPreset one reportedly
 -- reopens the modal-dialog lockup, so recompute in a second write transaction
 -- (same-transaction calls do not see the new settings).
@@ -1072,10 +1090,10 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
     local keys = sortedSettingKeys(settings)
     local normalized = withoutVolatileIds(withoutComputedAIMaskData(settings))
     local detailBytes, missingBytes = 0, 0
-    for index, entry in ipairs(resolved) do
+    for _, entry in ipairs(resolved) do
         if not entry.photo then
             result.missing_count = result.missing_count + 1
-            result.missing_indices[#result.missing_indices + 1] = index
+            result.missing_indices[#result.missing_indices + 1] = entry.inputIndex
             local id = tostring(entry.id)
             local bytes = #JSON:encode(id)
             if not result.missing_truncated and missingBytes + bytes <= DRY_RUN_MISSING_BUDGET then
@@ -1141,7 +1159,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
     -- Resolve outside the write gate: the lookup scans the catalog and does
     -- not write, so holding the exclusive gate across it only serializes
     -- every other handler behind it.
-    local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local resolved = resolveDevelopTargets(catalog, args.photo_ids)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, normalizedPresetSettings(selectedPreset.preset), true)
     end
@@ -1215,7 +1233,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
     toApply = withoutComputedAIMaskData(toApply)
     if not args.settings then toApply.orientation = nil end
 
-    local resolved = PhotoLookup.resolveMany(catalog, args.target_ids)
+    local resolved = resolveDevelopTargets(catalog, args.target_ids)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, toApply)
     end
