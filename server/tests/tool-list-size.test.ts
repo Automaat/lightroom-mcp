@@ -4,17 +4,18 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
+// Full listing at the #579 budget review: 109,110 characters (25,053 read-only).
 // Each new group starts with an empty listing (12 characters). Review its first
 // contract and the combined sizes explicitly before allocating a larger budget.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
-  { toolsets: ['core'], write: 41_500, readOnly: 18_000 },
-  { toolsets: ['develop'], write: 32_500, readOnly: 7_000 },
-  { toolsets: ['core', 'develop'], write: 73_000, readOnly: 24_500 },
-  { toolsets: ['masks'], write: 42_000, readOnly: 4_000 },
-  { toolsets: ['core', 'masks'], write: 82_000, readOnly: 20_000 },
-  { toolsets: ['develop', 'masks'], write: 72_000, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 112_500, readOnly: 26_500 },
+  { toolsets: ['core'], write: 41_000, readOnly: 17_500 },
+  { toolsets: ['develop'], write: 32_400, readOnly: 7_000 },
+  { toolsets: ['core', 'develop'], write: 72_900, readOnly: 24_100 },
+  { toolsets: ['masks'], write: 38_500, readOnly: 4_000 },
+  { toolsets: ['core', 'masks'], write: 78_500, readOnly: 19_500 },
+  { toolsets: ['develop', 'masks'], write: 70_500, readOnly: 10_000 },
+  { toolsets: ['core', 'develop', 'masks'], write: 110_500, readOnly: 26_100 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>
