@@ -736,8 +736,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         sections: {
           type: "array",
-          items: { type: "string", enum: ["developSettings", "masks"] },
-          description: "Optional sections per photo; omitted or empty adds none. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
+          items: { type: "string", enum: ["developSettings", "masks", "availability"] },
+          description: "availability gives original (path) and lightroomHint online/offline/unknown, smartPreview and optional smartPreviewInfo. No export guarantee. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
         },
         develop_groups: {
           type: "array",
@@ -746,6 +746,37 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders",
         },
       },
+    },
+  },
+  {
+    name: "build_smart_previews",
+    toolset: "workflow",
+    title: "Build Smart Previews",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    luaHandler: "HandlerSmartPreviews.build",
+    description: "Build offline editing copies. Ordered results by id: created, existed, offline, unknown, unsupported_video, missing, duplicate, failed or not_attempted (cancelled).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_ids: { ...photoIdArray("Photo IDs or paths"), maxItems: 100 } },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "remove_smart_previews",
+    toolset: "workflow",
+    title: "Remove Smart Previews",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerSmartPreviews.remove",
+    description: "Discard offline editing copies, keeping originals. Ordered results by id: deleted, absent, unknown, unsupported_video, missing, duplicate, failed or not_attempted (cancelled).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or paths"), maxItems: 100 },
+        confirm: { type: "boolean", enum: [true], description: "Consent to losing offline access" },
+      },
+      required: ["photo_ids", "confirm"],
     },
   },
   {

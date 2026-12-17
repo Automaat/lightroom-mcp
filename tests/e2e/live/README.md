@@ -4,6 +4,8 @@ Reproducible fixtures and helpers for live testing the plugin against a real Lig
 
 Everything that needs no Lightroom (PNG/EXIF encoders, orientation maths, manifest verification, catalog guard, preview maths) has unit tests in `unit/`. CI runs them (`mise run live:test`).
 
+Run `node tests/e2e/live/smart-previews.mjs` with the candidate installed in a throwaway catalog. It imports a fresh copy of the wide JPEG, builds a Smart Preview, temporarily moves the copy offline and checks confirmed removal. The restored copy stays in the throwaway catalog.
+
 ## Safety rules
 
 - Live tests run only in a throwaway catalog. `lib/catalog-guard.mjs` finds the open catalog from Lightroom's open files (`lsof`) and refuses unless its folder holds `lrmcp-live-catalog.json` (written by `setup-catalog.mjs`) or `LRMCP_LIVE_THROWAWAY_CATALOG` names it. The real catalog (`~/Pictures/Lightroom`) is always refused, marker or not.

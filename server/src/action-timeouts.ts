@@ -15,6 +15,8 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
   const bulkWrite = Math.max(BULK_WRITE_FLOOR_MS, requestTimeoutMs);
   return {
     get_photo_previews: 30_000,
+    build_smart_previews: longRunning,
+    remove_smart_previews: longRunning,
     set_keywords: bulkWrite,
     set_location: bulkWrite,
     set_gps: bulkWrite,

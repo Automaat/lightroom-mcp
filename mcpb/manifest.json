@@ -49,7 +49,15 @@
     },
     {
       "name": "get_photo_metadata",
-      "description": "Detailed metadata for one photo_id or up to 100 photo_ids; sections: [\"developSettings\", \"masks\"] adds develop settings and saved mask state for each."
+      "description": "Read 1–100 photos with optional developSettings, masks and advisory availability."
+    },
+    {
+      "name": "build_smart_previews",
+      "description": "Build Smart Previews for offline editing."
+    },
+    {
+      "name": "remove_smart_previews",
+      "description": "Discard Smart Previews with confirmation."
     },
     {
       "name": "get_photo_preview",

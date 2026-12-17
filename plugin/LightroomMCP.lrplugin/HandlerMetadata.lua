@@ -5,6 +5,7 @@ local CatalogWrite = require 'CatalogWrite'
 local KeywordTree = require 'KeywordTree'
 local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
+local SmartPreviews = require 'HandlerSmartPreviews'
 local Log = require 'Log'
 
 local MetadataHandler = {}
@@ -408,7 +409,7 @@ function MetadataHandler.getPhotoMetadata(args)
 
     local sections = {}
     for _, section in ipairs(args.sections or {}) do
-        if section ~= "developSettings" and section ~= "masks" then
+        if section ~= "developSettings" and section ~= "masks" and section ~= "availability" then
             error("Unknown sections entry: " .. tostring(section))
         end
         sections[section] = true
@@ -448,6 +449,12 @@ function MetadataHandler.getPhotoMetadata(args)
     -- photos can outlast the server timeout while Lightroom is busy writing
     -- XMP, and nothing else in the plug-in (pings included) runs meanwhile.
     local photos, missing = {}, {}
+    local availability = {}
+    if sections.availability then
+        for _, photo in ipairs(found) do
+            availability[photo] = availability[photo] or SmartPreviews.availability(photo, raw[photo] or {})
+        end
+    end
     local pathOfKeyword = {}
     for start = 1, #resolved, READ_CHUNK_SIZE do
         if start > 1 and LrTasks.yield then LrTasks.yield() end
@@ -459,6 +466,7 @@ function MetadataHandler.getPhotoMetadata(args)
                     photos[#photos + 1] = readPhotoMetadata(photo, sections, raw[photo] or {},
                         formatted[photo] or {},
                         accessibility and (accessibility[photo] or {}) or guardedAccessibility(photo), pathOfKeyword)
+                    photos[#photos].availability = availability[photo]
                 else
                     missing[#missing + 1] = tostring(entry.id)
                 end

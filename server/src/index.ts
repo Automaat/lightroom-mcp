@@ -33,10 +33,12 @@ import {
   lightroomModulesDir,
 } from "./install-plugin.js";
 
-// The plug-in stops these at a chunk boundary on cancel (CatalogWrite.lua),
+// The plug-in stops these between chunks or individual Smart Previews on cancel,
 // so a timed-out call is cancelled. Others are left to finish: an export
 // cancelled on timeout would drop the remaining_ids its late reply carries.
-const CHUNKED_WRITE_ACTIONS = new Set(["set_keywords", "set_location", "set_gps", "set_metadata"]);
+const CHUNKED_WRITE_ACTIONS = new Set([
+  "set_keywords", "set_location", "set_gps", "set_metadata", "build_smart_previews", "remove_smart_previews",
+]);
 const WRITE_ACTIONS = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
 // Keep this interval in sync with HEARTBEAT_INTERVAL_SECONDS in
 // PluginInfoProvider.lua. See heartbeat.ts for what this drives.

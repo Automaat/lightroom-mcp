@@ -47,6 +47,20 @@ describe('validateToolArgs', () => {
       expect(dispatch).not.toHaveBeenCalled();
     });
   });
+  it('requires explicit Smart Preview targets and confirmation for removal', () => {
+    const photo_ids = [1, '/photo.jpg'];
+    expect(validateToolArgs('get_photo_metadata', { photo_ids, sections: ['availability'] })).toBeNull();
+    expect(validateToolArgs('build_smart_previews', { photo_ids })).toBeNull();
+    expect(validateToolArgs('remove_smart_previews', { photo_ids, confirm: true })).toBeNull();
+    for (const confirm of [undefined, false, 'true', 1]) {
+      expect(validateToolArgs('remove_smart_previews', { photo_ids, confirm })).toContain('confirm');
+    }
+    for (const ids of [[], Array(101).fill(1), ['']]) {
+      expect(validateToolArgs('build_smart_previews', { photo_ids: ids })).toContain('photo_ids');
+      expect(validateToolArgs('remove_smart_previews', { photo_ids: ids, confirm: true })).toContain('photo_ids');
+    }
+  });
+
   describe('get_photo_metadata batches', () => {
     it('accepts mixed selectors, repeats and the cap with shared sections', () => {
       for (const photo_ids of [[914, '/a.jpg', 914], Array.from({ length: 100 }, (_, i) => i + 1)]) {
