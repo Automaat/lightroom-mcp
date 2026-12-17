@@ -3,6 +3,7 @@ local LrDevelopController = import 'LrDevelopController'
 local LrTasks = import 'LrTasks'
 
 local DevelopSession = require 'DevelopSession'
+local RuntimeSupport = require 'RuntimeSupport'
 local PhotoLookup = require 'PhotoLookup'
 local ProcessVersionLabel = require 'ProcessVersionLabel'
 
@@ -29,15 +30,10 @@ local function close(a, b)
 end
 
 local function requireApi()
-    local version = LrApplication.versionTable()
-    if version.major < 13 or (version.major == 13 and version.minor < 3) then
-        error('Lens Blur needs Lightroom Classic 13.3 or later')
-    end
-    for _, name in ipairs({ 'getProcessVersion', 'getValue', 'getRange', 'setValue',
-        'getSelectedLensBlurBokeh', 'setLensBlurBokeh', 'stopTracking' }) do
-        if type(LrDevelopController[name]) ~= 'function' then
-            error('Lens Blur needs Lightroom Classic 13.3 or later: missing ' .. name)
-        end
+    local support = RuntimeSupport.lensBlur(LrApplication.versionTable() or {}, LrDevelopController)
+    if not support.available then
+        local detail = support.call and (": missing " .. support.call) or ""
+        error("Lens Blur needs Lightroom Classic 13.3 or later" .. detail)
     end
 end
 

@@ -13,7 +13,7 @@ local WRITE_CONFIRM_TIMEOUT_SECONDS = 2
 local WRITE_ATTEMPTS = 2
 local WRITE_PERSIST_SETTLE_SECONDS = 0.5
 
-local CONTROLLER_FUNCTIONS = { "setValue", "getValue" }
+local CONTROLLER_FUNCTIONS = require('RuntimeSupport').curves
 
 local function requireCurveSupport(toolName)
     MaskSelection.requireControllerFunctions(toolName, CONTROLLER_FUNCTIONS, MaskCurves.MINIMUM_VERSION_LABEL)

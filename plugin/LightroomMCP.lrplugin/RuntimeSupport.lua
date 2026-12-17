@@ -1,0 +1,76 @@
+local MaskCurves = require 'MaskCurves'
+local MaskPointColors = require 'MaskPointColors'
+
+local RuntimeSupport = {}
+
+RuntimeSupport.masks = { "getAllMasks", "selectMask", "selectMaskTool" }
+RuntimeSupport.denoise = { "getEnhancePanelState", "setEnhance", "changeDenoiseAmount" }
+RuntimeSupport.processVersion = { "getProcessVersion", "setProcessVersion" }
+RuntimeSupport.curves = { "getSelectedMask", "setValue", "getValue" }
+RuntimeSupport.pointColor = {
+    "getSelectedMask", "getValue", "getSelectedPointColorSwatchIndex", "selectPointColorSwatch",
+    "addPointColorSwatch", "updateSelectedPointColorSwatch", "deletePointColorSwatch",
+}
+
+function RuntimeSupport.missing(api, calls)
+    for _, name in ipairs(calls) do
+        if type(api[name]) ~= "function" then return name end
+    end
+end
+
+local function callsAvailable(api, calls)
+    local missing = RuntimeSupport.missing(api, calls)
+    if missing then return { available = false, reason = "missing_call", call = missing } end
+    return { available = true }
+end
+
+local function check(version, major, minor, api, calls)
+    if type(version.major) ~= "number" or type(version.minor) ~= "number" then
+        return { available = false, reason = "unknown_version" }
+    end
+    if version.major < major or (version.major == major and version.minor < minor) then
+        return { available = false, reason = "requires_lightroom", minimum = major .. "." .. minor }
+    end
+    return callsAvailable(api, calls)
+end
+
+function RuntimeSupport.spots(version, controller)
+    return check(version, 14, 1, controller, {
+        "getAllSpots", "getSelectedTool", "selectTool", "goToRemove",
+        "setSelectedSpotIndex", "getSelectedSpotIndex", "getSelectedSpotParams",
+        "setSelectedSpotParams", "deleteSelectedSpot",
+    })
+end
+
+function RuntimeSupport.lensBlur(version, controller)
+    return check(version, 13, 3, controller, {
+        "getProcessVersion", "getValue", "getRange", "setValue",
+        "getSelectedLensBlurBokeh", "setLensBlurBokeh", "stopTracking",
+    })
+end
+
+function RuntimeSupport.features(version, controller, catalog, selection)
+    local masks = check(version, 11, 0, controller, RuntimeSupport.masks)
+    local function maskFeature(rules, calls)
+        if not masks.available then return masks end
+        return check(version, rules.MINIMUM_MAJOR, rules.MINIMUM_MINOR, controller, calls)
+    end
+    local lensBlur = RuntimeSupport.lensBlur(version, controller)
+    lensBlur.photo_requirements = { minimum_process_version_label = "Version 3" }
+    local denoise = check(version, 15, 0, controller, RuntimeSupport.denoise)
+    denoise.photo_requirements = { denoise_enabled = true }
+    return {
+        list_masks = masks,
+        mask_curves = maskFeature(MaskCurves, RuntimeSupport.curves),
+        mask_point_color = maskFeature(MaskPointColors, RuntimeSupport.pointColor),
+        delete_empty_masks = check(version, 14, 0, catalog, { "deleteAllEmptyMasks" }),
+        remove_photos_from_catalog = check(version, 14, 3, selection, { "removeFromCatalog" }),
+        spots = RuntimeSupport.spots(version, controller),
+        lens_blur = lensBlur,
+        apply_denoise = denoise,
+        set_process_version = callsAvailable(controller, RuntimeSupport.processVersion),
+        create_virtual_copies = callsAvailable(catalog, { "createVirtualCopies" }),
+    }
+end
+
+return RuntimeSupport

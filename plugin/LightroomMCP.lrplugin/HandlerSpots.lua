@@ -3,12 +3,10 @@ local LrDevelopController = import 'LrDevelopController'
 local LrTasks = import 'LrTasks'
 
 local DevelopSession = require 'DevelopSession'
+local RuntimeSupport = require 'RuntimeSupport'
 local PhotoLookup = require 'PhotoLookup'
 
 local HandlerSpots = {}
-local REQUIRED = { 'getAllSpots', 'getSelectedTool', 'selectTool', 'goToRemove',
-    'setSelectedSpotIndex', 'getSelectedSpotIndex', 'getSelectedSpotParams',
-    'setSelectedSpotParams', 'deleteSelectedSpot' }
 
 local function copy(value)
     if type(value) ~= 'table' then return value end
@@ -28,14 +26,8 @@ local function same(left, right)
 end
 
 local function requireApi(name)
-    local version = LrApplication.versionTable()
-    if version.major < 14 or (version.major == 14 and version.minor < 1) then
+    if not RuntimeSupport.spots(LrApplication.versionTable() or {}, LrDevelopController).available then
         error(name .. ' needs Lightroom Classic 14.1 or later')
-    end
-    for _, key in ipairs(REQUIRED) do
-        if type(LrDevelopController[key]) ~= 'function' then
-            error(name .. ' needs Lightroom Classic 14.1 or later')
-        end
     end
 end
 

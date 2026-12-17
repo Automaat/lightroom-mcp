@@ -21,14 +21,7 @@ local ACTIONS = { "add", "update", "delete", "clear" }
 local ACTION_LOOKUP = {}
 for _, action in ipairs(ACTIONS) do ACTION_LOOKUP[action] = true end
 
-local EDIT_CONTROLLER_FUNCTIONS = {
-    "getValue",
-    "getSelectedPointColorSwatchIndex",
-    "selectPointColorSwatch",
-    "addPointColorSwatch",
-    "updateSelectedPointColorSwatch",
-    "deletePointColorSwatch",
-}
+local EDIT_CONTROLLER_FUNCTIONS = require('RuntimeSupport').pointColor
 
 local function requireSupport(toolName, functionNames)
     MaskSelection.requireControllerFunctions(toolName, functionNames, MaskPointColors.MINIMUM_VERSION_LABEL)
