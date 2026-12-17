@@ -186,6 +186,8 @@ Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide w
 
 Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
 
+A master and its virtual copies share a file path. For catalog writes, use their numeric photo IDs. A shared path rejects the whole batch before any photo changes. The error lists the master ID first, followed by the copy IDs. Reads and dry runs still use the last match in catalog order.
+
 The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
 
 | Tool | What it does |

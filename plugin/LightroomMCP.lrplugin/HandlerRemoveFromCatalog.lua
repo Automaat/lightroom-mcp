@@ -93,7 +93,7 @@ function Handler.removePhotos(args)
     end
     local catalog = LrApplication.activeCatalog()
     local photos, missing, seen, missingSeen = {}, {}, {}, {}
-    local resolved = PhotoLookup.resolveMany(catalog, ids)
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, ids)
     for _, entry in ipairs(resolved) do
         if entry.photo then
             if not seen[entry.photo] then
@@ -110,9 +110,9 @@ function Handler.removePhotos(args)
         local raw = catalog:batchGetRawMetadata(photos, { 'virtualCopies', 'masterPhoto' }) or {}
         for _, entry in ipairs(resolved) do
             local info = entry.photo and raw[entry.photo] or {}
-            if tonumber(entry.id) == nil and (info.masterPhoto or #(info.virtualCopies or {}) > 0) then
-                error("The path " .. tostring(entry.id) .. " names a master and its virtual copies; "
-                    .. "pass each photo's numeric id instead")
+            if entry.photo and tonumber(entry.id) == nil then
+                PhotoLookup.requireUniquePath(entry.id, entry.photo, info.masterPhoto or entry.photo,
+                    info.virtualCopies or {})
             end
         end
         for _, photo in ipairs(photos) do

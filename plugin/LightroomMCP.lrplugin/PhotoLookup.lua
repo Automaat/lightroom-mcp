@@ -23,6 +23,21 @@ local function directLocalId(id)
     return nil
 end
 
+-- A path query can itself return a copy, even if the master's copy list
+-- has not caught up. Include that match once in the error too.
+function PhotoLookup.requireUniquePath(path, photo, master, copies)
+    if photo == master and #copies == 0 then return end
+    local ids = { tostring(master.localIdentifier) }
+    local matched = photo == master
+    for _, copy in ipairs(copies) do
+        ids[#ids + 1] = tostring(copy.localIdentifier)
+        if copy.localIdentifier == photo.localIdentifier then matched = true end
+    end
+    if not matched then ids[#ids + 1] = tostring(photo.localIdentifier) end
+    error("Ambiguous photo path " .. path .. " names a master and its virtual copies. "
+        .. "Pass a numeric id instead. Candidate IDs (master first): " .. table.concat(ids, ", "), 0)
+end
+
 -- Resolve a list of photo identifiers to photo objects.
 -- Each id may be a numeric local identifier (string or number) or a file path.
 -- Returns a parallel array:
@@ -37,11 +52,11 @@ end
 -- run inside withReadAccessDo or withWriteAccessDo; callers resolve first.
 --
 -- Paths are not unique: a virtual copy reports its master's source path, so a
--- path names a master and all its virtual copies. The LAST of them in catalog
--- order wins, as it did when paths were found by scanning every photo. Only
+-- path names a master and all its virtual copies. Writes reject that path
+-- before returning any targets. For reads the LAST in catalog order wins. Only
 -- the getAllPhotos pass knows that order, so a path whose master has virtual
 -- copies joins the pass, which stops once it has seen all of them.
-function PhotoLookup.resolveMany(catalog, photoIds)
+local function resolveMany(catalog, photoIds, forWrite)
     local results = {}
     local canLookUpDirectly = type(catalog.getPhotoByLocalId) == "function"
     local byLocalId = {}
@@ -84,11 +99,11 @@ function PhotoLookup.resolveMany(catalog, photoIds)
             if photo and PathForms.same(photo:getRawMetadata('path'), id) then
                 local master = photo:getRawMetadata('masterPhoto') or photo
                 byPath[id] = master
-                local sharing = { master }
-                for _, copy in ipairs(master:getRawMetadata('virtualCopies') or {}) do
-                    sharing[#sharing + 1] = copy
-                end
-                if #sharing > 1 then
+                local copies = master:getRawMetadata('virtualCopies') or {}
+                if forWrite then PhotoLookup.requireUniquePath(id, photo, master, copies) end
+                if #copies > 0 then
+                    local sharing = { master }
+                    for _, copy in ipairs(copies) do sharing[#sharing + 1] = copy end
                     for _, sharer in ipairs(sharing) do
                         local key = tostring(sharer.localIdentifier)
                         sharers[key] = id
@@ -142,8 +157,20 @@ function PhotoLookup.resolveMany(catalog, photoIds)
     return results
 end
 
+function PhotoLookup.resolveMany(catalog, photoIds)
+    return resolveMany(catalog, photoIds, false)
+end
+
 function PhotoLookup.resolveOne(catalog, photoId)
     return PhotoLookup.resolveMany(catalog, { photoId })[1].photo
+end
+
+function PhotoLookup.resolveManyForWrite(catalog, photoIds)
+    return resolveMany(catalog, photoIds, true)
+end
+
+function PhotoLookup.resolveOneForWrite(catalog, photoId)
+    return PhotoLookup.resolveManyForWrite(catalog, { photoId })[1].photo
 end
 
 return PhotoLookup

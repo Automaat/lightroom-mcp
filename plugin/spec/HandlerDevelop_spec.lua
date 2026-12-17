@@ -808,7 +808,7 @@ describe("HandlerDevelop chunked preset and copy batches", function()
                 photo[method] = function(self) writes[#writes + 1] = self.localIdentifier end
             end
             local context = fakeContext()
-            local r = run(list, { "/1.jpg", 2, "2", "1", "1", 3, "/3.jpg", "ghost" }, context)
+            local r = run(list, { 2, "2", "1", "1", 3, "/3.jpg", "ghost" }, context)
 
             assert.are.same({ "2", "1", "3" }, writes)
             assert.are.equal(3, r.applied or r.copied)
@@ -816,6 +816,23 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.same({ "ghost" }, r.missing)
             assert.are.equal(6, context.reports[2].total)
             for i = 1, 3 do assert.are.equal(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
+        it(tool .. " rejects an ambiguous target before writing any chunk", function()
+            local list = photos(13, { aiUpdate = "ok" })
+            list[1]:setRawMetadata("virtualCopies", { list[2] })
+            list[2]:setRawMetadata("masterPhoto", list[1])
+            list[2]:setRawMetadata("path", "/1.jpg")
+            local writes = 0
+            for _, photo in ipairs(list) do
+                photo.applyDevelopPreset = function() writes = writes + 1 end
+                photo.applyDevelopSettings = photo.applyDevelopPreset
+            end
+            local targets = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1, "/1.jpg" }
+            local ok, err = pcall(run, list, targets, fakeContext())
+            assert.is_false(ok)
+            assert.truthy(err:find("Candidate IDs (master first): 1, 2", 1, true))
+            assert.are.equal(0, writes)
         end)
 
         it(tool .. " separates verified, failed and unsupported targets by catalog ID", function()
@@ -936,6 +953,16 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.are.same({ 1, 2 }, r.ai_failed_ids)
             assert.are.same({}, r.pending_ai_ids)
             assert.is_nil(list[2]:getRawMetadata("__aiUpdateCalls"))
+        end)
+
+        it(tool .. " keeps the last catalog match for a read-only dry run", function()
+            local list = photos(2)
+            list[1]:setRawMetadata("virtualCopies", { list[2] })
+            list[2]:setRawMetadata("masterPhoto", list[1])
+            list[2]:setRawMetadata("path", "/1.jpg")
+            local r = run(list, { "/1.jpg", 2 }, nil, true)
+            assert.are.equal(1, r.targets)
+            assert.are.equal("/1.jpg", r.details[1].id)
         end)
 
         it(tool .. " previews first selectors and keeps missing indices relative to the original input", function()
@@ -1621,6 +1648,21 @@ describe("HandlerDevelop.copyDevelopSettings", function()
 end)
 
 describe("HandlerDevelop.setDevelopSettings", function()
+    it("refuses shared paths in both single edits and per-photo batches before the write gate", function()
+        local copy = helper.fakePhoto({ id = "2", path = "/a.jpg" })
+        local master = helper.fakePhoto({ id = "1", path = "/a.jpg", virtualCopies = { copy } })
+        copy:setRawMetadata("masterPhoto", master)
+        local catalog, Handler = setup({ photos = { master, copy } })
+        local ambiguous = { photo_id = "/a.jpg", settings = { Exposure2012 = 1 } }
+        local explicit = { photo_id = "1", settings = { Exposure2012 = 2 } }
+        for _, args in ipairs({ ambiguous, { items = { explicit, ambiguous } } }) do
+            local ok, err = pcall(Handler.setDevelopSettings, args)
+            assert.is_false(ok)
+            assert.truthy(err:find("Candidate IDs (master first): 1, 2", 1, true))
+            assert.are.equal(0, catalog.getWriteAccessCount())
+        end
+    end)
+
     it("names the history step", function()
         local photo = helper.fakePhoto({ id = "1" })
         local _, Handler = setup({ photos = { photo } })

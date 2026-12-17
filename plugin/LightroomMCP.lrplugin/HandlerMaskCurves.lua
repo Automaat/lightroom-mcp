@@ -152,7 +152,7 @@ function MaskCurvesHandler.setMaskCurves(args)
     local photoId, maskId = MaskSelection.requireTarget(args)
     local requested = MaskCurves.requireCurves(args.curves)
     requireCurveSupport("set_mask_curves")
-    local catalog, photo = MaskSelection.resolvePhoto(photoId)
+    local catalog, photo = MaskSelection.resolvePhotoForWrite(photoId)
 
     local outcome = DevelopSession.withPhoto("set_mask_curves", catalog, photo, function()
         return MaskSelection.withMaskSelected(photoId, maskId, function()

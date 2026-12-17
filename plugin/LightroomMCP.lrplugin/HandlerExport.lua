@@ -270,7 +270,7 @@ local function runExport(args, context, run)
     -- its own catalog access during rendering.
     local photosToExport = {}
     local missingIds = {}
-    for _, entry in ipairs(PhotoLookup.resolveMany(catalog, args.photo_ids)) do
+    for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)) do
         if entry.photo then
             table.insert(photosToExport, entry.photo)
         else

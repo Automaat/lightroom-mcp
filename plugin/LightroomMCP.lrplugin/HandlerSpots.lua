@@ -58,13 +58,13 @@ local function requireIndex(index, count)
     end
 end
 
-local function withPhoto(name, args, body)
+local function withPhoto(name, args, lookup, body)
     requireApi(name)
     local id = args.photo_id
     if type(id) == 'number' then id = tostring(id) end
     if type(id) ~= 'string' or id == '' then error('photo_id is required') end
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, id)
+    local photo = lookup(catalog, id)
     if not photo then error('Photo not found: ' .. id) end
     local result = DevelopSession.withPhoto(name, catalog, photo, body)
     result.success = true
@@ -114,7 +114,7 @@ local function withSelected(index, body)
 end
 
 function HandlerSpots.list(args)
-    return withPhoto('list_spots', args, function()
+    return withPhoto('list_spots', args, PhotoLookup.resolveOne, function()
         local spots = readSpots()
         return { count = #spots, spots = indexed(spots) }
     end)
@@ -127,7 +127,7 @@ function HandlerSpots.update(args)
         error('params.Opacity must be a number from 0 to 1')
     end
     for key in pairs(params) do if key ~= 'Opacity' then error('Only params.Opacity is writable') end end
-    return withPhoto('update_spot', args, function()
+    return withPhoto('update_spot', args, PhotoLookup.resolveOneForWrite, function()
         return withSelected(args.index, function(before)
             local original = copy(LrDevelopController.getSelectedSpotParams())
             if type(original) ~= 'table' or original.SpotType ~= 'heal'
@@ -170,7 +170,7 @@ end
 
 function HandlerSpots.delete(args)
     if args.confirm ~= true then error('confirm must be true to delete a spot') end
-    return withPhoto('delete_spot', args, function()
+    return withPhoto('delete_spot', args, PhotoLookup.resolveOneForWrite, function()
         return withSelected(args.index, function(before)
             LrDevelopController.deleteSelectedSpot()
             local after

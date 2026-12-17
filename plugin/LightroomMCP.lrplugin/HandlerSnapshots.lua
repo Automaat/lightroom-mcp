@@ -11,12 +11,12 @@ local function nonempty(value, name)
     return value
 end
 
-local function resolve(args)
+local function resolve(args, lookup)
     local id = args.photo_id
     if type(id) == 'number' then id = tostring(id) end
     nonempty(id, 'photo_id')
     local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOne(catalog, id)
+    local photo = lookup(catalog, id)
     if not photo then error('Photo not found: ' .. id) end
     return catalog, photo
 end
@@ -37,7 +37,7 @@ local function find(photo, id)
 end
 
 function Handler.list(args)
-    local _, photo = resolve(args)
+    local _, photo = resolve(args, PhotoLookup.resolveOne)
     return { photo_id = args.photo_id, snapshots = snapshots(photo) }
 end
 
@@ -46,7 +46,7 @@ function Handler.create(args)
     if args.replace ~= nil and type(args.replace) ~= 'boolean' then
         error('replace must be a boolean')
     end
-    local catalog, photo = resolve(args)
+    local catalog, photo = resolve(args, PhotoLookup.resolveOneForWrite)
     local created
     catalog:withWriteAccessDo('Create Develop Snapshot', function()
         if not photo:createDevelopSnapshot(args.name, args.replace == true) then
@@ -63,7 +63,7 @@ end
 
 function Handler.apply(args)
     nonempty(args.snapshot_id, 'snapshot_id')
-    local catalog, photo = resolve(args)
+    local catalog, photo = resolve(args, PhotoLookup.resolveOneForWrite)
     find(photo, args.snapshot_id)
     DevelopSession.withPhoto('apply_develop_snapshot', catalog, photo, function()
         catalog:withWriteAccessDo('Apply Develop Snapshot', function()
@@ -76,7 +76,7 @@ end
 
 function Handler.delete(args)
     nonempty(args.snapshot_id, 'snapshot_id')
-    local catalog, photo = resolve(args)
+    local catalog, photo = resolve(args, PhotoLookup.resolveOneForWrite)
     find(photo, args.snapshot_id)
     DevelopSession.withPhoto('delete_develop_snapshot', catalog, photo, function()
         catalog:withWriteAccessDo('Delete Develop Snapshot', function()

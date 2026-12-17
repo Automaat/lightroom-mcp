@@ -239,10 +239,7 @@ describe("PhotoLookup.resolveMany", function()
         assert.are.equal(0, catalogState.getAllPhotosCalls)
     end)
 
-    -- Paths are not unique: a virtual copy reports its master's source path.
-    -- Resolving one to the FIRST match instead of the last would silently hand
-    -- a path-addressed write tool a different photo than the catalog's own
-    -- ordering names.
+    -- Reads retain the last match in catalog order.
     it("resolves a duplicate path to the last matching photo", function()
         local master = fakePhoto(1, "/shared.nef")
         local virtualCopy = fakePhoto(2, "/shared.nef")
@@ -279,6 +276,48 @@ describe("PhotoLookup.resolveMany", function()
 
         assert.are.equal(photos[3], r[1].photo)
         assert.are.equal(3, state.furthest)
+    end)
+end)
+
+describe("PhotoLookup write targets", function()
+    before_each(loadModule)
+
+    it("refuses either Unicode form regardless of which copy the catalog returns first", function()
+        local nfc, nfd = "/w\196\133.jpg", "/wa\204\168.jpg"
+        local master, a, b = fakePhoto(17, nfd), fakePhoto(8, nfd), fakePhoto(32, nfd)
+        linkCopies(master, { a, b })
+        for _, photos in ipairs({ { master, a, b }, { b, master, a }, { a, b, master } }) do
+            local catalog, state = fakeCatalog(photos)
+            for _, path in ipairs({ nfc, nfd }) do
+                local ok, err = pcall(PhotoLookup.resolveOneForWrite, catalog, path)
+                assert.is_false(ok)
+                assert.truthy(err:find(path, 1, true))
+                assert.truthy(err:find("Candidate IDs (master first): 17, 8, 32", 1, true))
+            end
+            assert.are.equal(0, state.getAllPhotosCalls)
+            assert.are.equal(photos[3], PhotoLookup.resolveOne(catalog, nfc))
+        end
+    end)
+
+    it("refuses a copy even if the master's copy list is stale", function()
+        local master, copy = fakePhoto(1, "/a.jpg"), fakePhoto(2, "/a.jpg")
+        copy.__meta.masterPhoto = master
+        local catalog = fakeCatalog({ copy, master })
+        local ok, err = pcall(PhotoLookup.resolveOneForWrite, catalog, "/a.jpg")
+        assert.is_false(ok)
+        assert.truthy(err:find("1, 2", 1, true))
+    end)
+
+    it("keeps explicit master and copy IDs, unique paths and missing entries in order", function()
+        local master, copy = fakePhoto(1, "/a.jpg"), fakePhoto(2, "/a.jpg")
+        local other = fakePhoto(3, "/b.jpg")
+        linkCopies(master, { copy })
+        local catalog = fakeCatalog({ copy, other, master })
+        local result = PhotoLookup.resolveManyForWrite(catalog, { "1", 2, "/b.jpg", "/missing.jpg" })
+        assert.are.equal(master, result[1].photo)
+        assert.are.equal(copy, result[2].photo)
+        assert.are.equal(other, result[3].photo)
+        assert.is_nil(result[4].photo)
     end)
 end)
 
