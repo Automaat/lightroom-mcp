@@ -21,6 +21,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     set_location: bulkWrite,
     set_gps: bulkWrite,
     set_metadata: bulkWrite,
+    apply_metadata_preset: bulkWrite,
     export_photos: longRunning,
     export_photo_metadata: longRunning,
     export_develop_settings: longRunning,

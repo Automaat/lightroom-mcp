@@ -84,6 +84,14 @@
       "description": "Set the IPTC location fields of photos."
     },
     {
+      "name": "list_metadata_presets",
+      "description": "List Lightroom metadata presets by name and ID."
+    },
+    {
+      "name": "apply_metadata_preset",
+      "description": "Apply one Lightroom metadata preset to explicit photos."
+    },
+    {
       "name": "set_ai_metadata",
       "description": "Store or clear private AI scores and reasons in the catalog"
     },

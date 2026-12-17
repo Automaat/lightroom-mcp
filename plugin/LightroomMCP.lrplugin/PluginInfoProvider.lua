@@ -16,6 +16,7 @@ local HandlerFolders = require 'HandlerFolders'
 local HandlerCatalog = require 'HandlerCatalog'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
+local HandlerMetadataPresets = require 'HandlerMetadataPresets'
 local HandlerSmartPreviews = require 'HandlerSmartPreviews'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
 local HandlerLensBlur = require 'HandlerLensBlur'
@@ -243,6 +244,8 @@ local DISPATCH = {
     set_gps = HandlerMetadata.setGps,
     set_location = HandlerMetadata.setLocation,
     set_metadata = HandlerMetadata.setMetadata,
+    list_metadata_presets = HandlerMetadataPresets.listMetadataPresets,
+    apply_metadata_preset = HandlerMetadataPresets.applyMetadataPreset,
     set_ai_metadata = HandlerAiMetadata.setAiMetadata,
     get_ai_metadata = HandlerAiMetadata.getAiMetadata,
     set_keywords = HandlerOrganization.setKeywords,
@@ -398,6 +401,7 @@ local LONG_ACTIONS = {
 -- of these calls touch a handful of photos.
 local CHUNKED_ACTIONS = {
     set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
+    apply_metadata_preset = true,
 }
 local function isCancellable(action)
     return LONG_ACTIONS[action] or CHUNKED_ACTIONS[action]

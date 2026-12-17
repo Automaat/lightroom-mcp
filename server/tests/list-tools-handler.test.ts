@@ -27,6 +27,8 @@ const EXPECTED_TOOL_NAMES = [
   'set_gps',
   'set_location',
   'set_metadata',
+  'list_metadata_presets',
+  'apply_metadata_preset',
   'set_ai_metadata',
   'get_ai_metadata',
   'get_catalog_info',
@@ -118,8 +120,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 85 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(85);
+  it('contains exactly 87 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(87);
   });
 
   it('replaces the separate rating and flag tools', () => {

@@ -4,8 +4,8 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #582 adds 100 characters to core and 1,256 for workflow writes.
-// Full listing: 113,051 characters (25,669 read-only).
+// #583 adds 305 characters to workflow reads and 710 for the write.
+// Full listing: 114,066 characters (25,974 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 41_000, readOnly: 17_500 },
@@ -62,7 +62,7 @@ describe('tools/list size', () => {
       for (const additions of combinations) {
         const enabled = new Set([...toolsets, ...additions]);
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
-        const workflow = enabled.has('workflow') && !readOnly ? 1_256 : 0;
+        const workflow = enabled.has('workflow') ? (readOnly ? 305 : 2_271) : 0;
         assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow);
       }
     }
