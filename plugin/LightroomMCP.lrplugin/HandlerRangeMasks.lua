@@ -144,7 +144,8 @@ function RangeMaskHandler.createRangeMask(args)
     if displayedRequest.copy ~= nil then
         copiedFrom = resolveCopiedSample(catalog, photo, photoId, displayedRequest)
     end
-    local request = RangeMaskGeometry.toStoredFrame(displayedRequest, ImageFrame.forPhoto(catalog, photo))
+    local frame = ImageFrame.forPhoto(catalog, photo)
+    local request = RangeMaskGeometry.toStoredFrame(displayedRequest, frame)
     request.adjustments = adjustments
     local existing = GuardedMaskWrite.preflight(catalog, photo)
     if request.kind == "depth" then GuardedMaskWrite.requireDepthRangeVersion() end
@@ -155,6 +156,7 @@ function RangeMaskHandler.createRangeMask(args)
         MaskCreationAdjustments.requireLiveRanges(adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
             description = "Create range mask",
+            frame = frame,
             build = function(entries)
                 location = addRangeComponent(entries, request)
                 return entries

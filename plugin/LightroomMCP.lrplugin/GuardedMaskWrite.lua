@@ -460,8 +460,9 @@ function GuardedMaskWrite.preflight(catalog, photo)
     return entries
 end
 
-local function writeEntries(catalog, photo, description, entries)
+local function writeEntries(catalog, photo, description, entries, beforeWrite)
     catalog:withWriteAccessDo(description, function()
+        if beforeWrite then beforeWrite() end
         photo:applyDevelopSettings({ MaskGroupBasedCorrections = entries })
     end)
 end
@@ -509,8 +510,15 @@ function GuardedMaskWrite.apply(catalog, photo, spec)
             .. " written: " .. describeProblems(problems), 0)
     end
 
-    local wrote, writeError = LrTasks.pcall(writeEntries, catalog, photo, spec.description, deepClone(proposed, 0))
+    local attempted = false
+    local function beforeWrite()
+        if spec.frame then spec.frame.requireCurrent(photo) end
+        attempted = true
+    end
+    local wrote, writeError = LrTasks.pcall(writeEntries, catalog, photo, spec.description, deepClone(proposed, 0), beforeWrite)
     if not wrote then
+        -- A failed precondition must not trigger a write of the old array.
+        if not attempted then error(writeError, 0) end
         failAfterRollback(catalog, photo, previous, { "Lightroom rejected the write: " .. tostring(writeError) })
     end
 

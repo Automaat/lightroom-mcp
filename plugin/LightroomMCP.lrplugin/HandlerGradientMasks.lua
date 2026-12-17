@@ -124,6 +124,7 @@ function GradientMaskHandler.createGradientMask(args)
         MaskCreationAdjustments.requireLiveRanges(request.adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
             description = "Create gradient mask",
+            frame = placement.frame,
             build = function(entries)
                 location = addGradient(entries, request, placement)
                 return entries
@@ -180,6 +181,7 @@ function GradientMaskHandler.updateGradientMask(args)
     local written = DevelopSession.withPhoto("update_gradient_mask", catalog, photo, function()
         return GuardedMaskWrite.apply(catalog, photo, {
             description = "Update gradient mask",
+            frame = placement.frame,
             build = function(entries)
                 location = reshapeGradient(entries, request, placement)
                 return entries

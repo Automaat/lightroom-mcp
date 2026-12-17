@@ -51,20 +51,23 @@ try {
   const edits = original.map(photo => photo.developSettings);
   const selected = await selection();
   await checkPreviews(ids, ORIENTATIONS);
-  const turn = await rotate([...ids, ids[0]], "right");
-  try {
-    assert.equal(turn.success, true);
-    assert.deepEqual(turn.results.map(row => row.status), [...ids.map(() => "rotated"), "duplicate"]);
+  // Each half serves as an unrequested control for the other half.
+  for (const targets of [ids.slice(0, 4), ids.slice(4)]) {
+    const turn = await rotate([...targets, targets[0]], "right");
+    try {
+      assert.equal(turn.success, true);
+      assert.deepEqual(turn.results.map(row => row.status), [...targets.map(() => "rotated"), "duplicate"]);
+      assert.deepEqual(await selection(), selected);
+      assert.deepEqual((await metadata()).map(photo => photo.developSettings), edits);
+      await checkPreviews(ids, ids.map((id, i) => targets.includes(id) ? right[i] : ORIENTATIONS[i]));
+    } finally {
+      const changed = targets.filter((_, i) => turn.results[i]?.status === "rotated");
+      if (changed.length) assert.equal((await rotate(changed, "left")).success, true);
+    }
+    await checkPreviews(ids, ORIENTATIONS);
     assert.deepEqual(await selection(), selected);
     assert.deepEqual((await metadata()).map(photo => photo.developSettings), edits);
-    await checkPreviews(ids, right);
-  } finally {
-    const changed = ids.filter((_, i) => turn.results[i]?.status === "rotated");
-    if (changed.length) assert.equal((await rotate(changed, "left")).success, true);
   }
-  await checkPreviews(ids, ORIENTATIONS);
-  assert.deepEqual(await selection(), selected);
-  assert.deepEqual((await metadata()).map(photo => photo.developSettings), edits);
   console.log("Verified both turns, displayed corners, edits and selection for all eight orientations.");
 } finally {
   await session.stop();

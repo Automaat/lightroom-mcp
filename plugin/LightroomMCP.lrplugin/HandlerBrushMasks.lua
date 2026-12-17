@@ -75,11 +75,12 @@ local function resultFor(photoId, entries, location, strokesAdded)
     }
 end
 
-local function writeWithBrushCrossCheck(catalog, photo, toolName, description, build, locationOf, photoId, adjustments)
+local function writeWithBrushCrossCheck(catalog, photo, frame, toolName, description, build, locationOf, photoId, adjustments)
     return DevelopSession.withPhoto(toolName, catalog, photo, function()
         MaskCreationAdjustments.requireLiveRanges(adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
             description = description,
+            frame = frame,
             build = build,
             crossCheck = function(actual)
                 local location = locationOf()
@@ -121,8 +122,9 @@ function BrushMaskHandler.createBrushMask(args)
 
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
+    local frame = ImageFrame.forPhoto(catalog, photo)
     local request = {
-        strokes = BrushStrokes.toStoredFrame(strokes, ImageFrame.forPhoto(catalog, photo)),
+        strokes = BrushStrokes.toStoredFrame(strokes, frame),
         maskId = maskId,
         name = name,
         adjustments = adjustments,
@@ -130,7 +132,7 @@ function BrushMaskHandler.createBrushMask(args)
     addBrush(GuardedMaskWrite.preflight(catalog, photo), request)
 
     local location
-    local written = writeWithBrushCrossCheck(catalog, photo, "create_brush_mask", "Create brush mask",
+    local written = writeWithBrushCrossCheck(catalog, photo, frame, "create_brush_mask", "Create brush mask",
         function(entries)
             location = addBrush(entries, request)
             return entries
@@ -165,14 +167,15 @@ function BrushMaskHandler.addBrushStrokes(args)
 
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
+    local frame = ImageFrame.forPhoto(catalog, photo)
     local request = {
         toolId = toolId,
-        strokes = BrushStrokes.toStoredFrame(strokes, ImageFrame.forPhoto(catalog, photo)),
+        strokes = BrushStrokes.toStoredFrame(strokes, frame),
     }
     appendToBrush(GuardedMaskWrite.preflight(catalog, photo), request)
 
     local location
-    local written = writeWithBrushCrossCheck(catalog, photo, "add_brush_strokes", "Add brush strokes",
+    local written = writeWithBrushCrossCheck(catalog, photo, frame, "add_brush_strokes", "Add brush strokes",
         function(entries)
             location = appendToBrush(entries, request)
             return entries

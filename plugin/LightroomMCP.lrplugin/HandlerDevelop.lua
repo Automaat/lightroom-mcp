@@ -1568,6 +1568,7 @@ local function setCropOn(catalog, photo, photoId, left, top, right, bottom, rela
         CropLeft = storedLeft, CropTop = storedTop, CropRight = storedRight, CropBottom = storedBottom, CropAngle = 0,
     }
     catalog:withWriteAccessDo("Set Crop", function()
+        frame.requireCurrent(photo)
         photo:applyDevelopSettings(crop, "Set Crop")
     end)
 
