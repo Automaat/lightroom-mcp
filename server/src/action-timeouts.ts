@@ -17,6 +17,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     get_photo_previews: 30_000,
     build_smart_previews: longRunning,
     remove_smart_previews: longRunning,
+    rotate_photos: bulkWrite,
     set_keywords: bulkWrite,
     set_location: bulkWrite,
     set_gps: bulkWrite,

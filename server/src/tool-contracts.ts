@@ -793,6 +793,26 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "rotate_photos",
+    toolset: "workflow",
+    title: "Rotate photos (Lightroom 11.4+)",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerRotation.rotate",
+    description: "Rotate each distinct photo 90° once.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          ...photoIdArray("IDs or paths. Results in order: rotated (before/after orientation), duplicate, missing, unsupported_video, failed or not_attempted (cancelled)."),
+          maxItems: 100,
+        },
+        direction: { type: "string", enum: ["left", "right"], description: "Relative turn. Check the preview before retrying." },
+      },
+      required: ["photo_ids", "direction"],
+    },
+  },
+  {
     name: "get_photo_preview",
     toolset: "core",
     alwaysLoad: true,
