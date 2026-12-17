@@ -14,8 +14,6 @@
 import net from "node:net";
 
 export interface FakePluginOptions {
-  requestPort: number;
-  responsePort: number;
   token: string;
   handler: (action: string, params: unknown) => unknown | Promise<unknown>;
   // Sleep between close and re-listen. The real plugin runs the close+bind
@@ -57,11 +55,11 @@ export class FakePlugin {
   private responseGen = 0;
   private stopped = false;
   public readonly events: FakePluginEvent[] = [];
+  public requestPort = 0;
+  public responsePort = 0;
 
   constructor(opts: FakePluginOptions) {
     this.opts = {
-      requestPort: opts.requestPort,
-      responsePort: opts.responsePort,
       token: opts.token,
       handler: opts.handler,
       rebindDelayMs: opts.rebindDelayMs ?? 0,
@@ -111,12 +109,13 @@ export class FakePlugin {
       srv.once("error", reject);
       srv.listen(
         {
-          port: this.opts.responsePort,
+          port: this.responsePort,
           host: this.host,
           exclusive: this.opts.exclusivePort,
         },
         () => {
           srv.off("error", reject);
+          this.responsePort = (srv.address() as net.AddressInfo).port;
           this.event("response_bound", `gen=${myGen}`);
           resolve(srv);
         },
@@ -189,12 +188,13 @@ export class FakePlugin {
       srv.once("error", reject);
       srv.listen(
         {
-          port: this.opts.requestPort,
+          port: this.requestPort,
           host: this.host,
           exclusive: this.opts.exclusivePort,
         },
         () => {
           srv.off("error", reject);
+          this.requestPort = (srv.address() as net.AddressInfo).port;
           this.event("request_bound");
           resolve(srv);
         },
@@ -260,15 +260,4 @@ export class FakePlugin {
     this.responseServer = null;
     this.requestServer = null;
   }
-}
-
-export function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.listen(0, () => {
-      const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => resolve(port));
-    });
-  });
 }
