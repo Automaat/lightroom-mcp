@@ -462,7 +462,7 @@ const photoIdArray = (description: string): JSONObject => ({
 const jsonFileProperties: JSONObject = {
   destination: {
     type: "string",
-    pattern: "^[^\\u0000-\\u001f]*\\.[jJ][sS][oO][nN]$",
+    pattern: "^[^\\x00-\\x1f]*\\.[jJ][sS][oO][nN]$",
     description: "Absolute path of the .json file to write; ~/ is expanded",
   },
   overwrite: {
@@ -533,7 +533,7 @@ export const developSettingKeysValidationSchema = {
 // .lrtemplate file (no LR_ prefix). Must match ExportSettings.lua; a Jest test
 // compares the two lists. Every value is also type-checked in the plug-in.
 const exportBoolean = { type: "boolean" };
-const exportText = { type: "string", minLength: 1, pattern: "^[^\\u0000-\\u001f]*$" };
+const exportText = { type: "string", minLength: 1, pattern: "^[^\\x00-\\x1f]*$" };
 const exportPositive = { type: "number", exclusiveMinimum: 0 };
 const exportTextOf = (...values: string[]) => ({ type: "string", enum: values });
 export const EXPORT_SETTINGS: Record<string, object> = {
@@ -574,7 +574,7 @@ export const EXPORT_SETTINGS: Record<string, object> = {
   includeFaceTagsInIptc: exportBoolean,
   renamingTokensOn: exportBoolean,
   tokens: exportText,
-  tokenCustomString: { type: "string", pattern: "^[^\\u0000-\\u001f]*$" },
+  tokenCustomString: { type: "string", pattern: "^[^\\x00-\\x1f]*$" },
   initialSequenceNumber: { type: "integer", minimum: 0 },
   extensionCase: exportTextOf("lowercase", "uppercase"),
   useWatermark: exportBoolean,
