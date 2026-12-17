@@ -661,6 +661,14 @@ const collectionNameSchema = {
   description: "Path from list_collections (exact match wins) or unique bare name",
 };
 
+const smartCollectionName = { ...collectionNameSchema, pattern: "\\S" };
+const replacementFilters = {
+  ...searchFilterProperties,
+  filename: { type: "string", pattern: "\\S" },
+  keywords: { type: "array", minItems: 1, items: { type: "string", pattern: "\\S" } },
+  rating: { type: "integer", minimum: 0, maximum: 5 },
+};
+
 const includePathSchema = {
   type: "boolean",
   description: "Include each photo's file path (default false)",
@@ -1175,6 +1183,40 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       },
       required: ["name"],
       anyOf: Object.keys(searchFilterProperties).map((key) => ({ required: [key] })),
+    },
+  },
+  {
+    name: "get_smart_collection_rules",
+    toolset: "workflow",
+    title: "Read smart collection rules",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.getSmartCollectionRules",
+    description: "Read the entire saved description, including nested rules. When editable, filters can be sent to set_smart_collection_rules.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { collection_name: smartCollectionName },
+      required: ["collection_name"],
+    },
+  },
+  {
+    name: "set_smart_collection_rules",
+    toolset: "workflow",
+    title: "Replace smart collection rules",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.setSmartCollectionRules",
+    description: "Replace all rules with intersecting search filters. Omitted filters are removed. Refuses unsupported or nested rules. Check membership with get_collection_photos.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: smartCollectionName,
+        filters: {
+          type: "object", minProperties: 1, additionalProperties: false,
+          properties: replacementFilters,
+        },
+      },
+      required: ["collection_name", "filters"],
     },
   },
   {

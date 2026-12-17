@@ -68,9 +68,9 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
 
   it.each(['flag', 'env', 'bundle'])('gates discovery and forwarding via %s', async source => {
     // Stand-ins exercise groups that still lack a reader or writer.
-    const read = group === 'workflow' ? 'list_metadata_presets' : 'list_masks';
-    const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews', 'apply_metadata_preset'] : ['create_mask'];
-    for (const name of group === 'workflow' ? [] : [read, ...writes]) {
+    const reads = group === 'workflow' ? ['list_metadata_presets', 'get_smart_collection_rules'] : ['list_masks'];
+    const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews', 'apply_metadata_preset', 'set_smart_collection_rules'] : ['create_mask'];
+    for (const name of group === 'workflow' ? [] : [...reads, ...writes]) {
       jest.replaceProperty(TOOL_CONTRACTS.find(tool => tool.name === name)!, 'toolset', group);
     }
 
@@ -96,8 +96,8 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
           await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
           const names = (await client.listTools()).tools.map(tool => tool.name);
           expect(names).toContain('search_photos');
-          for (const name of [read, ...writes]) {
-            const allowed = (selection === group || selection === 'all') && (name === read || !readOnly);
+          for (const name of [...reads, ...writes]) {
+            const allowed = (selection === group || selection === 'all') && (reads.includes(name) || !readOnly);
             expect(names.includes(name)).toBe(allowed);
             callTool.mockClear();
             const result = await client.callTool({ name });

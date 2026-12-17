@@ -10,6 +10,8 @@ For `metadata-presets.mjs`, copy [the test preset](LRMCP-583-au6de8.lrtemplate) 
 
 For `import-presets.mjs` (Lightroom Classic 12.5+), also copy [the exposure preset](LRMCP-584.xmp) into Adobe's **CameraRaw/Settings** folder before launch, refusing any existing file. Run `node tests/e2e/live/import-presets.mjs` on isolated ports in the marked throwaway catalog with both presets installed. It checks missing UUIDs, individual and combined presets, copyright and exposure on fresh JPEG and RAW copies, an unchanged existing photo, a JPEG sidecar and a temporary collection. The test removes the collection and leaves the copies in the throwaway catalog. Quit the test instance and remove only the unchanged fixture presets.
 
+Run `node tests/e2e/live/smart-collection-rules.mjs` on isolated ports in the marked throwaway catalog. It creates temporary collections, rejects regular and ambiguous targets, round-trips filters, switches membership from `wide_plain` to `ramp256` and removes the collections and their sets.
+
 ## Safety rules
 
 - Live tests run only in a throwaway catalog. `lib/catalog-guard.mjs` finds the open catalog from Lightroom's open files (`lsof`) and refuses unless its folder holds `lrmcp-live-catalog.json` (written by `setup-catalog.mjs`) or `LRMCP_LIVE_THROWAWAY_CATALOG` names it. The real catalog (`~/Pictures/Lightroom`) is always refused, marker or not.
