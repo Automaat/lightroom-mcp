@@ -11,6 +11,133 @@ local function setup(opts)
     return catalog, require 'HandlerCollections'
 end
 
+describe("renaming and moving collections", function()
+    local function fixture(smart)
+        local root, members = {}, { helper.fakePhoto({ id = 1 }), helper.fakePhoto({ id = 2 }) }
+        local trips = helper.fakeCollectionSet("Trips")
+        local year = helper.fakeCollectionSet("2026", { parent = trips })
+        trips.localIdentifier, year.localIdentifier = 10, 11
+        local parent, name = trips, "City"
+        local target = helper.fakeCollection(name, members, { smart = smart })
+        target.localIdentifier = 12
+        target.getName = function() return name end
+        target.getParent = function() return parent end
+        target.getSearchDescription = function()
+            return { combine = "union", { combine = "intersect", { criteria = "rating", value = 4 } } }
+        end
+        target.getPhotos = function()
+            assert.is_false(helper.insideWriteGate == true)
+            return members
+        end
+        target.setName = function(_, value)
+            assert.is_true(helper.insideWriteGate)
+            name = value
+            return true
+        end
+        local function children(set) return set and set.__childCollections() or root end
+        table.insert(children(parent), target)
+        target.setParent = function(_, value)
+            assert.is_true(helper.insideWriteGate)
+            assert.are.equal(target, table.remove(children(parent), 1))
+            parent = value
+            table.insert(children(parent), target)
+        end
+        local catalog, handler = setup({ collections = root, collectionSets = { trips } })
+        return handler, target, year, catalog, members
+    end
+
+    it("renames a unique bare name, including a case-only change, and returns both listed paths", function()
+        local handler, target = fixture()
+        assert.are.same({ success = true, original_path = "Trips / City", path = "Trips / CITY" },
+            handler.renameCollection({ collection_name = "City", new_name = "CITY" }))
+        assert.are.equal("CITY", target:getName())
+        assert.are.equal(2, #target:getPhotos())
+    end)
+
+    it("moves a smart collection through nested sets and back to the root without rebuilding its rules", function()
+        local handler, target, year = fixture(true)
+        local rules = target:getSearchDescription()
+        local moved = handler.moveCollection({ collection_name = "Trips / City", parent = "trips / 2026" })
+        assert.are.same({ success = true, original_path = "Trips / City", path = "Trips / 2026 / City" }, moved)
+        assert.are.equal(year, target:getParent())
+        assert.are.same({ success = true, original_path = moved.path, path = "City" },
+            handler.moveCollection({ collection_name = moved.path, to_root = true }))
+        assert.is_nil(target:getParent())
+        assert.are.same(rules, target:getSearchDescription())
+    end)
+
+    it("rejects ambiguous sources, missing sets and sibling collisions before either setter", function()
+        local handler, target, year = fixture()
+        local other = helper.fakeCollection("City")
+        table.insert(year.__childCollections(), other)
+        target.setParent, target.setName = function() error("unexpected move") end, function() error("unexpected rename") end
+        assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "X" }) end,
+            "2 collections are named 'City'; use a collection path")
+        assert.has_error(function() handler.moveCollection({ collection_name = "Trips / City", parent = "Trips / X" }) end,
+            "Collection set not found: Trips / X")
+        assert.has_error(function() handler.moveCollection({ collection_name = "Trips / City", parent = "Trips / 2026" }) end,
+            "Collection or collection set already exists: Trips / 2026 / City")
+        assert.has_error(function() handler.renameCollection({ collection_name = "Trips / City", new_name = "2026" }) end,
+            "Collection or collection set already exists: Trips / 2026")
+        table.insert(year:getParent().__childCollections(), helper.fakeCollection("Beach"))
+        assert.has_error(function() handler.renameCollection({ collection_name = "Trips / City", new_name = "beach" }) end,
+            "Collection or collection set already exists: Trips / beach")
+    end)
+
+    it("requires a single new name or an explicit destination", function()
+        local handler, _, _, catalog = fixture()
+        for _, name in ipairs({ "", " ", "A / B", " X", "X/", false }) do
+            assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = name }) end)
+        end
+        for _, args in ipairs({ {}, { parent = "Trips / " }, { to_root = false }, { parent = "Trips", to_root = true } }) do
+            args.collection_name = "City"
+            assert.has_error(function() handler.moveCollection(args) end)
+        end
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it("does not retarget a replacement collection found at the original path", function()
+        local handler, target, year, catalog = fixture()
+        local write = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            local replacement = helper.fakeCollection("City")
+            replacement.localIdentifier = 99
+            year:getParent().__childCollections()[1] = replacement
+            return write(...)
+        end
+        assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "Town" }) end,
+            "Collection changed before writing: Trips / City")
+        assert.are.equal("City", target:getName())
+    end)
+
+    it("refuses false success from Lightroom and checks the resulting path", function()
+        local handler, target = fixture()
+        target.setName = function() return false end
+        target.setParent = function() end
+        assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "Town" }) end,
+            "Lightroom refused to rename collection: Trips / City")
+        assert.has_error(function() handler.moveCollection({ collection_name = "City", to_root = true }) end,
+            "Could not verify collection at City after changing Trips / City")
+    end)
+
+    it("detects swapped members with the same count and changed nested rules", function()
+        for _, smart in ipairs({ false, true }) do
+            local handler, target, _, _, members = fixture(smart)
+            local rename = target.setName
+            target.setName = function(...)
+                if smart then
+                    target.getSearchDescription = function() return { combine = "union" } end
+                else
+                    members[2] = helper.fakePhoto({ id = 3 })
+                end
+                return rename(...)
+            end
+            assert.has_error(function() handler.renameCollection({ collection_name = "City", new_name = "Town" }) end,
+                "Collection rules or membership changed at Trips / Town; check the collection in Lightroom")
+        end
+    end)
+end)
+
 describe("HandlerCollections fractional and smart paths", function()
     it("floors a fractional offset and limit", function()
         local _, Handler = setup({ collections = { helper.fakeCollection("A", {}), helper.fakeCollection("B", {}) } })

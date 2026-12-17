@@ -210,7 +210,7 @@ end
 -- Match the paths returned by listCollections, then bare names of nested
 -- collections. A listed path wins: a top-level "City" beside "Trips / City"
 -- has no other name to be addressed by.
-local function findAllCollections(catalog, name)
+local function findAllCollections(catalog, name, pathOnly)
     local byPath = {}
     local byName = {}
     for _, collection in ipairs(catalog:getChildCollections()) do
@@ -236,7 +236,7 @@ local function findAllCollections(catalog, name)
         findInSet(set, set:getName() .. " / ")
     end
 
-    if byPath[1] then
+    if pathOnly or byPath[1] then
         return byPath
     end
     return byName
@@ -579,7 +579,7 @@ local function contentsOf(set, prefix)
     return collections, sets, paths, setPaths
 end
 
-local function samePaths(left, right)
+local function sameItems(left, right)
     if #left ~= #right then return false end
     local seen = {}
     for _, item in ipairs(left) do seen[item] = (seen[item] or 0) + 1 end
@@ -588,6 +588,110 @@ local function samePaths(left, right)
         seen[item] = seen[item] - 1
     end
     return true
+end
+
+local function collectionPath(collection)
+    local path = collection:getName()
+    local parent = collection:getParent()
+    while parent do
+        path = parent:getName() .. " / " .. path
+        parent = parent:getParent()
+    end
+    return path
+end
+
+local function sameRules(left, right)
+    if left == right then return true end
+    if type(left) ~= "table" or type(right) ~= "table" then return false end
+    for key, value in pairs(left) do
+        if not sameRules(value, right[key]) then return false end
+    end
+    for key in pairs(right) do
+        if left[key] == nil then return false end
+    end
+    return true
+end
+
+-- A smart collection runs a search here. Keep it outside both catalog gates.
+local function memberIds(collection)
+    local ids = {}
+    for i, photo in ipairs(collection:getPhotos()) do ids[i] = photo.localIdentifier end
+    return ids
+end
+
+local function changeCollection(selector, newName, parentNames)
+    if type(selector) ~= "string" or not selector:find("%S") then error("collection_name is required") end
+    local catalog = LrApplication.activeCatalog()
+    local collection = findOneCollection(catalog, selector)
+    local original = collectionPath(collection)
+    local id = collection.localIdentifier
+    local members = memberIds(collection)
+    local rules = collection:isSmartCollection() and collection:getSearchDescription()
+    local path
+
+    catalog:withWriteAccessDo(newName and "Rename Collection" or "Move Collection", function()
+        local current = findOneCollection(catalog, selector)
+        if current.localIdentifier ~= id or collectionPath(current) ~= original then
+            error("Collection changed before writing: " .. original)
+        end
+        local parent = current:getParent()
+        local destination = parent
+        if parentNames then
+            destination = lookupSet(catalog, parentNames)
+            if parentNames[1] and not destination then
+                error("Collection set not found: " .. table.concat(parentNames, " / "))
+            end
+        end
+        local name = newName or current:getName()
+        path = destination and (collectionPath(destination) .. " / " .. name) or name
+        local container = destination or catalog
+        local sibling = findNamed(container:getChildCollections(), name)
+        if (sibling and sibling.localIdentifier ~= id) or findNamed(container:getChildCollectionSets(), name) then
+            error("Collection or collection set already exists: " .. path)
+        end
+        -- A literal ' / ' in an existing name can also shadow the resulting path.
+        for _, other in ipairs(findAllCollections(catalog, path, true)) do
+            if other.localIdentifier ~= id then error("Ambiguous collection path: " .. path) end
+        end
+        if newName then
+            if newName ~= current:getName() and current:setName(newName) == false then
+                error("Lightroom refused to rename collection: " .. original)
+            end
+        elseif (parent and parent.localIdentifier) ~= (destination and destination.localIdentifier) then
+            if current:setParent(destination) == false then
+                error("Lightroom refused to move collection: " .. original)
+            end
+        end
+    end)
+
+    local saved = findOneCollection(catalog, path)
+    if saved.localIdentifier ~= id or collectionPath(saved) ~= path then
+        error("Could not verify collection at " .. path .. " after changing " .. original)
+    end
+    if not sameRules(rules, saved:isSmartCollection() and saved:getSearchDescription())
+        or not sameItems(members, memberIds(saved)) then
+        error("Collection rules or membership changed at " .. path .. "; check the collection in Lightroom")
+    end
+    return { success = true, original_path = original, path = path }
+end
+
+function CollectionsHandler.renameCollection(args)
+    local name = args.new_name
+    if type(name) ~= "string" or name == "" or name:find(" / ", 1, true)
+        or name:find("^[%s/]") or name:find("[%s/]$") then
+        error("new_name must be a single collection name without leading or trailing spaces or slashes")
+    end
+    return changeCollection(args.collection_name, name)
+end
+
+function CollectionsHandler.moveCollection(args)
+    if args.to_root == true and args.parent == nil then
+        return changeCollection(args.collection_name, nil, {})
+    end
+    if args.to_root ~= nil or type(args.parent) ~= "string" then
+        error("Specify an existing parent collection set path or to_root: true")
+    end
+    return changeCollection(args.collection_name, nil, splitSetPath(args.parent))
 end
 
 -- Deletes a collection set. A set that holds collections or other sets is
@@ -630,7 +734,7 @@ function CollectionsHandler.deleteCollectionSet(args)
         local collections, sets, nowPaths, nowSetPaths = contentsOf(set, path)
         -- Checked inside the gate that deletes: what was refused or listed
         -- above must still be what goes, so the reported paths are true.
-        if not samePaths(nowPaths, collectionPaths) or not samePaths(nowSetPaths, setPaths) then
+        if not sameItems(nowPaths, collectionPaths) or not sameItems(nowSetPaths, setPaths) then
             error("Collection set '" .. path .. "' changed while deleting; nothing was deleted")
         end
         for _, collection in ipairs(collections) do collection:delete() end

@@ -661,7 +661,7 @@ const collectionNameSchema = {
   description: "Path from list_collections (exact match wins) or unique bare name",
 };
 
-const smartCollectionName = { ...collectionNameSchema, pattern: "\\S" };
+const nonBlankCollectionName = { ...collectionNameSchema, pattern: "\\S" };
 const replacementFilters = {
   ...searchFilterProperties,
   filename: { type: "string", pattern: "\\S" },
@@ -1195,7 +1195,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { collection_name: smartCollectionName },
+      properties: { collection_name: nonBlankCollectionName },
       required: ["collection_name"],
     },
   },
@@ -1210,13 +1210,49 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: smartCollectionName,
+        collection_name: nonBlankCollectionName,
         filters: {
           type: "object", minProperties: 1, additionalProperties: false,
           properties: replacementFilters,
         },
       },
       required: ["collection_name", "filters"],
+    },
+  },
+  {
+    name: "rename_collection",
+    toolset: "workflow",
+    title: "Rename collection",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.renameCollection",
+    description: "Rename a regular or smart collection in place. Returns original_path and path.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: nonBlankCollectionName,
+        new_name: { type: "string", pattern: "^[^\\s/](.*[^\\s/])?$", not: { pattern: " / " }, description: "Single name, no path" },
+      },
+      required: ["collection_name", "new_name"],
+    },
+  },
+  {
+    name: "move_collection",
+    toolset: "workflow",
+    title: "Move collection",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.moveCollection",
+    description: "Move a regular or smart collection in place. Returns original_path and path.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: nonBlankCollectionName,
+        parent: { type: "string", pattern: "\\S", description: "Existing collection set path, e.g. Trips / 2026" },
+        to_root: { type: "boolean", const: true, description: "Move to the top level instead of a parent" },
+      },
+      required: ["collection_name"],
+      oneOf: [{ required: ["parent"] }, { required: ["to_root"] }],
     },
   },
   {
