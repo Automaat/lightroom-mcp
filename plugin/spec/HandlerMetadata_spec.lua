@@ -12,6 +12,34 @@ local function setup(photos)
 end
 
 describe("HandlerMetadata.getPhotoMetadata", function()
+    it("binds single and batch revisions to the catalog and keeps paths opt-in", function()
+        local catalog, Handler = setup({
+            helper.fakePhoto({ id = 1, path = "/one.jpg", editCount = 0, lastEditTime = 42.5,
+                smartPreviewInfo = { smartPreviewPath = "/private/preview.dng" } }),
+            helper.fakePhoto({ id = 2, path = "/two.jpg" }),
+        })
+        local plain = Handler.getPhotoMetadata({ photo_id = 1 })
+        assert.is_nil(plain.uuid)
+        assert.is_nil(plain.catalog_id)
+        assert.are.equal("/one.jpg", plain.path)
+        local one = Handler.getPhotoMetadata({ photo_id = 1, include_revision = true, sections = { "availability" } })
+        assert.are.equal(string.rep("a", 64), one.catalog_id)
+        assert.are.equal("uuid-1", one.uuid)
+        assert.are.equal(0, one.editCount)
+        assert.are.equal(42.5, one.lastEditTime)
+        assert.is_nil(one.path)
+        assert.is_nil(one.availability.smartPreviewInfo)
+        local batch = Handler.getPhotoMetadata({ photo_ids = { 2, 1, 999, 2 }, include_revision = true, include_path = true })
+        assert.are.equal(one.catalog_id, batch.catalog_id)
+        assert.are.same({ "999" }, batch.missing)
+        assert.are.equal("uuid-2", batch.photos[1].uuid)
+        assert.is_nil(batch.photos[1].editCount)
+        assert.are.equal(one.uuid, batch.photos[2].uuid)
+        assert.are.equal("/one.jpg", batch.photos[2].path)
+        assert.are.same(batch.photos[1], batch.photos[3])
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
     it("returns ordered single-photo metadata for mixed ids and paths, including repeats", function()
         local first = helper.fakePhoto({ id = 1, path = "/first.jpg", title = "First",
             developSettings = { Exposure2012 = 0.5 } })

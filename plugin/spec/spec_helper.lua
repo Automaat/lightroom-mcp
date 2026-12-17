@@ -20,6 +20,9 @@ end
 -- ASCII-only here; Lightroom's folds Unicode.
 local defaultImports = {
     LrFileUtils = {},
+    LrDigest = { SHA256 = { digest = function(path)
+        return string.rep(path == "/private/test.lrcat" and "a" or "b", 64), "binary"
+    end } },
     LrStringUtils = { lower = string.lower },
     LrTasks = { pcall = pcall },
     LrDate = { currentTime = function() return 0 end },
@@ -393,7 +396,14 @@ function M.fakeCatalog(opts)
     end
 
     return {
+        getPath = function() return opts.path or "/private/test.lrcat" end,
         getAllPhotos = function() markQuery() return photos end,
+        findPhotoByUuid = function(_, uuid)
+            markQuery()
+            for _, photo in ipairs(photos) do
+                if photo:getRawMetadata("uuid") == uuid then return photo end
+            end
+        end,
         getPhotoByLocalId = function(_, id)
             markQuery()
             for _, photo in ipairs(photos) do

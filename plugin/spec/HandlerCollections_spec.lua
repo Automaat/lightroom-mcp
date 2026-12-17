@@ -1012,6 +1012,7 @@ describe("HandlerCollections.getCollectionPhotos", function()
         local _, Handler = setup({ photos = ps, collections = { helper.fakeCollection("Trip", ps) } })
         local args = { collection_name = "Trip", offset = 1, limit = 2, include_revision = true }
         local page = Handler.getCollectionPhotos(args)
+        assert.are.equal(string.rep("a", 64), page.catalog_id)
         assert.are.equal("uuid-2", page.photos[1].uuid)
         assert.are.equal(1234.5, page.photos[1].lastEditTime)
         assert.are.equal(0, page.photos[1].editCount)

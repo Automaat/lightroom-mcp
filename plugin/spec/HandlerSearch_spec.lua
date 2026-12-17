@@ -21,6 +21,57 @@ describe("HandlerSearch.searchPhotos", function()
         Handler = require 'HandlerSearch'
     end)
 
+    it("resolves saved copies, repeats and missing UUIDs in request order", function()
+        local master = helper.fakePhoto({ id = 42, path = "/shared.jpg" })
+        local copy = helper.fakePhoto({ id = 21, path = "/shared.jpg", isVirtualCopy = true,
+            masterPhoto = master, editCount = 0, lastEditTime = 500.125 })
+        catalog = helper.fakeCatalog({ photos = { master, copy } })
+        local page = Handler.searchPhotos({ include_revision = true, offset = 1 })
+        assert.are.equal(string.rep("a", 64), page.catalog_id)
+        assert.are.same({ id = 21, uuid = "uuid-21", editCount = 0, lastEditTime = 500.125 }, page.photos[1])
+
+        local result = Handler.resolvePhotoUuids({ catalog_id = page.catalog_id,
+            uuids = { page.photos[1].uuid, "foreign", "uuid-42", "uuid-21", "foreign" } })
+        local expected = { id = 21, uuid = "uuid-21", isVirtualCopy = true, editCount = 0, lastEditTime = 500.125 }
+        local missing = { uuid = "foreign", missing = true }
+        assert.are.same({ catalog_id = page.catalog_id, photos = {
+            expected, missing, { id = 42, uuid = "uuid-42", isVirtualCopy = false }, expected, missing,
+        } }, result)
+        assert.are.equal(4, catalog:getQueryCount())
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+        assert.is_false(catalog:getQueriedInsideWriteAccess())
+    end)
+
+    it("rejects another catalog before looking up even a shared UUID", function()
+        local saved = Handler.searchPhotos({ include_revision = true })
+        catalog = helper.fakeCatalog({ path = "/other/test.lrcat", photos = { helper.fakePhoto({ id = "1" }) } })
+        assert.has_error(function()
+            Handler.resolvePhotoUuids({ catalog_id = saved.catalog_id, uuids = { saved.photos[1].uuid } })
+        end, "Saved catalog_id does not match the open catalog")
+        assert.are.equal(0, catalog:getQueryCount())
+    end)
+
+    it("refuses unbound or malformed UUID batches before lookup", function()
+        local id = string.rep("a", 64)
+        local tooMany = {}
+        for i = 1, 101 do tooMany[i] = "uuid-1" end
+        for _, args in ipairs({
+            { uuids = { "uuid-1" } }, { catalog_id = id, uuids = {} },
+            { catalog_id = id, uuids = { "uuid-1", "/photo.jpg" } },
+            { catalog_id = id, uuids = tooMany },
+        }) do
+            assert.has_error(function() Handler.resolvePhotoUuids(args) end)
+        end
+        assert.are.equal(0, catalog:getQueryCount())
+    end)
+
+    it("never substitutes another photo if the UUID changes before readback", function()
+        local saved = Handler.searchPhotos({ include_revision = true })
+        catalog.findPhotoByUuid = function() return helper.fakePhoto({ id = 99 }) end
+        local result = Handler.resolvePhotoUuids({ catalog_id = saved.catalog_id, uuids = { "uuid-1" } })
+        assert.are.same({ { uuid = "uuid-1", missing = true } }, result.photos)
+    end)
+
     it("returns all photos when no filters given", function()
         local result = Handler.searchPhotos({})
         assert.are.equal(3, result.count)

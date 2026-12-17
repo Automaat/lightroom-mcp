@@ -16,6 +16,7 @@ import {
 const EXPECTED_TOOL_NAMES = [
   'search_photos',
   'get_selected_photos',
+  'resolve_photo_uuids',
   'get_photo_metadata',
   'build_smart_previews',
   'remove_smart_previews',
@@ -125,8 +126,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 92 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(92);
+  it('contains exactly 93 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(93);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -354,6 +355,7 @@ describe('tool required fields', () => {
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
+    ['resolve_photo_uuids', ['catalog_id', 'uuids']],
     ['resolve_photo_ids', ['file_names']],
     ['compare_develop_presets', ['base', 'candidate']],
     ['create_develop_preset', ['preset_name']],
@@ -788,11 +790,12 @@ describe('create_smart_collection schema', () => {
   });
 
   it('shares every search filter definition without pagination', () => {
-    const { limit, offset, include_path, ...filters } = search.inputSchema.properties!;
+    const { limit, offset, include_path, include_revision, ...filters } = search.inputSchema.properties!;
     const { name, parent, ...savedFilters } = smart.inputSchema.properties!;
     expect(limit).toBeDefined();
     expect(offset).toBeDefined();
     expect(include_path).toBeDefined();
+    expect(include_revision).toBeDefined();
     expect(name).toBeDefined();
     expect(parent).toBeDefined();
     expect(savedFilters).toEqual(filters);
