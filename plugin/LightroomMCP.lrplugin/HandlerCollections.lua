@@ -269,16 +269,22 @@ end
 -- inside nested groups. Keep each group's children separate from its fields.
 local function describe(value)
     if type(value) ~= "table" then return value end
-    local result = {}
+    local fields, items = {}, {}
+    for i, child in ipairs(value) do
+        items[i] = describe(child)
+    end
     for key, child in pairs(value) do
-        if type(key) == "number" and value.combine and value.rules == nil then
-            result.rules = result.rules or {}
-            result.rules[key] = describe(child)
-        else
-            result[tostring(key)] = describe(child)
+        if items[key] == nil then
+            fields[tostring(key)] = describe(child)
         end
     end
-    return result
+    if not next(fields) then return items end
+    if #items > 0 and fields.combine and fields.rules == nil then
+        fields.rules = items
+    else
+        for i, child in ipairs(items) do fields[tostring(i)] = child end
+    end
+    return fields
 end
 
 function CollectionsHandler.getSmartCollectionRules(args)

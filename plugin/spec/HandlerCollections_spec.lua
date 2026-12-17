@@ -372,7 +372,7 @@ describe("smart collection rules", function()
 
     it("preserves nested groups, unknown terms and their fields across JSON", function()
         local catalog, handler = setup()
-        local unknown = { criteria = "future", operation = "within", value = 1, value2 = 4, extra = false }
+        local unknown = { criteria = "future", operation = "within", value = { "a", "b" }, value2 = 4, extra = false }
         catalog:withWriteAccessDo("Setup", function()
             catalog:createSmartCollection("Review", { combine = "intersect", rating,
                 { combine = "union", unknown, rating } })
