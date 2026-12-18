@@ -117,6 +117,40 @@ describe("set_mask_visibility", function()
         assertRestored(ctx)
     end)
 
+    it("waits for masks to load and tolerates a transient error after the toggle", function()
+        local ctx = setup()
+        local read, loading, confirming = ctx.controller.getAllMasks, true, true
+        ctx.controller.getAllMasks = function()
+            if loading then
+                loading = false
+                return {}
+            end
+            if ctx.toggles > 0 and confirming then
+                confirming = false
+                error("still loading")
+            end
+            return read()
+        end
+        assert.is_true(ctx.set(true, "a").changed)
+        assert.is_false(confirming)
+        assert.is_false(ctx.set(true, "a").changed)
+        assert.are.equal(1, ctx.toggles)
+        assert.are.same({ true }, ctx.calls.stopTracking)
+        assertRestored(ctx)
+    end)
+
+    it("reports a persistent SDK read error without toggling again", function()
+        local ctx = setup()
+        local read = ctx.controller.getAllMasks
+        ctx.controller.getAllMasks = function()
+            if ctx.toggles > 0 then error("read unavailable") end
+            return read()
+        end
+        fails(function() ctx.set(true) end, "read unavailable")
+        assert.are.equal(1, ctx.toggles)
+        assertRestored(ctx)
+    end)
+
     it("rechecks the flag after selection yields", function()
         local ctx = setup()
         local choose = ctx.controller.selectMaskTool
@@ -166,6 +200,15 @@ describe("set_mask_visibility", function()
         ctx.module, ctx.mode = "develop", "crop"
         ctx.set(true)
         assert.are.equal("crop", ctx.mode)
+    end)
+
+    it("reports when reopening the panel leaves a mask selected after a change", function()
+        local ctx = setup()
+        ctx.module, ctx.selectedMaskOf[ctx.active], ctx.component = "develop", nil, nil
+        ctx.controller.selectTool = function(mode) ctx.mode = mode end
+        fails(function() ctx.set(true) end, "Visibility changed")
+        assert.are.equal(1, ctx.toggles)
+        assert.is_false(ctx.set(true).changed)
     end)
 
     it("restores the original photo's mask and tool after switching photos", function()

@@ -15,17 +15,35 @@ local function findById(items, id)
     end
 end
 
-local function readHidden(maskId, toolId)
-    local target = findById(LrDevelopController.getAllMasks(), maskId)
-    if not target then error("Mask not found: " .. maskId) end
-    if toolId then
-        target = findById(target.Tools, toolId)
-        if not target then error("Tool not found in mask " .. maskId .. ": " .. toolId) end
+local function readHidden(catalog, photo, maskId, toolId, expected)
+    local hidden, lastError
+    local ready = DevelopSession.waitFor(function()
+        if catalog:getTargetPhoto() ~= photo then error("The active photo changed") end
+        local ok, masks = LrTasks.pcall(LrDevelopController.getAllMasks)
+        if not ok then
+            lastError = tostring(masks)
+            return false
+        end
+        lastError = nil
+        local target = findById(masks, maskId)
+        if not target then
+            lastError = "Mask not found: " .. maskId
+            return false
+        end
+        if toolId then
+            target = findById(target.Tools, toolId)
+            if not target then error("Tool not found in mask " .. maskId .. ": " .. toolId) end
+        end
+        hidden = target.Hidden
+        if type(hidden) ~= "boolean" then
+            error("Lightroom did not report visibility for " .. (toolId or maskId))
+        end
+        return expected == nil or hidden == expected
+    end, TIMEOUT)
+    if not ready then
+        error(lastError or ("Lightroom did not confirm visibility for " .. (toolId or maskId) .. ". Check list_masks."))
     end
-    if type(target.Hidden) ~= "boolean" then
-        error("Lightroom did not report visibility for " .. (toolId or maskId))
-    end
-    return target.Hidden
+    return hidden
 end
 
 local function selectAndWait(get, choose, id)
@@ -70,7 +88,9 @@ local function restoreSelection(selection)
         -- The SDK has no deselect-mask call. Reopen the panel and verify it cleared.
         selectAndWait(LrDevelopController.getSelectedTool, LrDevelopController.selectTool, "loupe")
         selectAndWait(LrDevelopController.getSelectedTool, LrDevelopController.selectTool, "masking")
-        if selectedId(LrDevelopController.getSelectedMask()) then error("Lightroom kept a mask selected") end
+        if not DevelopSession.waitFor(function()
+            return not selectedId(LrDevelopController.getSelectedMask())
+        end, TIMEOUT) then error("Lightroom kept a mask selected") end
     end
 end
 
@@ -84,6 +104,7 @@ local function preservingSelection(catalog, body)
     end)
     if not restored then
         local prefix = ok and "" or tostring(result) .. ". "
+        if ok and result then prefix = "Visibility changed. " end
         error(prefix .. "Could not restore the Develop selection: " .. tostring(reason), 0)
     end
     if not ok then error(result, 0) end
@@ -91,24 +112,20 @@ local function preservingSelection(catalog, body)
 end
 
 local function changeVisibility(catalog, photo, maskId, toolId, hidden, toggle)
-    if readHidden(maskId, toolId) == hidden then return false end
+    if readHidden(catalog, photo, maskId, toolId) == hidden then return false end
     return preservingSelection(catalog, function()
         selectAndWait(LrDevelopController.getSelectedTool, LrDevelopController.selectTool, "masking")
         selectTarget(maskId, toolId)
         -- Selection yields. Recheck the target and its flag before the single toggle.
-        local current = readHidden(maskId, toolId)
+        local current = readHidden(catalog, photo, maskId, toolId)
         if catalog:getTargetPhoto() ~= photo or LrDevelopController.getSelectedMask() ~= maskId
             or (toolId and LrDevelopController.getSelectedMaskTool() ~= toolId) then
             error("The selected photo, mask or component changed before setting visibility")
         end
         if current == hidden then return false end
         if toggle(toolId or maskId) == false then error("Lightroom refused to change visibility") end
-        if not DevelopSession.waitFor(function()
-            if catalog:getTargetPhoto() ~= photo then error("The active photo changed") end
-            return readHidden(maskId, toolId) == hidden
-        end, TIMEOUT) then
-            error("Lightroom did not confirm visibility for " .. (toolId or maskId) .. ". Check list_masks.")
-        end
+        DevelopSession.flushPendingEdits()
+        readHidden(catalog, photo, maskId, toolId, hidden)
         return true
     end)
 end
