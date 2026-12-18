@@ -217,6 +217,7 @@ local DISPATCH = {
     -- separate heartbeat bookkeeping needed. See STALE_RECONNECT_SECONDS.
     ping = function(_params) return { pong = true } end,
     search_photos = HandlerSearch.searchPhotos,
+    resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,
     get_catalog_info = HandlerCatalog.getCatalogInfo,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,

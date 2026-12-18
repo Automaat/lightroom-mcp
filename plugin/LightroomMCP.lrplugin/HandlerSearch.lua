@@ -233,7 +233,8 @@ function SearchHandler.searchPhotos(args)
     Log.info(string.format("searchPhotos: query returned %d", total))
 
     local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, matches, offset + 1, last, args.include_path == true)
+    local results = PhotoSummary.page(catalog, matches, offset + 1, last,
+        args.include_path == true, args.include_revision == true)
 
     Log.info(string.format("Search matched %d photos, returning %d (offset=%d, limit=%d)",
         total, #results, offset, limit))
@@ -241,6 +242,7 @@ function SearchHandler.searchPhotos(args)
     local response = {
         count = total,
         photos = results,
+        catalog_id = args.include_revision == true and PhotoSummary.catalogId(catalog) or nil,
         has_more = (offset + #results) < total,
     }
 
@@ -249,6 +251,49 @@ function SearchHandler.searchPhotos(args)
     end
 
     return response
+end
+
+function SearchHandler.resolvePhotoUuids(args)
+    local uuids = args.uuids
+    if type(uuids) ~= "table" or #uuids < 1 or #uuids > 100 then
+        error("Supply 1 to 100 photo UUIDs", 0)
+    end
+    for _, uuid in ipairs(uuids) do
+        if type(uuid) ~= "string" or #uuid > 128 or not uuid:match("^[%w%-]+$") then
+            error("Invalid photo UUID", 0)
+        end
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local catalogId = PhotoSummary.catalogId(catalog)
+    if type(args.catalog_id) ~= "string" or args.catalog_id:lower() ~= catalogId:lower() then
+        error("Saved catalog_id does not match the open catalog", 0)
+    end
+
+    -- Query once per UUID outside the read gate. Check the returned identity
+    -- before exposing an id, even if a photo disappeared during the batch.
+    local byUuid, found = {}, {}
+    for _, uuid in ipairs(uuids) do
+        if byUuid[uuid] == nil then
+            local photo = catalog:findPhotoByUuid(uuid)
+            byUuid[uuid] = photo or false
+            if photo then found[#found + 1] = photo end
+        end
+    end
+    local keys = PhotoSummary.revisionKeys({ 'isVirtualCopy' })
+    local raw = #found > 0 and catalog:batchGetRawMetadata(found, keys) or {}
+    local rows = {}
+    for i, uuid in ipairs(uuids) do
+        local photo = byUuid[uuid]
+        local values = raw[photo]
+        if values and values.uuid == uuid then
+            rows[i] = { id = photo.localIdentifier, isVirtualCopy = values.isVirtualCopy == true }
+            PhotoSummary.addRevision(rows[i], values)
+        else
+            rows[i] = { uuid = uuid, missing = true }
+        end
+    end
+    return { catalog_id = catalogId, photos = rows }
 end
 
 return SearchHandler

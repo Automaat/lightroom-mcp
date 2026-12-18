@@ -505,6 +505,7 @@ function CollectionsHandler.getCollectionPhotos(args)
     return {
         count = total,
         photos = results,
+        catalog_id = args.include_revision == true and PhotoSummary.catalogId(catalog) or nil,
         has_more = (offset + #results) < total,
     }
 end

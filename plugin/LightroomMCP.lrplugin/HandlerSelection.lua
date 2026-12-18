@@ -29,7 +29,8 @@ function SelectionHandler.getSelectedPhotos(args)
     Log.info(string.format("getSelectedPhotos: getTargetPhotos returned %d", total))
 
     local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, matches, offset + 1, last, args.include_path == true)
+    local results = PhotoSummary.page(catalog, matches, offset + 1, last,
+        args.include_path == true, args.include_revision == true)
 
     Log.info(string.format("getSelectedPhotos: returning %d (offset=%d, limit=%d)",
         #results, offset, limit))
@@ -37,6 +38,7 @@ function SelectionHandler.getSelectedPhotos(args)
     return {
         count = total,
         photos = results,
+        catalog_id = args.include_revision == true and PhotoSummary.catalogId(catalog) or nil,
         has_more = (offset + #results) < total,
     }
 end

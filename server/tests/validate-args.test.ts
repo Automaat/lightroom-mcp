@@ -4,6 +4,28 @@ import { createCallToolHandler } from '../src/tool-handler.js';
 import type { Dispatcher } from '../src/dispatcher.js';
 
 describe('validateToolArgs', () => {
+  it('accepts revision reads and catalog-bound batches of 1–100 UUIDs', () => {
+    for (const [name, args] of [
+      ['search_photos', {}], ['get_selected_photos', {}], ['get_photo_metadata', { photo_id: 1 }],
+    ] as const) {
+      expect(validateToolArgs(name, { ...args, include_revision: true, include_path: false })).toBeNull();
+      expect(validateToolArgs(name, { ...args, include_revision: 'true' })).toContain('include_revision');
+    }
+    const catalog_id = 'a'.repeat(64);
+    const uuid = 'fe40a3ef-cb76-485f-88b6-59eb56a3681d';
+    const name = 'resolve_photo_uuids';
+    expect(validateToolArgs(name, { catalog_id, uuids: Array(100).fill(uuid) })).toBeNull();
+    for (const digest of [catalog_id.toUpperCase(), 'aA'.repeat(32)]) {
+      expect(validateToolArgs(name, { catalog_id: digest, uuids: [uuid] })).toBeNull();
+    }
+    for (const args of [
+      { catalog_id: 'g'.repeat(64), uuids: [uuid] }, { catalog_id: catalog_id + 'a', uuids: [uuid] },
+      { uuids: [uuid] }, { catalog_id }, { catalog_id, uuids: [] }, { catalog_id, uuids: [42] },
+      { catalog_id, uuids: Array(101).fill(uuid) }, { catalog_id, uuids: ['/private/photo'] },
+      { catalog_id: 'wrong', uuids: [uuid] }, { catalog_id, uuids: [uuid], include_path: true },
+    ]) expect(validateToolArgs(name, args)).not.toBeNull();
+  });
+
   it('requires an explicit quarter turn and 1–100 rotation targets', () => {
     const photo_ids = [1, '/photo.jpg', '1'];
     for (const direction of ['left', 'right']) {

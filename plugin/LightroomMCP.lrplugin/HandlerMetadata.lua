@@ -4,6 +4,7 @@ local LrTasks = import 'LrTasks'
 local CatalogWrite = require 'CatalogWrite'
 local KeywordTree = require 'KeywordTree'
 local MaskState = require 'MaskState'
+local PhotoSummary = require 'PhotoSummary'
 local PhotoLookup = require 'PhotoLookup'
 local SmartPreviews = require 'HandlerSmartPreviews'
 local Log = require 'Log'
@@ -17,6 +18,7 @@ local RAW_KEYS = {
     'keywords', 'gps', 'gpsAltitude', 'isVirtualCopy', 'isInStackInFolder',
     'path', 'rating', 'colorNameForLabel', 'pickStatus', 'fileFormat',
 }
+local REVISION_KEYS = PhotoSummary.revisionKeys(RAW_KEYS)
 local FORMATTED_KEYS = {
     'fileName', 'title', 'caption', 'headline',
     'dateTimeOriginal', 'dateTimeDigitized', 'cameraMake', 'cameraModel', 'cameraSerialNumber',
@@ -309,7 +311,7 @@ local function readPhotoMetadata(photo, sections, r, f, a, pathOfKeyword)
         isVirtualCopy = isVirtualCopy,
         virtualCopy = virtualCopyMetadata(photo, isVirtualCopy),
         stack = stackMetadata(photo, r.isInStackInFolder),
-        path = r.path,
+        path = sections.includePath and r.path or nil,
         filename = f.fileName,
         rating = r.rating,
         colorLabel = r.colorNameForLabel,
@@ -407,7 +409,9 @@ function MetadataHandler.getPhotoMetadata(args)
         error("photo_ids must contain 1 to 100 photo IDs or file paths")
     end
 
-    local sections = {}
+    local revision = args.include_revision == true
+    -- Legacy metadata reads include paths. Saved identities omit them by default.
+    local sections = { includePath = args.include_path == true or (args.include_path == nil and not revision) }
     for _, section in ipairs(args.sections or {}) do
         if section ~= "developSettings" and section ~= "masks" and section ~= "availability" then
             error("Unknown sections entry: " .. tostring(section))
@@ -427,6 +431,7 @@ function MetadataHandler.getPhotoMetadata(args)
     end
 
     local catalog = LrApplication.activeCatalog()
+    local catalogId = revision and PhotoSummary.catalogId(catalog) or nil
     -- Path resolution runs yielding catalog queries, outside the read gate.
     local resolved = PhotoLookup.resolveMany(catalog, args.photo_ids or { args.photo_id })
     if args.photo_id ~= nil and not resolved[1].photo then
@@ -440,7 +445,7 @@ function MetadataHandler.getPhotoMetadata(args)
     end
     local raw, formatted, accessibility = {}, {}, nil
     if #found > 0 then
-        raw = catalog:batchGetRawMetadata(found, RAW_KEYS) or {}
+        raw = catalog:batchGetRawMetadata(found, revision and REVISION_KEYS or RAW_KEYS) or {}
         formatted = catalog:batchGetFormattedMetadata(found, FORMATTED_KEYS) or {}
         accessibility = accessibilityTexts(catalog, found)
     end
@@ -453,6 +458,7 @@ function MetadataHandler.getPhotoMetadata(args)
     if sections.availability then
         for _, photo in ipairs(found) do
             availability[photo] = availability[photo] or SmartPreviews.availability(photo, raw[photo] or {})
+            if not sections.includePath then availability[photo].smartPreviewInfo = nil end
         end
     end
     local pathOfKeyword = {}
@@ -467,6 +473,7 @@ function MetadataHandler.getPhotoMetadata(args)
                         formatted[photo] or {},
                         accessibility and (accessibility[photo] or {}) or guardedAccessibility(photo), pathOfKeyword)
                     photos[#photos].availability = availability[photo]
+                    if revision then PhotoSummary.addRevision(photos[#photos], raw[photo] or {}) end
                 else
                     missing[#missing + 1] = tostring(entry.id)
                 end
@@ -476,10 +483,11 @@ function MetadataHandler.getPhotoMetadata(args)
 
     if args.photo_id ~= nil then
         Log.info("Retrieved metadata for photo: " .. tostring(args.photo_id))
+        photos[1].catalog_id = catalogId
         return photos[1]
     end
     Log.info(string.format("Retrieved metadata for %d photos (%d ids not found)", #photos, #missing))
-    return { photos = photos, missing = missing }
+    return { photos = photos, missing = missing, catalog_id = catalogId }
 end
 
 local function requireCoordinate(value, name, limit)

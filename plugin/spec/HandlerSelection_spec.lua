@@ -16,6 +16,19 @@ describe("HandlerSelection.getSelectedPhotos", function()
         Handler = require 'HandlerSelection'
     end
 
+    it("adds revisions only for the selected page without exposing paths", function()
+        setup({ targetPhotos = { helper.fakePhoto({ id = 7 }), helper.fakePhoto({
+            id = 3, path = "/private/3.jpg", editCount = 2, lastEditTime = 0,
+        }) } })
+        local plain = Handler.getSelectedPhotos({})
+        assert.is_nil(plain.catalog_id)
+        assert.is_nil(plain.photos[2].uuid)
+        local page = Handler.getSelectedPhotos({ include_revision = true, offset = 1 })
+        assert.are.equal(string.rep("a", 64), page.catalog_id)
+        assert.are.same({ { id = 3, uuid = "uuid-3", editCount = 2, lastEditTime = 0 } }, page.photos)
+        assert.is_false(lastCatalog:getQueriedInsideReadAccess())
+    end)
+
     it("returns selected photos when selection is non-empty", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg", rating = 5 })
         local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", fileName = "b.jpg", rating = 3 })

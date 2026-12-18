@@ -674,6 +674,13 @@ const includePathSchema = {
   description: "Include each photo's file path (default false)",
 };
 
+const photoPageProperties = {
+  include_path: includePathSchema,
+  include_revision: { type: "boolean", description: "Add catalog_id, uuid, lastEditTime and editCount" },
+  limit: { type: "number", minimum: 0, default: 100 },
+  offset: { type: "number", minimum: 0, default: 0 },
+};
+
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
     name: "search_photos",
@@ -683,15 +690,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSearch.searchPhotos",
     description:
-      "Search photos using intersecting Library filters (paginated, default limit 100): filename, keywords, rating, capture date, camera, lens, ISO, focal length, flag, color label, edited status, file type and folder. Provide at least one filter to improve performance on large catalogs.",
+      "Search by intersecting Library filters. Use a filter to avoid scanning the whole catalog.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        include_path: includePathSchema,
+        ...photoPageProperties,
         ...searchFilterProperties,
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
       },
     },
   },
@@ -701,15 +706,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get selected photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSelection.getSelectedPhotos",
-    description: "Get currently selected photos in Lightroom (or filmstrip if no selection). Paginated, default limit 100.",
+    description: "List selected photos or the filmstrip if none are selected.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: {
-        include_path: includePathSchema,
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
-      },
+      properties: photoPageProperties,
     },
   },
   {
@@ -742,6 +743,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        include_revision: photoPageProperties.include_revision,
+        include_path: { type: "boolean", description: "Default off with revisions, otherwise on" },
         photo_id: photoIdSchema("One photo ID or file path; supply photo_id or photo_ids, never both"),
         photo_ids: {
           ...photoIdArray("1 to 100 photo IDs or file paths; returns photos in request order and missing identifiers separately. Repeated identifiers produce repeated entries."),
@@ -759,6 +762,26 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders",
         },
       },
+    },
+  },
+  {
+    name: "resolve_photo_uuids",
+    toolset: "workflow",
+    title: "Resolve photo UUIDs",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.resolvePhotoUuids",
+    description: "Send catalog_id and exact UUIDs saved with include_revision. Returns photos in input order including repeats, each with id and revision or missing=true. Rejects another catalog.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        catalog_id: { type: "string", pattern: "^[a-fA-F0-9]{64}$" },
+        uuids: {
+          type: "array", minItems: 1, maxItems: 100,
+          items: { type: "string", pattern: "^[a-zA-Z0-9-]{1,128}$" },
+        },
+      },
+      required: ["catalog_id", "uuids"],
     },
   },
   {
@@ -1300,19 +1323,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerCollections.getCollectionPhotos",
     description:
-      "List the photos in a collection, regular or smart (paginated, default limit 100). Use a path from list_collections when names repeat; an ambiguous bare name is rejected.",
+      "List regular or smart collection photos. Use a path from list_collections for repeated names.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        include_revision: {
-          type: "boolean",
-          description: "Include uuid, lastEditTime (seconds since 2001-01-01 UTC) and editCount when available. Rapid edits can share a count. Default false.",
-        },
-        include_path: includePathSchema,
+        ...photoPageProperties,
         collection_name: collectionNameSchema,
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
       },
       required: ["collection_name"],
     },
