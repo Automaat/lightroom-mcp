@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import jpeg from 'jpeg-js';
 import { createMcpServer } from '../src/create-server.js';
 import { parseToolsets } from '../src/toolsets.js';
 import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
@@ -565,6 +566,36 @@ describe('createMcpServer', () => {
         previews: [1, 2, 3].map(id => ({ requested_id: id, photo_id: id, image_index: id })) }) },
       ...[1, 2, 3].map(() => ({ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' })),
     ]);
+  });
+
+  it('returns a single numbered sheet in read-only mode and keeps the option server-side', async () => {
+    const data = jpeg.encode({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 192) }).data.toString('base64');
+    const call = jest.fn<CallFn>().mockResolvedValue({ id: '1', result: {
+      complete: false, remaining_ids: [7], previews: [
+        { requested_id: 7, photo_id: 7, freshness: 'unknown', image: { mime_type: 'image/jpeg', data } },
+        { requested_id: '/missing', error: 'Photo not found' },
+      ],
+    } });
+    pair = await connect({ readOnly: true, call });
+    const args = { photo_ids: [7, '/missing', 7], size: 128, contact_sheet: true };
+    const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: args });
+    expect(call.mock.calls[0][1]).toEqual({ photo_ids: args.photo_ids, size: 128 });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      complete: false, remaining_ids: [7], tiles: [
+        { tile: 1, requested_id: 7, photo_id: 7, freshness: 'unknown' },
+        { tile: 2, requested_id: '/missing', error: 'Photo not found' },
+        { tile: 3, requested_id: 7, error: expect.any(String) },
+      ],
+    });
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify(result.structuredContent) },
+      { type: 'image', data: expect.any(String), mimeType: 'image/jpeg' },
+    ]);
+    expect(JSON.stringify(result.structuredContent)).not.toContain(data);
+    const refused = await pair.client.callTool({ name: 'get_photo_previews', arguments: { ...args, save_to: '/tmp/x' } });
+    expect(refused.isError).toBe(true);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it('indexes only returned images in a partial batch and keeps failures and remaining IDs', async () => {

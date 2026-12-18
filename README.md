@@ -228,7 +228,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `get_photo_metadata` | Keywords (names and full paths), EXIF, GPS, IPTC location and copyright for one `photo_id` or up to 100 `photo_ids`. Batch results return `photos` in request order and `missing` identifiers. Pass `sections: ["developSettings"]` to include develop settings for each (or `develop_groups`, such as `["transform", "crop", "upright"]`, for only those groups), or `["masks"]` for the saved masks (count, per-mask components and, for AI masks, whether Lightroom has finished computing them) without opening Develop. |
 | `summarize_develop_settings` | Read-only medians and ranges of numeric Develop settings by camera and ISO (1–400, 401–1600, 1601–6400, 6401+, unknown). Rating ≥4 by default; optional exported filter intersects rating. Reads up to 200 photos; reports matched/scanned/truncated and settings omitted to keep each group under 6,000 characters. Excludes crop, perspective and white balance. |
 | `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
-| `get_photo_previews` | Up to 20 ordered JPEG thumbnails with per-photo errors and partial timeout results; `save_to` writes them into a folder instead. |
+| `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
 | `find_duplicate_groups` | Find near-duplicate and burst groups using JPEG dHash and raw capture time (up to 100 photos; defaults 5 s / 10 bits; 25 s partial-result budget) |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
@@ -499,6 +499,13 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
    edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
    8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.
    Inspect errors separately. Retry `remaining_ids` when `complete` is false.
+   For one numbered JPEG, pass `{"photo_ids":[42,17,42],"contact_sheet":true}`.
+   Read `tiles` in row order. Tile numbers start at 1 and map to
+   the original `requested_id` and resolved `photo_id` when available. Repeated
+   IDs keep separate slots. Errors and unprocessed photos leave numbered blanks.
+   The server fits each preview inside 256 × 256 pixels without cropping.
+   `size` controls the source request. The grid stays under 3.5 MiB and works
+   in read-only mode. With write access, `save_to` returns one grid `path`.
 3. Propose rejects with a reason per photo and show the list to the user before
    writing. Keep uncertain shots for review; do not reject them automatically.
 4. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark

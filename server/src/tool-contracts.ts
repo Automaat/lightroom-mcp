@@ -891,18 +891,21 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoPreviews",
     description:
-      "Cull 1–20 ordered JPEG thumbnails. " + cachedPreviewInfo
-      + " Each requested_id gets a photo_id and 1-based image_index or an error. Default 256, max edge 2000px, total 8 MiB. After 20 s retry remaining_ids when complete=false. Catalog unchanged.",
+      "Cull ordered JPEGs. " + cachedPreviewInfo
+      + " Each requested_id gets photo_id and 1-based image_index or error. Max 2000px, 8 MiB total. Retry remaining_ids if complete=false after 20 s.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: {
           type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 20,
-          description: "Between 1 and 20 IDs or paths, in image order",
         },
-        size: { type: "number", minimum: 64, maximum: 2048, description: "Target long edge (64–2048, default 256)" },
-        save_to: previewSaveTo("returns saved paths instead of images"),
+        size: { type: "number", minimum: 64, maximum: 2048, description: "Source long edge (default 256)" },
+        contact_sheet: {
+          type: "boolean",
+          description: "One JPEG grid. tiles maps 1-based tile to requested_id. Errors and remaining_ids stay blank.",
+        },
+        save_to: previewSaveTo("returns paths or a grid path"),
       },
       required: ["photo_ids"],
     },
