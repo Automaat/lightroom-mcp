@@ -71,6 +71,57 @@ local function current(photo)
     return settings
 end
 
+local function overlay(base, changes)
+    local result = {}
+    for k, v in pairs(base) do result[k] = v end
+    for k, v in pairs(changes) do result[k] = v end
+    return result
+end
+
+-- A preset appends corrections. Only the new corrections have IDs that
+-- cannot be predicted. Preserve existing mask identities and all edits.
+local function deferredHash(row, before, expected, preset)
+    local projected = overlay(before, expected)
+    local added = expected.MaskGroupBasedCorrections
+    if preset and type(added) == "table" and #added > 0 then
+        local groups = overlay(before.MaskGroupBasedCorrections or {}, {})
+        row.first_new = #groups + 1
+        for _, group in ipairs(added) do groups[#groups + 1] = group end
+        projected.MaskGroupBasedCorrections = groups
+    end
+    row.before_hash = row.hash
+    return fingerprint(projected)
+end
+
+-- Wait outside the gates while the pre-edit image is still visible. Bind
+-- the exact saved IDs before the next write, even on a restarted call.
+local function settle(catalog, entry, api)
+    local row = entry.row
+    if not row.before_hash then return end
+    for attempt = 1, 31 do
+        local settings
+        catalog:withReadAccessDo(function()
+            if uuid(entry.photo) ~= row.uuid then refuse("Target UUID changed") end
+            settings = current(entry.photo)
+        end)
+        local saved = fingerprint(settings)
+        if row.first_new and settings.MaskGroupBasedCorrections then
+            local groups = {}
+            for i, group in ipairs(settings.MaskGroupBasedCorrections) do
+                groups[i] = i < row.first_new and group or api.withoutVolatileIds(group)
+            end
+            settings = overlay(settings, { MaskGroupBasedCorrections = groups })
+        end
+        if fingerprint(settings) == row.hash then
+            row.hash, row.before_hash, row.first_new = saved, nil, nil
+            return
+        end
+        if saved ~= row.before_hash then refuse("Develop settings changed on photo " .. row.id) end
+        if attempt < 31 then LrTasks.sleep(0.1) end
+    end
+    refuse("Develop settings not yet visible on photo " .. row.id .. ". Wait and retry resume_operation")
+end
+
 local function snapshotId(photo, name)
     local id
     for _, snapshot in ipairs(photo:getDevelopSnapshots() or {}) do
@@ -184,15 +235,29 @@ local function execute(catalog, field, args, context, api)
     local targets = api.resolve(header.ids)
     if #targets ~= #header.ids then refuse("Batch targets changed") end
     local needsPlan = false
+    local untouched, unbound = {}, nil
     catalog:withReadAccessDo(function()
         for i, entry in ipairs(targets) do
             entry.field = field .. "_" .. i
             entry.raw = catalog:getPropertyForPlugin(_PLUGIN, entry.field)
             entry.row = loadRecord(entry.field, entry.raw)
             if entry.row.id ~= header.ids[i] then refuse("Target changed") end
-            validate(entry)
-            if entry.row.state == "untouched" then needsPlan = true end
+            if entry.row.state == "untouched" then
+                needsPlan = true
+                untouched[#untouched + 1] = entry.row.id
+                if entry.row.snapshot_name and not entry.row.snapshot_id then unbound = entry.row.id end
+            end
         end
+    end)
+    if unbound then
+        error("Snapshot ID was not recorded on photo " .. unbound
+            .. ". No edit was attempted on these targets: " .. table.concat(untouched, ", ")
+            .. ". Verify their UUIDs, Develop History and snapshots, then start a new batch only for confirmed "
+            .. "untouched targets. Never reapply to other targets.", 0)
+    end
+    for _, entry in ipairs(targets) do settle(catalog, entry, api) end
+    catalog:withReadAccessDo(function()
+        for _, entry in ipairs(targets) do validate(entry) end
     end)
     local plan
     if needsPlan then
@@ -210,7 +275,7 @@ local function execute(catalog, field, args, context, api)
                 refuse("Batch receipt changed")
             end
             validate(entry)
-            fn(entry.row, entry.photo)
+            if fn then fn(entry.row, entry.photo) end
             entry.raw = save(catalog, entry.field, entry.row)
         end)
     end
@@ -227,6 +292,8 @@ local function execute(catalog, field, args, context, api)
             -- Snapshot IDs become visible only after commit. Never adopt a
             -- same-name replacement on restart if this read was interrupted.
             row.snapshot_id = snapshotId(entry.photo, row.snapshot_name)
+            -- A busy apply gate must not strand an already identified snapshot.
+            transition(entry, "Record Develop Snapshot")
         end
         transition(entry, "Apply Develop Batch", function(record, photo)
             if stopped() then return end
@@ -245,12 +312,7 @@ local function execute(catalog, field, args, context, api)
             local after = current(photo)
             local hash = fingerprint(after)
             if record.committed and hash == record.hash then
-                -- A deferred write can still expose the old settings inside
-                -- this gate. Accept only the exact predicted read-back.
-                local projected = {}
-                for k, v in pairs(before) do projected[k] = v end
-                for k, v in pairs(expected) do projected[k] = v end
-                hash = fingerprint(projected)
+                hash = deferredHash(record, before, expected, plan.preset)
             end
             record.hash = hash
         end)
@@ -261,6 +323,7 @@ local function execute(catalog, field, args, context, api)
         local row = entry.row
         if row.state == "untouched" and not stopped() then apply(entry) end
         if row.state == "applied" then
+            settle(catalog, entry, api)
             transition(entry, "Verify Develop Batch", function(record, photo)
                 local scan = AIMaskData.scan(current(photo))
                 if header.ai == 0 then

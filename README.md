@@ -414,7 +414,7 @@ Keep the secret out of tool arguments.
 3. After an interruption call `resume_operation` with just `catalog_id` and
    `idempotency_key`. Repeating the exact original request also continues
    the batch. Use a fresh `operation_id` for each call if supplying one.
-   Never start over with another key after a timeout.
+   Never repeat the entire batch with another key after a timeout.
 
 Keyed writes use per-photo transactions. The catalog retains a receipt
 with request and settings fingerprints, source selectors, target IDs and
@@ -428,6 +428,9 @@ is checked without repeating it. Inspect `targets` for `verified` or
 Recovery stops on changed identity, settings, missing snapshots or ambiguous
 read-back, including a snapshot whose ID was never recorded. Check Develop
 History, AI Edit Status and `list_develop_snapshots` on affected photos.
+If snapshot creation was interrupted before the ID was recorded, recovery
+lists the untouched IDs. Confirm their UUIDs and History, then use a new
+key for only those confirmed untouched targets. Exclude every edited photo.
 Restore a known snapshot only if you intend to undo the edits. After catalog
 restore or Undo, inspect the photos before any retry because receipts are
 part of the catalog. Without a key, the existing chunked writes and

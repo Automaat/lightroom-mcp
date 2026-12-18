@@ -113,7 +113,7 @@ describe("durable batch receipts", function()
         end
     end)
 
-    for _, label in ipairs({ "Prepare Develop Batch", "Create Develop Snapshot", "Apply Develop Batch",
+    for _, label in ipairs({ "Prepare Develop Batch", "Create Develop Snapshot", "Record Develop Snapshot", "Apply Develop Batch",
         "Verify Develop Batch", "Update AI Settings", "Verify AI Settings" }) do
         for _, when in ipairs({ "before", "after" }) do
             it("restarts " .. when .. " " .. label, function()
@@ -126,9 +126,11 @@ describe("durable batch receipts", function()
                 if label == "Prepare Develop Batch" and when == "before" then
                     assert.has_error(s.resume)
                 elseif (label == "Create Develop Snapshot" and when == "after")
-                    or (label == "Apply Develop Batch" and when == "before") then
+                    or (label == "Record Develop Snapshot" and when == "before") then
                     -- The snapshot exists, but its ID was never committed.
-                    assert.has_error(s.resume)
+                    local ok, err = pcall(s.resume)
+                    assert.is_false(ok)
+                    assert.matches("untouched targets", err)
                     assert.has_error(original)
                     assert.equals(0, s.writes)
                     return
@@ -155,6 +157,72 @@ describe("durable batch receipts", function()
             assert.equals(2, s.writes)
         end)
     end
+
+    it("retains snapshot identity when the apply gate is busy", function()
+        local s = fixture()
+        s.before = function(step) if step == "Apply Develop Batch" then error("busy", 0) end end
+        assert.has_error(function() s.apply({ 1, 2 }, true) end, "busy")
+        local original = s.snapshots[1]
+        s.before = nil
+        s.restart()
+        assert.equals(2, s.resume().applied)
+        assert.equals(original, s.snapshots[1])
+        assert.equals(2, s.writes)
+    end)
+
+    for _, existing in ipairs({ false, true }) do
+        it("binds newly assigned mask IDs after a deferred commit, existing masks " .. tostring(existing), function()
+            local s = fixture()
+            local photo = s.photos[1]
+            local old = { CorrectionID = "prior", CorrectionMasks = { { What = "Mask/Image", MaskDigest = "done" } } }
+            if existing then
+                photo.getDevelopSettings = function() return { MaskGroupBasedCorrections = { old } } end
+            end
+            local added = { CorrectionID = "new", CorrectionMasks = { { What = "Mask/Image", MaskID = "tool" } } }
+            local saved = { Exposure2012 = 1, MaskGroupBasedCorrections = existing and { old, added } or { added } }
+            photo.applyDevelopPreset = function() s.writes = s.writes + 1 end
+            photo.updateAISettings = function()
+                s.updates = s.updates + 1
+                added.CorrectionMasks[1].MaskDigest = "done"
+            end
+            s.after = function(step)
+                if step == "Apply Develop Batch" then
+                    photo.getDevelopSettings = function() return saved end
+                    error("interrupt", 0)
+                end
+            end
+            assert.has_error(s.apply, "interrupt")
+            s.restart()
+            if existing then
+                old.CorrectionID = "replaced"
+                assert.has_error(s.resume)
+                old.CorrectionID = "prior"
+            end
+            saved.Contrast2012 = 4
+            assert.has_error(s.resume)
+            saved.Contrast2012 = nil
+            assert.is_true(s.resume().complete)
+            added.CorrectionID = "changed"
+            assert.has_error(s.resume)
+            assert.equals(1, s.writes)
+            assert.equals(1, s.updates)
+        end)
+    end
+
+    it("waits for delayed copy visibility outside the gate", function()
+        local s = fixture()
+        local reads = 0
+        s.photos[1].applyDevelopSettings = function(photo, settings)
+            s.writes = s.writes + 1
+            photo.getDevelopSettings = function()
+                reads = reads + 1
+                if reads <= 3 then return {} end
+                return settings
+            end
+        end
+        assert.equals(2, s.copy().copied)
+        assert.equals(2, s.writes)
+    end)
 
     it("requires the predicted read-back when Lightroom exposes the old settings until commit", function()
         local s = fixture()

@@ -1399,6 +1399,7 @@ function DevelopHandler.resumeOperation(args, context)
         end,
         updateAI = updateAI,
         verifyAI = verifyAIUpdates,
+        withoutVolatileIds = withoutVolatileIds,
     })
 end
 
