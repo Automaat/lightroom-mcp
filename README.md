@@ -184,7 +184,7 @@ By default, the server exposes only core catalog and metadata tools. Set `LIGHTR
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
-Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Read tools are not checked, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
+Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. List catalog files, folders or patterns with `*` and `?`, separated by `;` or new lines; a folder allows every catalog anywhere inside it, and `*` and `?` never match a path separator. Before each write, the server asks Lightroom which catalog is open and refuses the call when the catalog matches no entry or cannot be read, including when this server forwards through another bridge. Operation status lookups also check the allowlist. Other reads are exempt, but `save_to` and `render: "export"` on the preview tools count as writes. Matching ignores letter case on macOS and Windows and Unicode normalization (NFC or NFD), and `~/` expands to your home folder. Unset or empty allows writes in any catalog. In the desktop bundle, use **Allowed catalogs for writes**. Restart the server after changing this setting.
 
 A master and its virtual copies share a file path. For catalog writes, use their numeric photo IDs. A shared path rejects the whole batch before any photo changes. The error lists the master ID first, followed by the copy IDs. Reads and dry runs still use the last match in catalog order.
 
@@ -238,6 +238,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
 | `list_metadata_presets` | List Lightroom metadata presets in `workflow`. Each entry has a name and an opaque ID (UUID or path). Available in read-only mode. |
 | `apply_metadata_preset` | In `workflow`, pass 1–1000 `photo_ids` and either `preset_id` from the current list or an exact `preset_name`. Use the ID for names that differ only by case. A preset can replace or clear fields. |
+| `get_operation_status` | [Recover a long write](#recovering-a-long-write) after a timeout or cancellation. |
 | `get_catalog_info` | Open catalog path and name, `lightroom_version` and `plugin_version` (major, minor, revision, build), platform and runtime `capabilities`. Each feature reports `available` and a reason when unavailable. See [runtime checks](tests/e2e/live/README.md#compatibility-report). |
 | `list_folders` | Catalog folders in tree order, with full paths and direct photo counts (paginated). |
 | `get_folder_photos` | Photos by full folder path, optionally including subfolders (paginated). |
@@ -394,6 +395,35 @@ unreadable values excluded from the diff. `unknown_effects` lists effects that
 remain unpredicted: SDK-generated values such as `GrainSeed` and preset
 bookkeeping. This preview does not predict the complete result of applying a
 preset.
+
+### Recovering a long write
+
+If a write accepts `operation_id`, give it a fresh random ID (32 lowercase
+hex digits) before sending it. Otherwise save the ID from the first MCP
+progress message (`operation_id=…`, progress 0) or the timeout error.
+Clients that cancel without requesting progress need to supply their own ID.
+
+After cancellation, timeout or a broker disconnect, call
+`get_operation_status` with that ID in the same MCP session and catalog.
+For example, use `{"operation_id":"4af7d2c53cf86ce9b9e033dbe8a1f27d"}`.
+The lookup checks the catalog allowlist and never repeats the write.
+
+- `running` means Lightroom has started the write. Check again later.
+- `completed` and `partial` include a `result` summary. A partial result can
+  indicate cancellation, failure or unfinished AI work. Check the original
+  `complete` and `success` flags separately. Resume a preset or copy only on
+  `remaining_ids`. Send `pending_ai_ids` to `update_ai_settings` instead.
+  Inspect failed photos in Lightroom. Reapplying a preset can stack masks.
+- `unknown` or `expired` gives no assurance that a write did nothing.
+  Check Lightroom before retrying, including when a summary says `incomplete`.
+
+The plug-in holds up to 128 operations in memory across broker changes.
+It keeps flags, counts and photo IDs (including remaining file selectors)
+for 15 minutes after completion, then reports `expired` for another 15 minutes.
+Older finished entries can be evicted sooner. Duplicate IDs in this window
+are refused while retained. Another MCP session, a different catalog, an
+eviction or a plug-in restart returns `unknown`. Use matching server and
+plug-in versions. Older plug-ins do not record operations.
 
 ### Reading tool results
 

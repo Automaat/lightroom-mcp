@@ -5,7 +5,7 @@ import { createMcpServer } from '../src/create-server.js';
 import { parseToolsets } from '../src/toolsets.js';
 import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
 import { publishedInputSchema } from '../src/list-tools-handler.js';
-import type { CallOptions, PluginResponse } from '../src/dispatcher.js';
+import { Dispatcher, type CallOptions, type PluginResponse } from '../src/dispatcher.js';
 import type { ToolCaller } from '../src/broker.js';
 import type { ToolResponse } from '../src/tool-handler.js';
 import { parseAllowedCatalogs } from '../src/catalog-guard.js';
@@ -29,6 +29,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_ai_metadata: 'destructive',
   get_ai_metadata: 'read-only',
   get_catalog_info: 'read-only',
+  get_operation_status: 'read-only',
   list_folders: 'read-only',
   get_folder_photos: 'read-only',
   resolve_photo_ids: 'read-only',
@@ -317,7 +318,7 @@ describe('createMcpServer', () => {
     const coreNames = [
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
       'get_photo_previews', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
-      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'list_folders',
+      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'get_operation_status', 'list_folders',
       'get_folder_photos', 'resolve_photo_ids', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'delete_collection_set',
@@ -333,10 +334,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 68, ['core', 'develop']],
-      ['masks', 53, ['core', 'masks']],
-      ['develop,masks', 84, ['core', 'develop', 'masks']],
-      ['all', 95, ['core', 'develop', 'masks', 'workflow', 'delivery']],
+      ['develop', 69, ['core', 'develop']],
+      ['masks', 54, ['core', 'masks']],
+      ['develop,masks', 85, ['core', 'develop', 'masks']],
+      ['all', 96, ['core', 'develop', 'masks', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -443,6 +444,7 @@ describe('createMcpServer', () => {
     } }, { onprogress: (value) => progress.push(value) }));
 
     expect(progress).toEqual([
+      { progress: 0, message: expect.stringMatching(/^operation_id=[0-9a-f]{32}$/) },
       { progress: 1, total: 2, message: 'a.jpg' },
       { progress: 2, total: 2, message: 'b.jpg' },
     ]);
@@ -464,29 +466,64 @@ describe('createMcpServer', () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ exported: 2 });
   });
 
-  it('forwards client cancel to the running dispatcher request', async () => {
+  it('returns a lookup ID on timeout even without progress and accepts a late result without replay', async () => {
+    const sent: { id: string; action: string; params: { operation_id: string } }[] = [];
+    const dispatcher = new Dispatcher({
+      send: (line) => { sent.push(JSON.parse(line) as typeof sent[number]); return true; },
+      getToken: () => 'secret', timeoutMs: 20, isWriteAction: (action) => action === 'apply_develop_preset',
+      log: () => {},
+    });
+    pair = await connect({ toolsets: 'develop', call: dispatcher.call.bind(dispatcher) });
+    const result = asToolResult(await pair.client.callTool({
+      name: 'apply_develop_preset', arguments: { photo_ids: [5], preset_name: 'AI' },
+    }));
+    expect(result.content[0].text).toContain('timeout');
+    const operation_id = /operation_id=([0-9a-f]{32})/.exec(result.content[0].text)?.[1];
+    expect(operation_id).toBeDefined();
+    dispatcher.handleResponseLine(JSON.stringify({ id: sent[0].id, result: { applied: 1 } }));
+    const lookup = pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent.map((r) => r.action)).toEqual(['apply_develop_preset', 'get_operation_status']);
+    expect(sent[1].params.operation_id).toEqual(sent[0].params.operation_id);
+    dispatcher.handleResponseLine(JSON.stringify({ id: sent[1].id, result: { status: 'completed', result: { applied: 1 } } }));
+    expect(JSON.stringify(await lookup)).toContain('completed');
+  });
+
+  it('announces an ID before cancellation and recovers both lists after the client drops the reply', async () => {
     let entered: () => void = () => {};
     const started = new Promise<void>((resolve) => { entered = resolve; });
     let cancelled: () => void = () => {};
     const stopped = new Promise<void>((resolve) => { cancelled = resolve; });
-    pair = await connect({ call: async (_action, _params, _timeout, options) => {
+    let written: string | undefined;
+    const partial = { complete: false, pending_ai_ids: [1], remaining_ids: ['2'] };
+    pair = await connect({ toolsets: 'develop', call: async (action, params, _timeout, options) => {
+      const key = (params as { operation_id: string }).operation_id;
+      if (action === 'get_operation_status') {
+        expect(key).toBe(written);
+        return { id: '2', result: { status: 'partial', result: partial } };
+      }
+      written = key;
       entered();
       await new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => {
         cancelled(); resolve();
       }, { once: true }));
-      return { id: '1', result: { complete: false } };
+      return { id: '1', result: partial };
     } });
     const controller = new AbortController();
-    const pending = pair.client.callTool({ name: 'export_photos', arguments: {
-      photo_ids: ['1', '2'], destination: '/out',
-    } }, { signal: controller.signal });
+    let operation_id: string | undefined;
+    const pending = pair.client.callTool({ name: 'copy_develop_settings', arguments: {
+      target_ids: ['1', '2'], source_id: '3',
+    } }, { signal: controller.signal, onprogress: ({ message }) => { operation_id = message?.split('=')[1]; } });
     const rejection = expect(pending).rejects.toThrow();
 
     await started;
+    expect(operation_id).toMatch(/^[a-f0-9]{32}$/);
     controller.abort();
 
     await stopped;
     await rejection;
+    const recovered = asToolResult(await pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } }));
+    expect(JSON.parse(recovered.content[0].text)).toEqual({ status: 'partial', result: partial });
   });
 
   describe('ListTools', () => {
@@ -509,10 +546,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 95 tools', async () => {
+    it('returns all 96 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(95);
+      expect(tools).toHaveLength(96);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -786,6 +823,13 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
   }
 
   const rating = { name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } };
+
+  it('checks the caller catalog rules before forwarding a status lookup', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Other/catalog.lrcat'));
+    const reply = await client.callTool({ name: 'get_operation_status', arguments: { operation_id: 'a'.repeat(32) } });
+    expect(reply.isError).toBe(true);
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['get_catalog_info']);
+  });
 
   it('refuses every write tool when the open catalog does not match', async () => {
     const { client, callTool } = await follower(async () => infoReply('/Users/me/Pictures/Real.lrcat'));

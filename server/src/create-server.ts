@@ -1,7 +1,8 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { Server } from "@modelcontextprotocol/server";
 import type { ToolCaller } from "./broker.js";
 import { createCallToolHandler, SAVE_TO_TOOLS, type ToolHandlerDeps } from "./tool-handler.js";
-import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-contracts.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
@@ -45,6 +46,9 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
+  // The key stays with this stdio caller across broker elections. Even a
+  // public ID copied from another caller maps to a different plug-in entry.
+  const operationSecret = randomBytes(32);
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
     if (readOnly && !allowedTools.has(name)) {
@@ -63,17 +67,41 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     if (toolset) {
       return { isError: true, content: [{ type: "text", text: `Tool "${name}" is disabled. Enable "${toolset}" in LIGHTROOM_MCP_TOOLSETS or --toolsets and restart the server.` }] };
     }
-    if (allowedCatalogs && writes(name, args)) {
+    const lookup = name === "get_operation_status";
+    if (allowedCatalogs && (lookup || writes(name, args))) {
       const refused = await refuseOutsideAllowedCatalogs(allowedCatalogs, callTool, name, ctx.mcpReq.signal);
       if (refused) return refused;
     }
     const progressToken = request.params._meta?.progressToken;
-    const result = await callTool(name, args ?? {}, {
+    let params = args ?? {};
+    let operationId: string | undefined;
+    if (lookup || TRACKED_WRITES.has(name)) {
+      const supplied = params.operation_id;
+      const id = supplied === undefined && !lookup ? randomBytes(16).toString("hex") : supplied;
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) {
+        return { isError: true, content: [{ type: "text", text: "operation_id must be 32 lowercase hex digits" }] };
+      }
+      const key = createHmac("sha256", operationSecret).update(id).digest("hex").slice(0, 32);
+      params = { ...params, operation_id: key };
+      if (!lookup) {
+        operationId = id;
+        if (progressToken !== undefined) {
+          await ctx.mcpReq.notify({ method: "notifications/progress", params: {
+            progressToken, progress: 0, message: `operation_id=${id}`,
+          } }).catch(() => {});
+        }
+      }
+    }
+    const result = await callTool(name, params, {
       signal: ctx.mcpReq.signal,
       onProgress: progressToken === undefined ? undefined : (progress) => {
+        if (operationId && progress.progress <= 0) return;
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
+    if (operationId && result.isError) {
+      return { ...result, content: [{ type: "text", text: `${result.content[0].text} Check get_operation_status with operation_id=${operationId} before retrying.` }] };
+    }
     // Expand only at the client boundary. The broker has a 16 MiB frame limit,
     // and the first block already excludes preview bytes and indexes the images.
     const version = server.getNegotiatedProtocolVersion();

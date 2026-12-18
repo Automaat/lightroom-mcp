@@ -4,17 +4,18 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #590 adds 527 characters to delivery in both modes, including the separator.
-// Full listing: 119,233 characters (27,382 read-only).
+// #596 adds 557 characters to core for status and 60 per long write
+// (8 core, 12 develop, 3 masks and 4 workflow). Keep prior headroom.
+// Full listing: 121,817 characters (27,875 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
-  { toolsets: ['core'], write: 41_000, readOnly: 17_500 },
-  { toolsets: ['develop'], write: 35_200, readOnly: 7_200 },
-  { toolsets: ['core', 'develop'], write: 75_200, readOnly: 24_100 },
-  { toolsets: ['masks'], write: 38_500, readOnly: 4_000 },
-  { toolsets: ['core', 'masks'], write: 78_500, readOnly: 19_500 },
-  { toolsets: ['develop', 'masks'], write: 71_800, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 111_800, readOnly: 26_100 },
+  { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
+  { toolsets: ['develop'], write: 35_920, readOnly: 7_200 },
+  { toolsets: ['core', 'develop'], write: 76_957, readOnly: 24_657 },
+  { toolsets: ['masks'], write: 38_680, readOnly: 4_000 },
+  { toolsets: ['core', 'masks'], write: 79_717, readOnly: 20_057 },
+  { toolsets: ['develop', 'masks'], write: 72_700, readOnly: 10_000 },
+  { toolsets: ['core', 'develop', 'masks'], write: 113_737, readOnly: 26_657 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>
@@ -62,7 +63,7 @@ describe('tools/list size', () => {
       for (const additions of combinations) {
         const enabled = new Set([...toolsets, ...additions]);
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
-        const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_524) : 0;
+        const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? 527 : 0;
         assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery);
       }

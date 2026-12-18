@@ -1,6 +1,7 @@
 import type { JSONObject, Tool } from "@modelcontextprotocol/server";
 import type { Toolset } from "./toolsets.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
+import { actionTimeoutsMs } from "./action-timeouts.js";
 
 type InputSchema = Tool["inputSchema"];
 
@@ -688,6 +689,8 @@ const photoPageProperties = {
   offset: { type: "number", minimum: 0, default: 0 },
 };
 
+const operationId = { type: "string", pattern: "^[0-9a-f]{32}$" } as const;
+
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
     name: "search_photos",
@@ -1133,6 +1136,18 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     luaHandler: "HandlerCatalog.getCatalogInfo",
     description: "Return catalog path/name, Lightroom build, platform, plugin version and runtime capabilities. Check available and reason before calling. Photo requirements (process version, mask schema, depth) are not evaluated.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    name: "get_operation_status",
+    toolset: "core",
+    title: "Get write operation status",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "OperationStatus.get",
+    description: "Recover a long write in this session and catalog. Use the fresh random operation_id supplied to the write or announced in progress or timeout. Check pending_ai_ids and remaining_ids before retrying. Unknown or expired does not mean the write failed.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { operation_id: operationId }, required: ["operation_id"],
+    },
   },
   {
     name: "list_folders",
@@ -2983,3 +2998,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
 ];
+
+const timeouts = actionTimeoutsMs(0, 0);
+export const TRACKED_WRITES = new Set<string>();
+for (const tool of TOOL_CONTRACTS) {
+  if (tool.annotations.readOnlyHint || !Object.hasOwn(timeouts, tool.name)) continue;
+  TRACKED_WRITES.add(tool.name);
+  tool.inputSchema.properties = { ...tool.inputSchema.properties, operation_id: operationId };
+}
