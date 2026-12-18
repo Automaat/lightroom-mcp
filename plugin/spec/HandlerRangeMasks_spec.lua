@@ -10,6 +10,15 @@ local function errorOf(fn)
     return tostring(err)
 end
 
+
+local function turnInsideWriteGate(photo)
+    local read = photo.getRawMetadata
+    function photo:getRawMetadata(key)
+        if key == "orientation" and helper.insideWriteGate then return "BC" end
+        return read(self, key)
+    end
+end
+
 local SUBTYPE_OF_RANGE_TYPE = { [1] = "color", [2] = "luminance", [-1] = "depth" }
 
 local function maskListWithSubtypes(entries)
@@ -170,6 +179,16 @@ local function lightroomFillsDepthInfo(stored, writeNumber)
 end
 
 describe("HandlerRangeMasks.createRangeMask", function()
+    it("neither writes nor rolls back a range after a turn on entry to the write gate", function()
+        local Handler, stores, _, catalog = setup()
+        turnInsideWriteGate(catalog:getTargetPhoto())
+
+        local err = errorOf(function() Handler.createRangeMask(colorRequest()) end)
+
+        assert.matches("orientation changed", err)
+        assert.are.equal(0, #stores["1"].writes)
+    end)
+
     it("writes requested adjustments with the geometry in one Develop session", function()
         local Handler, stores, calls = setup()
         local result = Handler.createRangeMask(luminanceRequest({ adjustments = { exposure = 1, contrast = -25 } }))
@@ -551,6 +570,44 @@ describe("HandlerRangeMasks.createRangeMask", function()
             assert.are.equal("2", result.copied_from.photo_id)
             assert.are.equal(0, #stores["2"].writes)
         end)
+
+        for _, case in ipairs({
+            { label = "with the source photo omitted", source = nil },
+            { label = "with the same photo id", source = "1" },
+            { label = "with the photo's path", source = "/1.jpg" },
+        }) do
+            it("reads one frame for the same photo " .. case.label .. " and refuses a later turn", function()
+                local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = sourceEntries() } } })
+                local photo = catalog:getTargetPhoto()
+                local read, reads = photo.getRawMetadata, 0
+                function photo:getRawMetadata(key)
+                    if key == "orientation" then
+                        reads = reads + 1
+                        if reads > 1 then return "BC" end
+                    end
+                    return read(self, key)
+                end
+
+                local err = errorOf(function()
+                    Handler.createRangeMask(copyRequest({
+                        copy_sample_from = { photo_id = case.source, mask_id = "C1", tool_id = "C1T1" },
+                    }))
+                end)
+
+                assert.matches("orientation changed", err)
+                assert.are.equal(0, #stores["1"].writes)
+            end)
+
+            it("keeps the stored pin of the same photo " .. case.label .. " on a rotated photo", function()
+                local Handler, stores = setup({ photos = { { id = "1", orientation = "BC", entries = sourceEntries() } } })
+
+                Handler.createRangeMask(copyRequest({
+                    copy_sample_from = { photo_id = case.source, mask_id = "C1", tool_id = "C1T1" },
+                }))
+
+                assert.are.equal(RED, written(stores)[2].CorrectionMasks[1].CorrectionRangeMask.PointModels[1])
+            end)
+        end
 
         it("maps the source pin out of the frame of a rotated source photo", function()
             local Handler, stores = setup({ photos = {

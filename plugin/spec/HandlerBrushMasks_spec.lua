@@ -11,6 +11,15 @@ local function errorOf(fn)
     return tostring(err)
 end
 
+
+local function turnInsideWriteGate(photo)
+    local read = photo.getRawMetadata
+    function photo:getRawMetadata(key)
+        if key == "orientation" and helper.insideWriteGate then return "BC" end
+        return read(self, key)
+    end
+end
+
 local function point(x, y) return { x = x, y = y } end
 
 local function setup(opts)
@@ -117,6 +126,16 @@ local function existingBrush()
 end
 
 describe("HandlerBrushMasks.createBrushMask", function()
+    it("neither writes nor rolls back strokes after a turn on entry to the write gate", function()
+        local Handler, stores, _, catalog = setup()
+        turnInsideWriteGate(catalog:getTargetPhoto())
+
+        local err = errorOf(function() Handler.createBrushMask(createRequest()) end)
+
+        assert.matches("orientation changed", err)
+        assert.are.equal(0, #stores["1"].writes)
+    end)
+
     it("writes requested adjustments with the geometry in one Develop session", function()
         local Handler, stores, calls = setup()
         local result = Handler.createBrushMask(createRequest({ adjustments = { exposure = 1, contrast = -25 } }))
@@ -526,6 +545,16 @@ describe("HandlerBrushMasks.addBrushStrokes", function()
         for key, value in pairs(overrides or {}) do args[key] = value end
         return args
     end
+
+    it("neither writes nor rolls back added strokes after a turn on entry to the write gate", function()
+        local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = existingBrush() } } })
+        turnInsideWriteGate(catalog:getTargetPhoto())
+
+        local err = errorOf(function() Handler.addBrushStrokes(addRequest()) end)
+
+        assert.matches("orientation changed", err)
+        assert.are.equal(0, #stores["1"].writes)
+    end)
 
     it("appends strokes to the brush and keeps its ids and earlier strokes", function()
         local Handler, stores = setup({ photos = { { id = "1", entries = existingBrush() } } })
