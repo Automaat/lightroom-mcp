@@ -92,14 +92,14 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
         }
       }
     }
-    const result = await callTool(name, params, {
+    const { outcomeUnknown, ...result } = await callTool(name, params, {
       signal: ctx.mcpReq.signal,
       onProgress: progressToken === undefined ? undefined : (progress) => {
         if (operationId && progress.progress <= 0) return;
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
-    if (operationId && result.isError) {
+    if (operationId && outcomeUnknown) {
       return { ...result, content: [{ type: "text", text: `${result.content[0].text} Check get_operation_status with operation_id=${operationId} before retrying.` }] };
     }
     // Expand only at the client boundary. The broker has a 16 MiB frame limit,

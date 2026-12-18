@@ -49,6 +49,17 @@ describe('write result recovery', function()
         assert.same(reply, get().result)
     end)
 
+    it('keeps resume paths and counts explaining a partial adjustment', function()
+        local entry = journal.start('import_photos', id)
+        local paths = { '/original/one.jpg', 'D:/photos/two.jpg' }
+        journal.finish(entry, true, { complete = false, remaining_paths = paths })
+        assert.same(paths, get().result.remaining_paths)
+        local resetId = string.rep('2', 32)
+        local result = { success = false, complete = true, reset = 1, unchanged = 2, failed = 0 }
+        journal.finish(journal.start('reset_develop_adjustments', resetId), true, result)
+        assert.same(result, journal.get({ operation_id = resetId }).result)
+    end)
+
     it('expires from completion and forgets tombstones without retaining handler errors', function()
         local entry = journal.start('export_photos', id)
         now = now + 3600

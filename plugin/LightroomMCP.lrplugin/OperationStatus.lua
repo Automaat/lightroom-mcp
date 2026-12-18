@@ -56,13 +56,14 @@ local function summaryOf(result)
     for _, field in ipairs({
         'success', 'complete', 'cancelled', 'dry_run', 'applied', 'copied', 'updated',
         'ai_updated', 'exported', 'imported', 'created', 'failed', 'removed', 'skipped', 'missing',
+        'reset', 'changed', 'unchanged', 'amount_changed',
     }) do
         local value = result[field]
         if type(value) == 'number' or type(value) == 'boolean' then summary[field] = value end
         if type(value) == 'table' then summary[field] = #value end
     end
     for _, field in ipairs({
-        'pending_ai_ids', 'remaining_ids', 'ai_updated_ids', 'ai_failed_ids', 'missing_ids', 'unsupported_ids',
+        'pending_ai_ids', 'remaining_ids', 'remaining_paths', 'ai_updated_ids', 'ai_failed_ids', 'missing_ids', 'unsupported_ids',
     }) do
         local ids = result[field]
         if type(ids) == 'table' then
@@ -87,6 +88,7 @@ function OperationStatus.finish(entry, ok, result)
     local partial = summary.cancelled or summary.complete == false or summary.success == false
         or summary.incomplete or (summary.failed or 0) ~= 0
         or #(summary.pending_ai_ids or {}) > 0 or #(summary.remaining_ids or {}) > 0
+        or #(summary.remaining_paths or {}) > 0
         or #(summary.ai_failed_ids or {}) > 0
     entry.finished = os.time()
     entry.reply.status = partial and 'partial' or 'completed'

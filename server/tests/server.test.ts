@@ -466,6 +466,29 @@ describe('createMcpServer', () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ exported: 2 });
   });
 
+  it('never counts an operation ID as a Lens Blur setting or suggests recovery before dispatch', async () => {
+    const call = jest.fn<CallFn>();
+    pair = await connect({ toolsets: 'develop', call });
+    for (const args of [{}, { operation_id: 'a'.repeat(32) }, { amount: 500 }]) {
+      const reply = asToolResult(await pair.client.callTool({
+        name: 'set_lens_blur', arguments: { photo_id: 5, ...args },
+      }));
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0].text).toContain('Invalid arguments');
+      expect(reply.content[0].text).not.toContain('get_operation_status');
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('does not suggest a lookup when the plug-in was not connected', async () => {
+    pair = await connect({ toolsets: 'develop', ready: false });
+    const reply = asToolResult(await pair.client.callTool({
+      name: 'set_lens_blur', arguments: { photo_id: 5, amount: 50 },
+    }));
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0].text).not.toContain('get_operation_status');
+  });
+
   it('returns a lookup ID on timeout even without progress and accepts a late result without replay', async () => {
     const sent: { id: string; action: string; params: { operation_id: string } }[] = [];
     const dispatcher = new Dispatcher({

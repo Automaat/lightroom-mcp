@@ -136,6 +136,9 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "set_lens_blur" && !Object.keys(params).some((key) => key !== "photo_id" && key !== "operation_id")) {
+      return "Invalid arguments for set_lens_blur: provide at least one Lens Blur value";
+    }
     if (name === "get_publish_status" && params.collection_id !== undefined && params.service_id === undefined) {
       return "Invalid arguments for get_publish_status: collection_id requires service_id";
     }

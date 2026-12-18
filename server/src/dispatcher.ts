@@ -17,6 +17,9 @@ export interface PluginResponse {
   error?: string;
 }
 
+/** The request went out, but the caller never received its result. */
+export class UnknownOutcomeError extends Error {}
+
 interface PendingResponse {
   action: string;
   startedAt: number;
@@ -183,7 +186,7 @@ export class Dispatcher {
         options?.signal?.removeEventListener("abort", cancel);
         const entry = this.pending.get(id);
         this.pending.delete(id);
-        reject(new Error(this.timeoutMessage(action, timeoutMs)));
+        reject(new UnknownOutcomeError(this.timeoutMessage(action, timeoutMs)));
         if (action === "ping") return;
         const now = this.now();
         this.lingering.set(id, { action, startedAt: entry?.startedAt ?? now, timedOutAt: now });
@@ -293,7 +296,7 @@ export class Dispatcher {
       clearTimeout(p.timer);
       p.cleanup();
       this.pending.delete(id);
-      p.reject(new Error(reason));
+      p.reject(new UnknownOutcomeError(reason));
     }
   }
 
