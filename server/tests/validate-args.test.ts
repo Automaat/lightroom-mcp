@@ -736,6 +736,16 @@ describe('validateToolArgs', () => {
 
   });
 
+  it('requires a desired visibility and scopes optional components to a mask', () => {
+    const valid = { photo_id: 914, mask_id: 'm', hidden: false };
+    expect(validateToolArgs('set_mask_visibility', valid)).toBeNull();
+    expect(validateToolArgs('set_mask_visibility', { ...valid, tool_id: 't', hidden: true })).toBeNull();
+    expect(validateToolArgs('set_mask_visibility', { photo_id: 914, mask_id: 'm' })).toContain('hidden');
+    for (const [key, value] of Object.entries({ hidden: 'false', mask_id: '', tool_id: '', extra: 1 })) {
+      expect(validateToolArgs('set_mask_visibility', { ...valid, [key]: value })).toContain(key);
+    }
+  });
+
   it('requires a photo, a mask id and a mode for invert_mask', () => {
     const valid = { photo_id: 914, mask_id: 'abc', mode: 'in_place' };
     expect(validateToolArgs('invert_mask', valid)).toBeNull();

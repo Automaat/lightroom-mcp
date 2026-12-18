@@ -2444,7 +2444,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMasks.listMasks",
     description:
-      "List masks (Lightroom Classic 11+): id/name/hidden and tools with id/type/subtype/inverted. Range tools include stored luminance/depth min/max/falloffs or color x/y/l/a/b/amount; use these color rankings with create_range_mask. UI-created ranges appear only after Lightroom saves them to the catalog. No masks returns an empty list. Ids remain valid on that photo while masks stay unchanged.",
+      "List masks (LrC 11+) with id/name/hidden and tools with id/type/subtype/hidden/inverted. Saved ranges include luminance/depth bounds and falloffs or color x/y/l/a/b/amount for create_range_mask. UI ranges appear after saving. IDs last until masks change.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2721,7 +2721,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskAdjustments.setMaskAdjustments",
     description:
-      "Change any subset of local SDK sliders on a mask_id from list_masks (Lightroom Classic 11+); other sliders stay unchanged. An unknown mask or invalid value fails before writing. Returns values read back, changed sliders (from/to) and unchanged sliders.",
+      "Set local sliders on mask_id from list_masks (LrC 11+). Invalid IDs or values fail before writing. Returns read-back values, changes (from/to) and unchanged sliders.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2747,7 +2747,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskRead.getMask",
     description:
-      "Read a mask's local adjustments, tone curves and Point Color swatches by mask_id from list_masks in one Develop session; only requested kinds are read. Adjustments use SDK slider names, curves are flat input/output arrays per channel, swatches are in Lightroom order from 1, and unavailable fields are listed per kind. Kinds this Lightroom cannot read appear in errors while the others return; none readable fails. Minimum Lightroom Classic: adjustments 11, curves 12.3, Point Color 13.2. Unknown ids fail without reading.",
+      "Read requested fields by mask_id from list_masks in one Develop session. Local SDK sliders need LrC 11+, per-channel tone curves (flat input/output pairs) 12.3+, Point Color swatches (1-based) 13.2+. Reports unavailable fields and errors by kind. Fails for unknown IDs or no readable kind.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2767,13 +2767,33 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "set_mask_visibility",
+    toolset: "masks",
+    title: "Set mask or component visibility",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskVisibility.setMaskVisibility",
+    description:
+      "Set hidden on a mask or just its tool_id (LrC 11+). Returns verified hidden and changed flags.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: maskIdSchema("Mask id from list_masks"),
+        tool_id: maskIdSchema("Optional component id from this mask's tools"),
+        hidden: { type: "boolean", description: "True to hide, false to show" },
+      },
+      required: ["photo_id", "mask_id", "hidden"],
+    },
+  },
+  {
     name: "invert_mask",
     toolset: "masks",
     title: "Invert mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskInvert.invertMask",
     description:
-      "Invert mask_id from list_masks (Lightroom Classic 11.4+). in_place flips only one component of a multi-component mask and lists every tool's inverted flag. copy keeps the source and copies its local sliders onto an inverted duplicate; a read-back mismatch removes the copy and fails. Returns mask_id, source_mask_id and adjustments_copied (slider writes in the Duplicate and Invert history step). Use the returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged.",
+      "Invert mask_id from list_masks (LrC 11.4+). in_place flips only one component and reports each tool's inverted flag. copy duplicates and inverts with local sliders, removing the copy on mismatch. Use the returned mask_id after edits regenerate IDs. Also returns source_mask_id and adjustments_copied (slider writes in the same history step). Unknown IDs fail unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

@@ -69,6 +69,7 @@ local function normalizeTool(tool, photoId, ranges)
         type = scalarOrNil(tool.Type),
         subtype = scalarOrNil(tool.Subtype),
         inverted = tool.Inverted == true,
+        hidden = tool.Hidden == true,
         range = ranges[id],
     }
 end

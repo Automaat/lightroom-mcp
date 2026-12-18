@@ -356,6 +356,10 @@
       "description": "Read selected local mask adjustments, curves and Point Color in one Develop session"
     },
     {
+      "name": "set_mask_visibility",
+      "description": "Hide or show a mask or one of its components by ID without changing adjustments."
+    },
+    {
       "name": "invert_mask",
       "description": "Invert a mask on a photo in place, or create an inverted copy of it."
     },
