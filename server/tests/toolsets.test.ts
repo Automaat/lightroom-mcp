@@ -36,6 +36,15 @@ describe('toolset parser', () => {
     expect(() => parseToolsets(raw)).toThrow('Valid names: core, develop, masks, analysis, workflow, delivery, all');
   });
 
+  it('keeps receipt identity optional and forwards the private bundle setting', () => {
+    expect(manifest.user_config.receipt_secret).toMatchObject({
+      type: 'string', sensitive: true, required: false, default: '',
+    });
+    expect(bundleEnv('develop', false).LIGHTROOM_MCP_RECEIPT_SECRET).toBe('');
+    const secret = 'ab'.repeat(32);
+    expect(bundleEnv('develop', false, secret).LIGHTROOM_MCP_RECEIPT_SECRET).toBe(secret);
+  });
+
   it('wires every bundle environment reference to a defined setting with a default', () => {
     for (const group of TOOLSET_NAMES) {
       expect(manifest.user_config.toolsets.description.toLowerCase()).toContain(group);
@@ -56,8 +65,9 @@ describe('toolset parser', () => {
   });
 });
 
-function bundleEnv(toolsets: string, readOnly: boolean): NodeJS.ProcessEnv {
+function bundleEnv(toolsets: string, readOnly: boolean, receiptSecret?: string): NodeJS.ProcessEnv {
   const values: Record<string, string | boolean> = { toolsets, read_only: readOnly };
+  if (receiptSecret !== undefined) values.receipt_secret = receiptSecret;
   return Object.fromEntries(Object.entries(manifest.server.mcp_config.env).map(([key, value]) => [
     key, value.replace(/\$\{user_config\.([^}]+)\}/g, (_, name: string) => String(values[name] ?? manifest.user_config[name].default)),
   ]));

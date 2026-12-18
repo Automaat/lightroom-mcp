@@ -285,6 +285,7 @@ local DISPATCH = {
     export_develop_preset = HandlerDevelop.exportDevelopPreset,
     apply_develop_preset = HandlerDevelop.applyDevelopPreset,
     copy_develop_settings = HandlerDevelop.copyDevelopSettings,
+    resume_operation = HandlerDevelop.resumeOperation,
     match_photo_style = HandlerDevelop.matchPhotoStyle,
     set_develop_settings = HandlerDevelop.setDevelopSettings,
     set_crop = HandlerDevelop.setCrop,
@@ -408,6 +409,7 @@ local LONG_ACTIONS = {
     update_ai_settings = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,
+    resume_operation = true,
 }
 -- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
 -- context so a call the server gave up on stops at the next chunk instead of

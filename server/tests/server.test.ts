@@ -70,6 +70,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   export_develop_settings: 'destructive',
   apply_develop_preset: 'destructive',
   copy_develop_settings: 'destructive',
+  resume_operation: 'destructive',
   match_photo_style: 'destructive',
   set_develop_settings: 'destructive',
   get_point_colors: 'read-only',
@@ -227,13 +228,13 @@ describe('read-only mode', () => {
   });
 });
 
-async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean; protocolVersion?: string } = {}): Promise<Pair> {
+async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean; protocolVersion?: string; receiptSecret?: string } = {}): Promise<Pair> {
   const server = createMcpServer({
     isReady: () => opts.ready ?? true,
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: null })),
     },
-  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false });
+  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false, receiptSecret: opts.receiptSecret });
   const client = new Client({ name: 'test-client', version: '1.0.0' }, {
     supportedProtocolVersions: opts.protocolVersion ? [opts.protocolVersion] : undefined,
   });
@@ -244,6 +245,53 @@ async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string
 
 describe('createMcpServer', () => {
   let pair: Pair | null = null;
+
+  it('binds receipts to the initiating client across restarts and uses a distinct wire action', async () => {
+    const identity = { catalog_id: 'c'.repeat(64), idempotency_key: 'd'.repeat(64) };
+    const wire: Record<string, unknown>[] = [];
+    for (const [index, secret] of ['a', 'a', 'b'].entries()) {
+      pair = await connect({ toolsets: 'develop', receiptSecret: secret.repeat(64), call: async (name, args) => {
+        expect(name).toBe('resume_operation');
+        wire.push(args as Record<string, unknown>);
+        return { id: '1', result: { complete: true } };
+      } });
+      const request = index === 0
+        ? { name: 'copy_develop_settings', arguments: { ...identity, source_id: 1, target_ids: [2], pre_edit_snapshot: true } }
+        : { name: 'resume_operation', arguments: identity };
+      expect((await pair.client.callTool(request)).isError).toBeFalsy();
+      await pair.client.close();
+      await pair.server.close();
+      pair = null;
+    }
+    expect(wire[0]).toMatchObject({ batch_action: 'copy_develop_settings', pre_edit_snapshot: true });
+    expect(wire[1]).not.toHaveProperty('batch_action');
+    const keys = wire.map((args) => String(args.idempotency_key));
+    expect(keys[0]).not.toBe(identity.idempotency_key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[1]).not.toBe(keys[2]);
+    expect(keys[1].slice(0, 32)).toBe(keys[2].slice(0, 32));
+    expect(wire[0].operation_id).not.toBe(wire[1].operation_id);
+  });
+
+  it('rejects unscoped receipts, invalid combinations and forged resume payloads before dispatch', async () => {
+    const call = jest.fn<CallFn>();
+    const identity = { catalog_id: 'c'.repeat(64), idempotency_key: 'd'.repeat(64) };
+    pair = await connect({ toolsets: 'develop', receiptSecret: '', call });
+    expect((await pair.client.callTool({ name: 'resume_operation', arguments: identity })).isError).toBe(true);
+    await pair.client.close();
+    await pair.server.close();
+    pair = await connect({ toolsets: 'develop', receiptSecret: 'b'.repeat(64), call });
+    for (const extra of [{ pre_edit_snapshot: true }, { ...identity, dry_run: true }, { idempotency_key: 'x' }]) {
+      const reply = await pair.client.callTool({
+        name: 'apply_develop_preset', arguments: { photo_ids: [1], preset_uuid: 'test', ...extra },
+      });
+      expect(reply.isError).toBe(true);
+    }
+    expect((await pair.client.callTool({
+      name: 'resume_operation', arguments: { ...identity, batch_action: 'copy_develop_settings' },
+    })).isError).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+  });
 
   it('returns static shared instructions to the client on initialize', async () => {
     pair = await connect();
@@ -334,10 +382,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 69, ['core', 'develop']],
+      ['develop', 70, ['core', 'develop']],
       ['masks', 54, ['core', 'masks']],
-      ['develop,masks', 85, ['core', 'develop', 'masks']],
-      ['all', 96, ['core', 'develop', 'masks', 'workflow', 'delivery']],
+      ['develop,masks', 86, ['core', 'develop', 'masks']],
+      ['all', 97, ['core', 'develop', 'masks', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -569,10 +617,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 96 tools', async () => {
+    it('returns all 97 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(96);
+      expect(tools).toHaveLength(97);
     });
 
     it('includes search_photos and set_develop_settings', async () => {

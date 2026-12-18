@@ -8,6 +8,7 @@ local LrTasks = import 'LrTasks'
 
 local AIMaskData = require 'AIMaskData'
 local CatalogWrite = require 'CatalogWrite'
+local BatchReceipt = require 'BatchReceipt'
 local PhotoLookup = require 'PhotoLookup'
 local DevelopSession = require 'DevelopSession'
 local RuntimeSupport = require 'RuntimeSupport'
@@ -1270,9 +1271,33 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
     return result
 end
 
+local function presetPlan(args)
+    local selected = findPreset(args)
+    local function settings()
+        return withoutVolatileIds(normalizedPresetSettings(selected.preset))
+    end
+    return {
+        selector = { preset_uuid = selected.uuid, preset_scope = selected.scope },
+        settings = settings,
+        apply = function(photo)
+            if selected.scope == "plugin" then
+                return photo:applyDevelopPreset(selected.preset, _PLUGIN)
+            else
+                return photo:applyDevelopPreset(selected.preset)
+            end
+        end,
+        preset = selected,
+    }
+end
+
 function DevelopHandler.applyDevelopPreset(args, context)
+    if args.idempotency_key then
+        args.batch_action = "apply_develop_preset"
+        return DevelopHandler.resumeOperation(args, context)
+    end
     args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", MAX_BULK_PHOTO_IDS)
-    local selectedPreset = findPreset(args)
+    local plan = presetPlan(args)
+    local selectedPreset = plan.preset
     requireDryRun(args)
 
     local catalog = LrApplication.activeCatalog()
@@ -1286,13 +1311,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
     end
 
     local expectedAI = AIMaskData.scan(callPresetMethod(selectedPreset.preset, "getSetting")).count
-    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context, function(photo)
-        if selectedPreset.scope == "plugin" then
-            photo:applyDevelopPreset(selectedPreset.preset, _PLUGIN)
-        else
-            photo:applyDevelopPreset(selectedPreset.preset)
-        end
-    end)
+    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context, plan.apply)
     local message = batch.message
     if expectedAI > 0 and #batch.applied > 0 and message then
         message = message .. " Reapplying the preset to changed photos stacks their masks."
@@ -1321,13 +1340,23 @@ function DevelopHandler.applyDevelopPreset(args, context)
     }
 end
 
-function DevelopHandler.copyDevelopSettings(args, context)
+local function copyValues(sourceSettings, keys)
+    local toApply = {}
+    if keys then
+        for _, key in ipairs(keys) do toApply[key] = sourceSettings[key] end
+        toApply = withIncrementalWhiteBalance(toApply)
+    else
+        for key, value in pairs(sourceSettings) do
+            if key ~= "orientation" then toApply[key] = value end
+        end
+    end
+    return AIMaskData.withoutComputedData(toApply)
+end
+
+local function copyPlan(catalog, args)
     args.source_id = requirePhotoId(args.source_id, "source_id")
-    args.target_ids = requirePhotoIdArray(args.target_ids, "target_ids", MAX_BULK_PHOTO_IDS)
     requireDevelopSettingWhitelist(args.settings)
     requireDryRun(args)
-
-    local catalog = LrApplication.activeCatalog()
     local sourceSettings
 
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
@@ -1340,14 +1369,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         sourceSettings = source:getDevelopSettings()
     end)
 
-    local toApply = sourceSettings
-    if args.settings then
-        toApply = {}
-        for _, key in ipairs(args.settings) do
-            toApply[key] = sourceSettings[key]
-        end
-        toApply = withIncrementalWhiteBalance(toApply)
-    end
+    local toApply = copyValues(sourceSettings, args.settings)
     if type(toApply.MaskGroupBasedCorrections) == "table" and #toApply.MaskGroupBasedCorrections > 0 then
         local safe, reason = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, source)
         if not safe then
@@ -1355,18 +1377,49 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 .. " Name the settings to copy with settings to leave masks out.", 0)
         end
     end
-    toApply = AIMaskData.withoutComputedData(toApply)
-    if not args.settings then toApply.orientation = nil end
+    return {
+        source = source,
+        selector = { source_id = tostring(source.localIdentifier), settings = args.settings },
+        settings = function() return copyValues(source:getDevelopSettings(), args.settings) end,
+        values = toApply,
+        apply = function(photo) return photo:applyDevelopSettings(toApply, "Copy Develop Settings") end,
+    }
+end
+
+function DevelopHandler.resumeOperation(args, context)
+    local catalog = LrApplication.activeCatalog()
+    return BatchReceipt.run(catalog, args, context, {
+        plan = function(action, selector)
+            if action == "apply_develop_preset" then return presetPlan(selector) end
+            if action == "copy_develop_settings" then return copyPlan(catalog, selector) end
+            error("Unknown batch action", 0)
+        end,
+        resolve = function(ids)
+            return resolveDevelopTargets(catalog, requirePhotoIdArray(ids, "targets", MAX_BULK_PHOTO_IDS), false)
+        end,
+        updateAI = updateAI,
+        verifyAI = verifyAIUpdates,
+        withoutVolatileIds = withoutVolatileIds,
+    })
+end
+
+function DevelopHandler.copyDevelopSettings(args, context)
+    if args.idempotency_key then
+        args.batch_action = "copy_develop_settings"
+        return DevelopHandler.resumeOperation(args, context)
+    end
+    args.target_ids = requirePhotoIdArray(args.target_ids, "target_ids", MAX_BULK_PHOTO_IDS)
+    local catalog = LrApplication.activeCatalog()
+    local plan = copyPlan(catalog, args)
+    local toApply = plan.values
 
     local resolved = resolveDevelopTargets(catalog, args.target_ids, args.dry_run)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, toApply)
     end
 
-    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, AIMaskData.scan(toApply).count, context,
-        function(photo)
-            photo:applyDevelopSettings(toApply, "Copy Develop Settings")
-        end)
+    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, AIMaskData.scan(toApply).count,
+        context, plan.apply)
 
     Log.info(string.format("Copied develop settings from %s to %d photos (AI masks recomputed: %d, failed: %d)%s",
         args.source_id, #batch.applied, batch.aiUpdated, #batch.aiFailed, batch.complete and "" or ", cancelled"))

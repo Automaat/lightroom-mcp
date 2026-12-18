@@ -178,6 +178,13 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
       const region = name === "get_photo_preview" ? (args as PreviewArgs).region : undefined;
+      // Older plug-ins ignore extra arguments on writes. Use a distinct wire
+      // action so they cannot silently execute an unjournaled batch.
+      if ((name === "apply_develop_preset" || name === "copy_develop_settings")
+        && typeof args === "object" && args !== null && "idempotency_key" in args) {
+        args = { ...args, batch_action: name };
+        name = "resume_operation";
+      }
       const params = region ? regionRenderArgs(args as PreviewArgs) : args;
       const resp = options
         ? await deps.dispatcher.call(name, params, undefined, options)

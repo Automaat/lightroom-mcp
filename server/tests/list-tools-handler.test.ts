@@ -72,6 +72,7 @@ const EXPECTED_TOOL_NAMES = [
   'export_develop_settings',
   'apply_develop_preset',
   'copy_develop_settings',
+  'resume_operation',
   'match_photo_style',
   'set_develop_settings',
   'get_point_colors',
@@ -129,8 +130,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 96 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(96);
+  it('contains exactly 97 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(97);
   });
 
   it('replaces the separate rating and flag tools', () => {

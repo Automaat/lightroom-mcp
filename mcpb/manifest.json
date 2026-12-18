@@ -34,6 +34,7 @@
         "LIGHTROOM_MCP_TOOLSETS": "${user_config.toolsets}",
         "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}",
         "LIGHTROOM_MCP_ALLOWED_CATALOGS": "${user_config.allowed_catalogs}",
+        "LIGHTROOM_MCP_RECEIPT_SECRET": "${user_config.receipt_secret}",
         "LIGHTROOM_MCP_TIMEOUT_MS": "${user_config.timeout_ms}"
       }
     }
@@ -260,6 +261,10 @@
       "description": "Write Develop settings for many photos to a JSON file."
     },
     {
+      "name": "resume_operation",
+      "description": "Resume a keyed Develop preset or copy batch in its original catalog."
+    },
+    {
       "name": "apply_develop_preset",
       "description": "Apply a Develop preset to photos."
     },
@@ -437,6 +442,14 @@
       "title": "Read-only mode",
       "description": "List and accept only read tools from the enabled toolsets. File exports are blocked. Restart the server after changing this setting.",
       "default": false,
+      "required": false
+    },
+    "receipt_secret": {
+      "type": "string",
+      "title": "Batch receipt secret",
+      "description": "Optional. For resumable Develop batches, enter 64 random lowercase hex digits unique to this client. Keep the same value across restarts. Changing it prevents access to earlier receipts.",
+      "sensitive": true,
+      "default": "",
       "required": false
     },
     "allowed_catalogs": {
