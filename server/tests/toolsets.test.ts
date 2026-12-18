@@ -68,10 +68,15 @@ describe.each(['analysis', 'workflow', 'delivery'] as const)('%s toolset', group
 
   it.each(['flag', 'env', 'bundle'])('gates discovery and forwarding via %s', async source => {
     // Stand-ins exercise groups that still lack a reader or writer.
-    const reads = group === 'workflow' ? ['resolve_photo_uuids', 'list_metadata_presets', 'get_smart_collection_rules'] : ['list_masks'];
+    const reads = {
+      workflow: ['resolve_photo_uuids', 'list_metadata_presets', 'get_smart_collection_rules'],
+      delivery: ['get_publish_status'],
+      analysis: ['list_masks'],
+    }[group];
     const writes = group === 'workflow' ? ['build_smart_previews', 'remove_smart_previews', 'apply_metadata_preset',
       'set_smart_collection_rules', 'rename_collection', 'move_collection', 'rotate_photos'] : ['create_mask'];
-    for (const name of group === 'workflow' ? [] : [...reads, ...writes]) {
+    const standIns = group === 'analysis' ? [...reads, ...writes] : group === 'delivery' ? writes : [];
+    for (const name of standIns) {
       jest.replaceProperty(TOOL_CONTRACTS.find(tool => tool.name === name)!, 'toolset', group);
     }
 

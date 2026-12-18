@@ -180,7 +180,7 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `analysis` and `delivery` groups start empty. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status. The `analysis` group starts empty. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
@@ -240,6 +240,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `set_smart_collection_rules` | Replace **all** rules using `collection_name` and a nonempty `filters` object. Start with the filters returned by the reader to keep existing criteria. Nested groups and unsupported rules are read-only. Check membership with `get_collection_photos`. Requires `workflow`. |
 | `rename_collection` | Rename a regular or smart collection with `collection_name` (listed path or unique name) and `new_name` (one name). Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `move_collection` | Move a regular or smart collection by `collection_name` to an existing `parent` set path such as `Trips / 2026`, or pass `to_root: true` for the top level. Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
+| `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |
 | `add_to_collection` | Add photos to a collection, by name or by its `list_collections` path. |
 | `get_collection_photos` | Photos in a collection, regular or smart (paginated). Set `include_revision: true` to request `uuid`, `lastEditTime` (seconds since 2001-01-01 UTC) and `editCount` when available. Rapid edits can share a count. This option does not enable file paths. |
@@ -403,6 +404,25 @@ The extra field costs 21 bytes plus the UTF-8 size of the compact JSON
 object. In the partial batch test with 400,000 bytes of base64, the serialized
 tool result grows from 400,250 to 400,413 bytes. The bridge adds this field
 after forwarding, so the broker message stays the same size.
+
+### Checking publish status
+
+Enable `delivery` and call `get_publish_status` in three steps. It works in read-only mode.
+
+1. Pass `{}` to list `services` by name and local `service_id`.
+2. Pass `{"service_id": 7}` to list `collections` with their nested paths and local IDs.
+3. Pass both IDs, for example `{"service_id": 7, "collection_id": 42}`, to read `photos`. Use IDs from the current catalog even when names match across services.
+
+Each photo reports its local `photo_id`, `publish_count` and `edited` flag when available.
+A zero count means `never_published`. After the first publication the flag distinguishes
+`edited` from `unchanged`. A missing photo or insufficient data yields `unavailable`.
+An inaccessible service, collection or branch of the collection tree can also report
+`unavailable`. An empty list has `count: 0`.
+
+Each step accepts `limit` (default 100, maximum 200) and `offset` (default 0).
+While `has_more` is true, advance the offset by the number of rows returned.
+The tool reads Lightroom's catalog only. It never publishes, contacts a provider,
+checks remote changes or reads account settings.
 
 ### Checking a Develop edit
 

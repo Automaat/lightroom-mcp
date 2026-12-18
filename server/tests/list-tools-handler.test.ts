@@ -38,6 +38,7 @@ const EXPECTED_TOOL_NAMES = [
   'get_folder_photos',
   'resolve_photo_ids',
   'list_collections',
+  'get_publish_status',
   'create_collection',
   'create_smart_collection',
   'get_smart_collection_rules',
@@ -126,8 +127,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 93 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(93);
+  it('contains exactly 94 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(94);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -256,13 +257,14 @@ describe('listToolsHandler', () => {
   });
 
   it('returns { tools: TOOL_DEFINITIONS }', () => {
-    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow']));
+    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow', 'delivery']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
   });
 
   it('keeps repeated tool lists byte-identical and in contract order', () => {
-    expect(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow'])))).toBe(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow']))));
-    expect(listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow'])).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
+    const all = new Set(TOOL_CONTRACTS.map(tool => tool.toolset));
+    expect(JSON.stringify(listToolsHandler(all))).toBe(JSON.stringify(listToolsHandler(all)));
+    expect(listToolsHandler(all).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
   });
 
   it.each(TOOL_DEFINITIONS.filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === true).map((tool) => [tool.name, tool.description] as const))(
@@ -400,6 +402,7 @@ describe('tool required fields', () => {
     'search_photos',
     'get_selected_photos',
     'list_collections',
+    'get_publish_status',
     'list_keywords',
     'list_export_presets',
     'list_develop_presets',
@@ -859,6 +862,17 @@ describe('export settings schema', () => {
     expect(validateToolArgs('export_photos', { ...base, settings: { format: 'jpeg' } })).toContain('settings.format');
     expect(validateToolArgs('export_photos', { ...base, settings: { tokens: 'a\nb' } })).toContain('settings.tokens');
     expect(validateToolArgs('export_photos', { ...base, settings: {} })).not.toBeNull();
+  });
+
+  it('scopes published collections to a service and accepts only bounded local reads', () => {
+    const validate = (args: object) => validateToolArgs('get_publish_status', args);
+    expect(validate({})).toBeNull();
+    expect(validate({ service_id: 1 })).toBeNull();
+    expect(validate({ service_id: 1, collection_id: 2, limit: 200, offset: 0 })).toBeNull();
+    for (const invalid of [{ collection_id: 2 }, { service_id: 'Gallery' }, { service_id: 0 },
+      { service_id: 1, collection_id: 2.5 }, { limit: 201 }, { offset: -1 }, { publish: true }]) {
+      expect(validate(invalid)).not.toBeNull();
+    }
   });
 
   it('accepts include_settings on list_export_presets', () => {

@@ -32,6 +32,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   get_folder_photos: 'read-only',
   resolve_photo_ids: 'read-only',
   list_collections: 'read-only',
+  get_publish_status: 'read-only',
   create_collection: 'additive',
   create_smart_collection: 'additive',
   get_smart_collection_rules: 'read-only',
@@ -333,7 +334,7 @@ describe('createMcpServer', () => {
       ['develop', 68, ['core', 'develop']],
       ['masks', 52, ['core', 'masks']],
       ['develop,masks', 83, ['core', 'develop', 'masks']],
-      ['all', 93, ['core', 'develop', 'masks', 'workflow']],
+      ['all', 94, ['core', 'develop', 'masks', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -506,10 +507,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 93 tools', async () => {
+    it('returns all 94 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(93);
+      expect(tools).toHaveLength(94);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
