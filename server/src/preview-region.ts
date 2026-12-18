@@ -21,6 +21,20 @@ export function regionRenderArgs({ region, ...args }: PreviewArgs): Omit<Preview
   return { ...args, size: Math.min(2048, Math.ceil((args.size ?? 512) / Math.max(region.width, region.height))) };
 }
 
+export function pixelBounds(region: PreviewRegion, source: { width: number; height: number }) {
+  // Avoid including an adjacent pixel for decimal edges such as (0.1 + 0.2) * 100.
+  function edge(fraction: number, size: number) {
+    const value = fraction * size;
+    const nearest = Math.round(value);
+    return Math.abs(value - nearest) <= Number.EPSILON * size ? nearest : value;
+  }
+  const left = Math.min(source.width - 1, Math.floor(edge(region.x, source.width)));
+  const top = Math.min(source.height - 1, Math.floor(edge(region.y, source.height)));
+  const right = Math.ceil(edge(region.x + region.width, source.width));
+  const bottom = Math.ceil(edge(region.y + region.height, source.height));
+  return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+}
+
 export function cropPreview(result: unknown, region: PreviewRegion): unknown {
   const preview = result as { image?: { data?: unknown; mime_type?: unknown } } | null;
   if (preview?.image?.mime_type !== "image/jpeg" || typeof preview.image.data !== "string") {
@@ -34,11 +48,7 @@ export function cropPreview(result: unknown, region: PreviewRegion): unknown {
   if (Math.max(source.width, source.height) > MAX_EDGE) {
     throw new Error("Region source preview exceeds the 2000 pixel edge limit");
   }
-  const left = Math.floor(region.x * source.width);
-  const top = Math.floor(region.y * source.height);
-  const right = Math.min(source.width, Math.max(left + 1, Math.ceil((region.x + region.width) * source.width)));
-  const bottom = Math.min(source.height, Math.max(top + 1, Math.ceil((region.y + region.height) * source.height)));
-  const width = right - left, height = bottom - top;
+  const { left, top, width, height } = pixelBounds(region, source);
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     const start = ((top + y) * source.width + left) * 4;

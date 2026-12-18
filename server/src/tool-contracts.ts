@@ -98,8 +98,14 @@ const MASK_ADJUSTMENT_PROPERTIES = {
   noise: maskAdjustmentSlider(-100, 100, "Noise reduction"),
 };
 
-const cachedPreviewInfo = "Edits can lag for minutes (rendered_by=cache, freshness=unknown). "
-  + "Check requested_size, width/height and undersized.";
+const regionCoordinates = {
+  x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  y: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  width: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+  height: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+};
+
+const cachedPreviewInfo = "Cache can lag minutes (freshness=unknown). Check requested_size vs width/height and undersized.";
 
 const previewSaveTo = (what: string) => ({
   type: "string",
@@ -848,7 +854,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     luaHandler: "HandlerPreview.getPhotoPreview",
     description:
       "Lightroom JPEG (raw supported). " + cachedPreviewInfo
-      + " region crops after Develop crop/rotation (normalized x/y/width/height, top-left origin, x right, y down). width/height/bytes describe output, source_width/source_height the uncropped preview.",
+      + " Output width/height/bytes, source_width/source_height before region crop.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -864,13 +870,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         region: {
           type: "object",
           additionalProperties: false,
-          description: "Rectangle within the rendered preview, including its develop crop and displayed orientation. Pixel bounds round outward. Region calls request a larger source by dividing size by the longest normalized side, capped at 2048; requested_size reports that source request.",
-          properties: {
-            x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
-            y: { type: "number", minimum: 0, exclusiveMaximum: 1 },
-            width: { type: "number", exclusiveMinimum: 0, maximum: 1 },
-            height: { type: "number", exclusiveMinimum: 0, maximum: 1 },
-          },
+          description: "Normalized top-left rectangle after Develop crop/rotation, x right, y down. Rounds outward. Source requested_size = size / max(width,height), capped at 2048.",
+          properties: regionCoordinates,
           required: ["x", "y", "width", "height"],
         },
         render: {
@@ -932,18 +933,29 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoStats",
     description:
-      "Measure 1–20 JPEG previews, result/error per ID. " + cachedPreviewInfo
-      + " histogram has 64 normalized Rec.709 luma bins (0-255, four levels/bin), mean_luminance same scale, shadow_fraction <=1, highlight_fraction >=254. sharpness is four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews). Higher means sharper. Raw clipping and full-resolution focus remain unknown. Catalog unchanged.",
+      "JPEG stats/error per ID in order. " + cachedPreviewInfo
+      + " Rec.709 luma (0-255): 64-bin normalized histogram, mean_luminance, shadow_fraction <=1, highlight_fraction >=254. Sharpness: Laplacian variance at 512px long edge. RAW clipping and full-resolution focus unknown.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        regions: {
+          type: "array", minItems: 1, maxItems: 8,
+          description: "Unique names, normalized top-left rectangles after crop/rotation (x right, y down, round outward). RGB clipping fractions, Lab mean a*/b* cast, mean lightness and chroma (sRGB D65), native JPEG sharpness (null if too small).",
+          items: {
+            type: "object", additionalProperties: false,
+            properties: {
+              name: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
+              ...regionCoordinates,
+            },
+            required: ["name", "x", "y", "width", "height"],
+          },
+        },
         photo_ids: {
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
           minItems: 1,
           maxItems: 20,
-          description: "Between 1 and 20 photo IDs or file paths, in result order",
         },
       },
       required: ["photo_ids"],

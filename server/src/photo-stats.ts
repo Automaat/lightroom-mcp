@@ -1,11 +1,84 @@
 import jpeg from "jpeg-js";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
+import { pixelBounds, type PreviewRegion } from "./preview-region.js";
+
+type NamedRegion = PreviewRegion & { name: string };
+export interface PhotoStatsArgs {
+  photo_ids: (string | number)[];
+  regions?: NamedRegion[];
+}
 
 const BINS = 64;
 const LONG_EDGE = 512;
 const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
 
-export function photoStats(encoded: string) {
+const linear = Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+
+function labCurve(t: number) {
+  return t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29;
+}
+
+function laplacianVariance(
+  luma: Float64Array, stride: number, { left, top, width, height }: ReturnType<typeof pixelBounds>,
+) {
+  let sum = 0, squares = 0, count = 0;
+  for (let y = top + 1; y < top + height - 1; y++) {
+    for (let x = left + 1; x < left + width - 1; x++) {
+      const i = y * stride + x;
+      const value = luma[i - 1] + luma[i + 1] + luma[i - stride] + luma[i + stride] - 4 * luma[i];
+      sum += value;
+      squares += value * value;
+      count++;
+    }
+  }
+  return count < 2 ? null : rounded(Math.max(0, squares / count - (sum / count) ** 2));
+}
+
+function regionStats(
+  image: { width: number; height: number; data: Uint8Array }, luma: Float64Array, region: NamedRegion,
+) {
+  const bounds = pixelBounds(region, image);
+  const { left, top, width, height } = bounds;
+  const pixels = width * height;
+  const shadows = [0, 0, 0], highlights = [0, 0, 0];
+  let lightness = 0, aSum = 0, bSum = 0, chroma = 0;
+  for (let y = top; y < top + height; y++) {
+    for (let x = left; x < left + width; x++) {
+      const i = (y * image.width + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        if (image.data[i + c] <= 1) shadows[c]++;
+        if (image.data[i + c] >= 254) highlights[c]++;
+      }
+      // Linear sRGB to XYZ relative to D65, then CIELAB.
+      const r = linear[image.data[i]], g = linear[image.data[i + 1]], b = linear[image.data[i + 2]];
+      const fx = labCurve((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047);
+      const fy = labCurve(0.2126729 * r + 0.7151521 * g + 0.0721750 * b);
+      const fz = labCurve((0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883);
+      const aStar = 500 * (fx - fy), bStar = 200 * (fy - fz);
+      lightness += 116 * fy - 16;
+      aSum += aStar;
+      bSum += bStar;
+      chroma += Math.sqrt(aStar * aStar + bStar * bStar);
+    }
+  }
+  const sharpness = laplacianVariance(luma, image.width, bounds);
+  const clipping = (c: number) => ({
+    shadow_fraction: rounded(shadows[c] / pixels), highlight_fraction: rounded(highlights[c] / pixels),
+  });
+  return {
+    name: region.name, ...bounds,
+    clipping: { red: clipping(0), green: clipping(1), blue: clipping(2) },
+    cast: { a: rounded(aSum / pixels), b: rounded(bSum / pixels) },
+    lightness: rounded(lightness / pixels), colorfulness: rounded(chroma / pixels),
+    sharpness,
+    ...(sharpness === null && { unavailable: { sharpness: "Need at least two interior JPEG pixels" } }),
+  };
+}
+
+export function photoStats(encoded: string, regions?: NamedRegion[]) {
   const image = jpeg.decode(Buffer.from(encoded, "base64"), {
     useTArray: true, formatAsRGBA: false, maxResolutionInMP: 16, maxMemoryUsageInMB: 128,
   });
@@ -39,30 +112,25 @@ export function photoStats(encoded: string) {
       resized[y * targetWidth + x] = total / (dx * dy);
     }
   }
-  let laplacianSum = 0, squares = 0, count = 0;
-  for (let y = 1; y < targetHeight - 1; y++) {
-    for (let x = 1; x < targetWidth - 1; x++) {
-      const i = y * targetWidth + x;
-      const value = resized[i - 1] + resized[i + 1] + resized[i - targetWidth]
-        + resized[i + targetWidth] - 4 * resized[i];
-      laplacianSum += value;
-      squares += value * value;
-      count++;
-    }
-  }
   return {
     width, height,
     histogram: histogram.map((value) => rounded(value / luma.length)),
     mean_luminance: rounded(sum / luma.length),
     shadow_fraction: rounded(shadows / luma.length),
     highlight_fraction: rounded(highlights / luma.length),
-    sharpness: rounded(Math.max(0, squares / count - (laplacianSum / count) ** 2)),
+    sharpness: laplacianVariance(resized, targetWidth, {
+      left: 0, top: 0, width: targetWidth, height: targetHeight,
+    }) ?? 0,
+    ...(regions && {
+      region_basis: "Rendered 8-bit JPEG pixels, assumed sRGB (ICC ignored), Lab D65. RAW clipping and full-resolution focus unknown.",
+      regions: regions.map(region => regionStats(image, luma, region)),
+    }),
   };
 }
 
 export async function getPhotoStats(
   dispatcher: Pick<Dispatcher, "call">,
-  photoIds: (string | number)[],
+  { photo_ids: photoIds, regions }: PhotoStatsArgs,
   options?: CallOptions,
 ) {
   const results = [];
@@ -78,7 +146,7 @@ export async function getPhotoStats(
       if (preview?.image?.mime_type !== "image/jpeg" || typeof preview.image.data !== "string") {
         throw new Error("Plugin returned no JPEG preview");
       }
-      const stats = photoStats(preview.image.data);
+      const stats = photoStats(preview.image.data, regions);
       // Stats always use the cache. Compare the decoded JPEG before sharpness resampling.
       const requestedSize = preview.requested_size ?? 512;
       results.push({

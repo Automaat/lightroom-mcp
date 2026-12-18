@@ -4,7 +4,7 @@ import path from "node:path";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { validateToolArgs } from "./validate-args.js";
 import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
-import { getPhotoStats } from "./photo-stats.js";
+import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
 
@@ -165,8 +165,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         return { content: successContent(await findDuplicateGroups(deps.dispatcher, args as DuplicateGroupArgs, options)) };
       }
       if (name === "get_photo_stats") {
-        const { photo_ids } = args as { photo_ids: (string | number)[] };
-        return { content: successContent(await getPhotoStats(deps.dispatcher, photo_ids, options)) };
+        return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
       const region = name === "get_photo_preview" ? (args as PreviewArgs).region : undefined;
       const params = region ? regionRenderArgs(args as PreviewArgs) : args;
