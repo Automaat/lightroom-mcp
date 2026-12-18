@@ -1,0 +1,212 @@
+local helper = require 'spec_helper'
+
+local function fixture(count)
+    local f = { photos = {}, writes = 0, sleeps = 0, snapshots = {} }
+    for i = 1, count or 2 do
+        local photo = helper.fakePhoto({ id = i, editCount = 9, developSettings = {
+            Exposure2012 = 0, Contrast2012 = 5, ConvertToGrayscale = false,
+            MaskGroupBasedCorrections = { { CorrectionID = "original" } },
+        } })
+        f.photos[i] = photo
+        function photo:applyDevelopSettings(settings)
+            assert.is_true(helper.insideWriteGate)
+            assert.is_nil(settings.MaskGroupBasedCorrections)
+            f.writes = f.writes + 1
+            if f.apply then return f.apply(self, settings) end
+            for key, value in pairs(settings) do self:getDevelopSettings()[key] = value end
+        end
+        function photo:createDevelopSnapshot(name, replace)
+            assert.is_false(replace)
+            f.snapshots[i] = { { name = name, snapshotID = i, exposure = self:getDevelopSettings().Exposure2012 } }
+            return true
+        end
+        function photo:getDevelopSnapshots() return f.snapshots[i] end
+    end
+    local catalog = helper.fakeCatalog({ photos = f.photos })
+    f.catalog = catalog
+    local write = catalog.withWriteAccessDo
+    function catalog:withWriteAccessDo(label, fn, options)
+        if f.before then f.before(label) end
+        write(self, label, fn, options)
+    end
+    local hashes, serial = {}, 0
+    helper.installImport({
+        LrApplication = { activeCatalog = function() return f.catalog end },
+        LrDigest = { SHA256 = { digest = function(text)
+            if not hashes[text] then
+                serial = serial + 1
+                hashes[text] = string.format("%064x", serial)
+            end
+            return hashes[text]
+        end } },
+        LrUUID = { generateUUID = function() return "fresh" end },
+        LrTasks = { pcall = pcall, sleep = function()
+            assert.is_false(helper.insideWriteGate)
+            assert.is_false(catalog.isInsideReadAccess())
+            f.sleeps = f.sleeps + 1
+            if f.onSleep then f.onSleep() end
+        end },
+        LrLogger = helper.defaultLrLogger(), LrPathUtils = {}, LrDevelopController = {},
+        LrApplicationView = {}, LrSelection = {},
+    })
+    for _, name in ipairs({ "BatchReceipt", "HandlerDevelop", "PhotoSummary", "CatalogWrite",
+        "CheckedDevelop", "OperationStatus" }) do package.loaded[name] = nil end
+    package.loaded.GuardedMaskWrite = { preflight = function() end }
+    f.run = (require 'HandlerDevelop').setDevelopSettings
+    f.settings = f.photos[1]:getDevelopSettings()
+    return f
+end
+
+local function item(id, revision)
+    return { photo_id = id, expected_revision = revision, settings = { Exposure2012 = 1 } }
+end
+
+describe("Checked Develop settings", function()
+    it("previews effective changes without opening a write or creating snapshots", function()
+        local f = fixture()
+        local r = f.run({ checked = { photo_id = 1, dry_run = true, pre_edit_snapshot = true,
+            settings = { IncrementalTemperature = 12, ConvertToGrayscale = false, Exposure2012 = 1 } } })
+        local row = r.results[1]
+        assert.is_true(r.success)
+        assert.equals(64, #row.revision)
+        assert.equals("Custom", row.settings.WhiteBalance.requested)
+        assert.equals("unchanged", row.settings.ConvertToGrayscale.status)
+        assert.equals("would_change", row.settings.Exposure2012.status)
+        assert.is_nil(row.settings.MaskGroupBasedCorrections)
+        assert.equals(0, f.catalog.getWriteAccessCount())
+    end)
+
+    it("applies the same validation before preview, snapshot or partial batch writes", function()
+        local f = fixture()
+        for _, invalid in ipairs({
+            { dry_run = true, photo_id = 1, settings = { MaskGroupBasedCorrections = {} } },
+            { pre_edit_snapshot = true, items = { item(1), item(2, "stale") } },
+            { verify = true, items = { item(1), { photo_id = 2, settings = { Exposure2012 = 9 } } } },
+            { dry_run = "true", items = { item(1) } },
+        }) do assert.has_error(function() f.run(invalid) end) end
+        assert.equals(0, f.catalog.getWriteAccessCount())
+    end)
+
+    it("binds the whole state, catalog and UUID even when editCount is unchanged", function()
+        local f = fixture()
+        local token = f.run({ items = { item(1) }, dry_run = true }).results[1].revision
+        assert.equals("conflict", f.run(item(2, token)).results[1].state)
+        f.settings.MaskGroupBasedCorrections[1].CorrectionID = "different"
+        assert.equals("conflict", f.run(item(1, token)).results[1].state)
+        f.settings.MaskGroupBasedCorrections[1].CorrectionID = "original"
+        f.catalog.getPath = function() return "/other.lrcat" end
+        assert.equals("conflict", f.run(item(1, token)).results[1].state)
+        assert.equals(0, f.catalog.getWriteAccessCount())
+    end)
+
+    it("detects a same-count concurrent edit while waiting for either write gate", function()
+        for _, step in ipairs({ "Create Develop Snapshot", "Set Develop Settings" }) do
+            local f = fixture()
+            f.before = function(label)
+                if label == step then f.settings.Contrast2012 = 42 end
+            end
+            local row = f.run({ items = { item(1) }, pre_edit_snapshot = true }).results[1]
+            assert.equals("conflict", row.state)
+            assert.equals(42, f.settings.Contrast2012)
+            assert.equals(0, f.writes)
+            if step == "Set Develop Settings" then assert.equals("1", row.snapshot_id)
+            else assert.is_nil(f.snapshots[1]) end
+        end
+    end)
+
+    it("supports an explicit scoped restore and refuses one after a later edit", function()
+        local f = fixture()
+        local row = f.run({ photo_id = 1, settings = item(1).settings, pre_edit_snapshot = true }).results[1]
+        assert.equals("verified", row.state)
+        assert.equals(0, f.snapshots[1][1].exposure)
+        local restore = item(1, row.revision)
+        restore.settings.Exposure2012 = row.settings.Exposure2012.before
+        assert.is_true(f.run(restore).success)
+        assert.equals(0, f.settings.Exposure2012)
+        assert.equals("original", f.settings.MaskGroupBasedCorrections[1].CorrectionID)
+        f.run(item(1))
+        f.settings.Contrast2012 = 20
+        assert.equals("conflict", f.run(restore).results[1].state)
+        assert.equals(1, f.settings.Exposure2012)
+        assert.equals(20, f.settings.Contrast2012)
+    end)
+
+    it("bounds read-back retries and never undoes intervening user changes", function()
+        local f = fixture()
+        f.apply = function() f.settings.Exposure2012 = 1.004 end
+        f.onSleep = function() f.settings.Contrast2012 = 75 end
+        local r = f.run({ photo_id = 1, verify = true, settings = {
+            Exposure2012 = 1, Contrast2012 = 15, SharpenRadius = 1, ConvertToGrayscale = false,
+        } })
+        local fields = r.results[1].settings
+        assert.is_false(r.success)
+        assert.equals(1, r.applied)
+        assert.equals("normalized", fields.Exposure2012.status)
+        assert.equals(0.005, fields.Exposure2012.tolerance)
+        assert.equals("mismatched", fields.Contrast2012.status)
+        assert.equals(75, fields.Contrast2012.saved)
+        assert.equals("unavailable", fields.SharpenRadius.status)
+        assert.equals("unchanged", fields.ConvertToGrayscale.status)
+        assert.equals(5, f.sleeps)
+        assert.equals(1, f.writes)
+        assert.equals(75, f.settings.Contrast2012)
+    end)
+
+    it("waits for delayed settings, compares curve values and skips unchanged writes", function()
+        local f = fixture()
+        f.apply = function() end
+        f.onSleep = function() f.settings.ToneCurvePV2012 = { 0, 0, 255, 255 } end
+        local args = { photo_id = 1, verify = true, settings = { ToneCurvePV2012 = { 0, 0, 255, 255 } } }
+        assert.equals("applied", f.run(args).results[1].settings.ToneCurvePV2012.status)
+        assert.equals("unchanged", f.run(args).results[1].state)
+        assert.equals(1, f.sleeps)
+        assert.equals(1, f.writes)
+    end)
+
+    it("limits the whole batch to 20 sleeps even with persistent read-back mismatches", function()
+        local f = fixture(10)
+        local items = {}
+        for i = 1, 10 do items[i] = item(i) end
+        f.apply = function() end
+        local r = f.run({ items = items, verify = true })
+        assert.equals(10, r.failed)
+        assert.equals(20, f.sleeps)
+    end)
+
+    it("distinguishes a committed edit with a failed read from a failed apply", function()
+        local f = fixture()
+        f.apply = function(photo)
+            if photo.localIdentifier == 2 then error("apply failed") end
+            photo.getDevelopSettings = function() error("read failed") end
+        end
+        local r = f.run({ items = { item(1), item(2) }, verify = true })
+        assert.equals(1, r.applied)
+        assert.equals(2, r.failed)
+        assert.equals("failed", r.results[2].state)
+        assert.equals("unverified", r.results[1].state)
+        assert.equals("unavailable", r.results[1].settings.Exposure2012.status)
+    end)
+
+    it("reports partial and cancelled batches in the existing sanitized operation receipt", function()
+        local f = fixture(3)
+        local journal = require 'OperationStatus'
+        local id = string.rep("a", 32)
+        local entry = journal.start("set_develop_settings", id)
+        local cancelled = false
+        local r = f.run({ items = { item(1, string.rep("a", 64)), item(2), item(3), item(4) } }, {
+            isCanceled = function() return cancelled end,
+            report = function(_, i) if i == 2 then cancelled = true end end,
+        })
+        assert.equals("conflict", r.results[1].state)
+        assert.equals("verified", r.results[2].state)
+        assert.same({ 3 }, r.remaining_ids)
+        assert.same({ "4" }, r.missing)
+        journal.finish(entry, true, r)
+        local receipt = journal.get({ operation_id = id })
+        assert.equals("partial", receipt.status)
+        assert.equals(1, receipt.result.applied)
+        assert.equals(1, receipt.result.failed)
+        assert.same({ 3 }, receipt.result.remaining_ids)
+        assert.is_nil(receipt.result.results)
+    end)
+end)

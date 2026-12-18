@@ -121,6 +121,16 @@ describe('validateToolArgs', () => {
   });
 
   describe('set_develop_settings items', () => {
+    it('validates preview and per-photo guards before any dispatch', () => {
+      const item = { photo_id: 1, settings: { Exposure2012: 0.25 } };
+      for (const args of [
+        { ...item, verify: 1 }, { ...item, dry_run: 'true' }, { ...item, pre_edit_snapshot: 1 },
+        { ...item, expected_revision: 'bad' }, { items: [item], expected_revision: 'a'.repeat(64) },
+        { items: [{ ...item, expected_revision: 42 }] },
+        { dry_run: true, items: [{ ...item, settings: { MaskGroupBasedCorrections: [] } }] },
+      ]) expect(validateToolArgs('set_develop_settings', args)).not.toBeNull();
+    });
+
     it('accepts per-photo settings up to the cap', () => {
       const items = Array.from({ length: 100 }, (_, i) => ({ photo_id: i + 1, settings: { Exposure2012: 0.5 } }));
       expect(validateToolArgs('set_develop_settings', { items })).toBeNull();

@@ -7,6 +7,7 @@ import { createDuplicateFinder, type DuplicateGroupArgs } from "./duplicate-grou
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
+import { checkedDevelopWrite } from "./tool-contracts.js";
 import { contactSheet } from "./contact-sheet.js";
 
 export interface ToolHandlerDeps {
@@ -178,6 +179,12 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
       const region = name === "get_photo_preview" ? (args as PreviewArgs).region : undefined;
+      // Older plug-ins must see neither items nor photo_id on a checked
+      // request, otherwise even a dry run would write the catalog.
+      if (name === "set_develop_settings" && checkedDevelopWrite(args as Record<string, unknown>)) {
+        const { operation_id, ...checked } = args as Record<string, unknown>;
+        args = { operation_id, checked };
+      }
       // Older plug-ins ignore extra arguments on writes. Use a distinct wire
       // action so they cannot silently execute an unjournaled batch.
       if ((name === "apply_develop_preset" || name === "copy_develop_settings")

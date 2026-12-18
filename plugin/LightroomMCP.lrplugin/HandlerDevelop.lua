@@ -1523,7 +1523,7 @@ end
 
 -- Per-photo settings for many photos: every item is checked before the one
 -- write gate opens, so a bad item writes nothing.
-local function setDevelopSettingsBatch(args)
+local function setDevelopSettingsBatch(args, context)
     if args.photo_id ~= nil or args.settings ~= nil then
         error("Provide photo_id and settings, or items, not both")
     end
@@ -1535,6 +1535,8 @@ local function setDevelopSettingsBatch(args)
     for _ in pairs(items) do count = count + 1 end
     if count ~= #items then error("items must be an array") end
 
+    local checked = require 'CheckedDevelop'
+    local inspect = checked.validate(args, items)
     local ids, seen = {}, {}
     for i, item in ipairs(items) do
         if type(item) ~= "table" then error(itemName(i) .. " must be an object") end
@@ -1556,12 +1558,16 @@ local function setDevelopSettingsBatch(args)
             local key = tostring(entry.photo.localIdentifier)
             if byPhoto[key] then error(itemName(i) .. " names the same photo as " .. itemName(byPhoto[key])) end
             byPhoto[key] = i
-            photos[#photos + 1] = { photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings) }
+            photos[#photos + 1] = {
+                photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings),
+                expected = items[i].expected_revision,
+            }
         else
             missing[#missing + 1] = tostring(entry.id)
         end
     end
 
+    if inspect then return checked.run(catalog, photos, missing, args, context) end
     if #photos > 0 then
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do
@@ -1575,10 +1581,13 @@ local function setDevelopSettingsBatch(args)
     return { success = true, applied = #photos, missing = missing }
 end
 
-function DevelopHandler.setDevelopSettings(args)
-    if args.items ~= nil then return setDevelopSettingsBatch(args) end
+function DevelopHandler.setDevelopSettings(args, context)
+    if args.checked ~= nil then args = args.checked end
+    if args.items ~= nil then return setDevelopSettingsBatch(args, context) end
     args.photo_id = requirePhotoId(args.photo_id, "photo_id")
     requireDevelopSettingsObject(args.settings)
+    local checked = require 'CheckedDevelop'
+    local inspect = checked.validate(args, { args })
 
     local catalog = LrApplication.activeCatalog()
     local applied = false
@@ -1586,6 +1595,14 @@ function DevelopHandler.setDevelopSettings(args)
     local photo = PhotoLookup.resolveOneForWrite(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. args.photo_id)
+    end
+
+    if inspect then
+        local target = { photo = photo, settings = withIncrementalWhiteBalance(args.settings),
+            expected = args.expected_revision }
+        local result = checked.run(catalog, { target }, {}, args, context)
+        result.photo_id = args.photo_id
+        return result
     end
 
     catalog:withWriteAccessDo("Set Develop Settings", function()

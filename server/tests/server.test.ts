@@ -246,6 +246,32 @@ async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string
 describe('createMcpServer', () => {
   let pair: Pair | null = null;
 
+  it('keeps checked Develop arguments out of legacy writes and scopes the operation receipt', async () => {
+    const wire: Record<string, unknown>[] = [];
+    pair = await connect({ toolsets: 'develop', call: async (_name, args) => {
+      wire.push(args as Record<string, unknown>);
+      return { id: '1', result: {} };
+    } });
+    const name = 'set_develop_settings';
+    const item = { photo_id: 1, settings: { Exposure2012: 1 } };
+    const operation_id = 'e'.repeat(32);
+    const batch = { items: [{ ...item, expected_revision: 'f'.repeat(64) }] };
+    for (const args of [item, { ...item, dry_run: true }, { ...batch, operation_id },
+      { ...item, pre_edit_snapshot: true }, { ...item, verify: true }]) {
+      expect((await pair.client.callTool({ name, arguments: args })).isError).toBeFalsy();
+    }
+    await pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } });
+    expect(wire[0]).toEqual(item);
+    for (const args of wire.slice(1, 5)) {
+      expect(Object.keys(args).sort()).toEqual(['checked', 'operation_id']);
+      expect(args.operation_id).toMatch(/^[a-f0-9]{32}$/);
+    }
+    expect(wire[1].checked).toEqual({ ...item, dry_run: true });
+    expect(wire[2].checked).toEqual(batch);
+    expect(wire[2].operation_id).not.toEqual(operation_id);
+    expect(wire[5].operation_id).toEqual(wire[2].operation_id);
+  });
+
   it('binds receipts to the initiating client across restarts and uses a distinct wire action', async () => {
     const identity = { catalog_id: 'c'.repeat(64), idempotency_key: 'd'.repeat(64) };
     const wire: Record<string, unknown>[] = [];

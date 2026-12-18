@@ -37,6 +37,8 @@ local function fingerprint(value)
     return digest(canonical(value))
 end
 
+BatchReceipt.fingerprint = fingerprint
+
 -- One immutable plan and one small property per target. Save each transition
 -- inside the catalog transaction that performs the corresponding SDK write.
 local function save(catalog, field, record)
