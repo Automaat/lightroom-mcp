@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { validateToolArgs } from "./validate-args.js";
-import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups.js";
+import { createDuplicateFinder, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
@@ -11,6 +11,7 @@ import { contactSheet } from "./contact-sheet.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
+  connectionGeneration?: () => number;
   isReady: () => boolean;
   notReadyMessage?: () => string;
   settleReadiness?: () => Promise<void>;
@@ -131,6 +132,7 @@ export const NOT_CONNECTED_DETAILS =
   "in Plug-in Manager.";
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
+  const findDuplicateGroups = createDuplicateFinder(deps.dispatcher, deps.connectionGeneration);
   return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
     const invalid = validateToolArgs(name, args);
     if (invalid) {
@@ -169,7 +171,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         }
       }
       if (name === "find_duplicate_groups") {
-        return { content: successContent(await findDuplicateGroups(deps.dispatcher, args as DuplicateGroupArgs, options)) };
+        return { content: successContent(await findDuplicateGroups(args as DuplicateGroupArgs, options)) };
       }
       if (name === "get_photo_stats") {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };

@@ -230,7 +230,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
-| `find_duplicate_groups` | Find near-duplicate and burst groups using JPEG dHash and raw capture time (up to 100 photos; defaults 5 s / 10 bits; 25 s partial-result budget) |
+| `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
 | `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |
 | `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
@@ -486,6 +486,40 @@ reports the actual sampled rectangle in JPEG pixels (`left`, `top`, `width`,
   with an `unavailable` reason. Compare regions at the same scale. The
   top-level score resamples to a 512-pixel long edge. Neither score
   establishes full-resolution focus.
+
+### Review bursts across pages
+
+`find_duplicate_groups` accepts 1–100 IDs or paths per call. Every pair in
+a group must fall within both limits (defaults of 5 seconds and 10 differing
+bits out of 64, inclusive). The default mode groups in input order, omits
+singletons and repeated photos, and retains nothing between calls.
+
+For keeper suggestions, set `rank_keepers` and send `more_pages: true` on
+each nonfinal page. For example, start with
+`{"photo_ids":[21,22],"rank_keepers":true,"more_pages":true}`, then send
+`{"photo_ids":[23,24],"continuation":"<returned token>"}`. Each response
+replaces the previous results. The server regroups all measured frames in
+capture-time and ID order, so an earlier singleton can join a later burst.
+The first page sets both thresholds for the whole read.
+
+- After 25 seconds, retry `remaining_ids` with the latest token. Keep
+  `more_pages` true if further pages follow. Retry failed `unprocessed` IDs
+  the same way. Missing capture times and unreadable previews leave all
+  groups incomplete. Cancelling a page leaves its input token unchanged.
+- Each read covers up to 500 distinct input IDs or paths (4,096 characters
+  each). The bridge keeps the last 16 continuation snapshots in memory,
+  including IDs, measurements and errors, without JPEGs. Tokens expire after
+  five minutes or on reconnect. Restart after expiry or catalog changes.
+- Candidates sort by sharpness (luma Laplacian variance at a 64-pixel long
+  edge), then by lower clipped luma fraction (≤1 or ≥254). Exact ties and
+  incomplete groups have no suggested keeper. A sharpness lead of 10% or
+  less, greater clipping or differing preview sizes also trigger low
+  confidence and `needs_review`. Confidence tops out at medium because
+  cached thumbnails can be stale and cannot establish critical focus.
+- Pass each group's `contact_sheets` entries to `get_photo_previews` in
+  order (up to 20 frames per sheet). Check expression and focus visually.
+  Suggestions never change flags or ratings. Preserve existing decisions
+  and ask for approval before any changes.
 
 ### First-pass cull workflow
 
