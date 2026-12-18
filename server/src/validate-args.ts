@@ -163,7 +163,7 @@ export function validateToolArgs(name: string, args: unknown): string | null {
         return `Invalid arguments for ${name}: photo_id and guides are both required without items`;
       }
     }
-    if (name === "get_photo_metadata"
+    if ((name === "get_photo_metadata" || name === "update_ai_settings")
       && (params.photo_id !== undefined) === (params.photo_ids !== undefined)) {
       return `Invalid arguments for ${name}: provide exactly one of photo_id or photo_ids`;
     }

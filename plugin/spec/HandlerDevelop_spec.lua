@@ -1010,6 +1010,30 @@ describe("HandlerDevelop chunked preset and copy batches", function()
             assert.is_nil(list[3]:getRawMetadata("__aiUpdateCalls"))
         end)
 
+        it(tool .. " resumes interrupted AI updates without applying the settings twice", function()
+            local list = photos(3, { aiUpdate = "ok" })
+            local applied = run(list, ids(3), fakeContext(1))
+            assert.same({ 1, 2, 3 }, applied.pending_ai_ids)
+            for _, photo in ipairs(list) do
+                photo.applyDevelopPreset = function() error("preset reapplied") end
+                photo.applyDevelopSettings = function() error("settings reapplied") end
+            end
+            local _, handler = setup({ photos = list })
+            local context = fakeContext(1)
+            local first = handler.updateAISettings({ photo_ids = applied.pending_ai_ids }, context)
+            assert.is_false(first.complete)
+            assert.is_false(first.success)
+            assert.same({ 1 }, first.ai_updated_ids)
+            assert.same({ 2, 3 }, first.pending_ai_ids)
+            assert.is_false(context.reportedInsideWrite)
+            assert.equals(3, context.reports[1].total)
+            local rest = handler.updateAISettings({ photo_ids = first.pending_ai_ids })
+            assert.is_true(rest.success)
+            assert.same({ 2, 3 }, rest.ai_updated_ids)
+            assert.same({}, rest.pending_ai_ids)
+            for i = 1, 3 do assert.equals(1, list[i]:getRawMetadata("__aiUpdateCalls")) end
+        end)
+
         it(tool .. " finishes the active AI chunk on cancel and keeps failed attempts separate", function()
             local list = photos(12, { aiUpdate = "ok" })
             local context = fakeContext()
@@ -2979,6 +3003,130 @@ describe("HandlerDevelop.updateAISettings", function()
         local catalog, handler = setup({ photos = { other, photo } })
         return catalog, handler.updateAISettings, photo, masks
     end
+
+    it("validates the whole batch before writing and never falls back to selected photos", function()
+        local catalog, update = fixture()
+        local tooMany = {}
+        for i = 1, 101 do tooMany[i] = 42 end
+        for _, args in ipairs({ {}, { photo_ids = {} }, { photo_ids = tooMany }, { photo_ids = 42 },
+            { photo_id = 42, photo_ids = { 41 } }, { photo_ids = { 42, "41" } }, { photo_ids = { 42, 0 } },
+            { photo_ids = { 42, 2147483648 } }, { photo_ids = { 42 }, dry_run = 1 } }) do
+            assert.has_error(function() update(args) end)
+        end
+        assert.equals(0, catalog.getWriteAccessCount())
+        assert.is_nil(catalog.getSelectionCall())
+    end)
+
+    it("previews distinct IDs and reports unavailable APIs without an update", function()
+        local catalog, update, photo = fixture()
+        local r = update({ photo_ids = { 42, 41, 42 }, dry_run = true })
+        assert.is_true(r.success)
+        assert.equals(2, #r.results)
+        assert.same({ photo_id = 42, status = "ready", ai_components = 2 }, r.results[1])
+        assert.equals(0, r.ai_updated)
+        assert.equals(0, catalog.getWriteAccessCount())
+        photo.updateAISettings = nil
+        for _, preview in ipairs({ true, false }) do
+            local unsupported = update({ photo_ids = { 42 }, dry_run = preview })
+            assert.is_false(unsupported.success)
+            assert.same({ 42 }, unsupported.unsupported_ids)
+            assert.matches("13.3", unsupported.results[1].error, 1, true)
+        end
+        assert.equals(0, catalog.getWriteAccessCount())
+    end)
+
+    it("isolates rejected calls, read-back failures, misses and unsupported photos", function()
+        local list = {}
+        for i = 1, 7 do list[i] = aiTarget({ id = i, aiUpdate = "ok" }) end
+        list[1].updateAISettings = function() return false end
+        list[2].updateAISettings = function() error("SDK exception") end
+        list[3].updateAISettings = nil
+        list[4].getDevelopSettings = function() return nil end
+        list[5].updateAISettings = function(self)
+            self:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest = nil
+        end
+        list[6].updateAISettings = function(self)
+            self:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].ErrorReason = 1
+        end
+        local catalog, handler = setup({ photos = list })
+        catalog.updateAISettings = function() error("cannot use a catalog-wide update") end
+        local r = handler.updateAISettings({ photo_ids = { 1, 2, 3, 4, 5, 6, 8, 7, 7 } })
+        assert.is_false(r.success)
+        assert.is_true(r.complete)
+        assert.equals(8, #r.results)
+        assert.same({ 1, 2, 4, 5, 6 }, r.ai_failed_ids)
+        assert.same({ 3 }, r.unsupported_ids)
+        assert.same({ 8 }, r.missing_ids)
+        assert.same({ 7 }, r.ai_updated_ids)
+        assert.same({}, r.pending_ai_ids)
+        assert.equals(5, catalog.getWriteAccessCount())
+        assert.is_false(catalog.getQueriedInsideWriteAccess())
+        assert.is_nil(catalog.getSelectionCall())
+    end)
+
+    it("stops at a busy gate and resumes only unattempted IDs", function()
+        local list = {}
+        for i = 1, 3 do list[i] = aiTarget({ id = i, aiUpdate = "ok" }) end
+        local catalog, handler = setup({ photos = list })
+        local write, attempts = catalog.withWriteAccessDo, 0
+        catalog.withWriteAccessDo = function(...)
+            attempts = attempts + 1
+            if attempts > 1 then error("blocked by another write access") end
+            return write(...)
+        end
+        local r = handler.updateAISettings({ photo_ids = { 1, 2, 3 } })
+        assert.equals(2, attempts)
+        assert.is_false(r.complete)
+        assert.matches("Lightroom is busy", r.message)
+        assert.same({ 1 }, r.ai_updated_ids)
+        assert.same({}, r.ai_failed_ids)
+        assert.same({ 2, 3 }, r.pending_ai_ids)
+        assert.is_nil(list[2]:getRawMetadata("__aiUpdateCalls"))
+        assert.is_nil(list[3]:getRawMetadata("__aiUpdateCalls"))
+        catalog.withWriteAccessDo = write
+        assert.is_true(handler.updateAISettings({ photo_ids = r.pending_ai_ids }).success)
+        for _, photo in ipairs(list) do assert.equals(1, photo:getRawMetadata("__aiUpdateCalls")) end
+    end)
+
+    it("never offers a retry for an attempted update that reports the busy error", function()
+        local _, update, photo = fixture()
+        photo.updateAISettings = function() error(require("CatalogWrite").BUSY_MESSAGE, 0) end
+        local r = update({ photo_ids = { 42 } })
+        assert.same({ 42 }, r.ai_failed_ids)
+        assert.same({}, r.pending_ai_ids)
+    end)
+
+    it("keeps an ID pending when cancelled waiting for write access", function()
+        local catalog, update, photo = fixture()
+        local cancelled = false
+        local write = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            cancelled = true
+            return write(...)
+        end
+        local r = update({ photo_ids = { 42, 41 } }, { isCanceled = function() return cancelled end })
+        assert.same({ 42, 41 }, r.pending_ai_ids)
+        assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+    end)
+
+    it("finishes an attempted photo when cancelled or out of time, including failed verification", function()
+        for _, mode in ipairs({ "cancel", "timeout" }) do
+            local now, cancelled = 0, false
+            local photo = aiTarget({ id = 1, aiUpdate = "ok" })
+            local _, handler = setup({ photos = { photo }, date = { currentTime = function() return now end } })
+            photo.updateAISettings = function(self)
+                if mode == "cancel" then cancelled = true else now = 240 end
+                self:getDevelopSettings().MaskGroupBasedCorrections = {}
+            end
+            local r = handler.updateAISettings({ photo_ids = { 1, 2, 1 } }, {
+                isCanceled = function() return cancelled end,
+                report = function(_, done, total) assert.equals(1, done); assert.equals(2, total) end,
+            })
+            assert.same({ 1 }, r.ai_failed_ids)
+            assert.same({ 2 }, r.pending_ai_ids)
+            assert.is_false(r.complete)
+        end
+    end)
 
     it("probes only the requested photo without writing", function()
         local catalog, update = fixture()

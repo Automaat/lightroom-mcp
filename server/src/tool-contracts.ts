@@ -29,6 +29,7 @@ const MAX_SETTINGS_BATCH_ITEMS = 100;
 const MAX_RESOLVE_FILE_NAMES = 5000;
 const MAX_DEVELOP_EXPORT_PHOTO_IDS = 3000;
 const MAX_DEVELOP_EXPORT_KEYS = 500;
+const aiPhotoId = { type: "integer", minimum: 1, maximum: 2147483647 } as const;
 
 // Keep the client schema flat while enforcing exclusive selectors before dispatch.
 export const deleteMasksValidationSchema = {
@@ -1908,7 +1909,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyDevelopPreset",
     description:
-      "Apply an exact Develop preset by preset_uuid or preset_name. Returns applied, preset identity and missing IDs. On writes, success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids (ai_update_failed keeps selectors). Cancel stops between 10-photo chunks of either pass. Retry only untouched remaining_ids to avoid stacking masks. Call update_ai_settings per pending_ai_ids entry (LrC 13.3+).",
+      "Apply an exact Develop preset by preset_uuid or preset_name. Returns applied, preset identity and missing IDs. Write success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids. Cancel between 10-photo chunks. Retry only remaining_ids to avoid stacking masks. Send pending_ai_ids to update_ai_settings (100 at a time).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1916,7 +1917,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         dry_run: {
           type: "boolean",
           default: false,
-          description: "Preview without writes or AI recomputation. Returns setting_totals across all targets and details for at most 5 targets within a 12,000-character detail budget; detail_truncated marks omitted detail. Missing path detail has a 4,000-character budget and is trimmed further to keep the reply within 20,000 characters: missing_count and one-based missing_indices identify all missing inputs, and missing_truncated flags an incomplete missing list. Tables are summarized by entry count and strings over 128 characters by length and prefix. Preset previews compare only declared settings whose current values the SDK exposes. preview_scope is readable_declared_preset_settings; unknown_current_totals counts unreadable values per key, which are excluded from changes and setting_totals. unknown_effects explicitly excludes SDK-generated values including GrainSeed and preset bookkeeping. These effects are not predicted.",
+          description: "Preview only, no AI updates. setting_totals covers all targets. details covers up to 5 targets (12,000 characters, see detail_truncated). missing_indices (one-based) and missing_count include paths omitted when missing_truncated is true. Missing paths share 4,000 characters within a 20,000-character reply. Tables show entry counts. Strings over 128 characters show length and prefix. preview_scope covers readable declared preset settings. unknown_current_totals counts unreadable values excluded from diffs and totals. unknown_effects includes SDK-generated values such as GrainSeed and preset bookkeeping.",
         },
         photo_ids: photoIdArray("Photo IDs or file paths"),
         preset_name: {
@@ -1938,7 +1939,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.copyDevelopSettings",
     description:
-      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns copied and missing IDs. On writes, success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids (ai_update_failed keeps selectors). Cancel stops between 10-photo chunks of either pass. Retry only untouched remaining_ids. Call update_ai_settings per pending_ai_ids entry.",
+      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns copied and missing IDs. Write success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids. Cancel between 10-photo chunks. Retry only remaining_ids. Send pending_ai_ids to update_ai_settings (100 at a time).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1946,7 +1947,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         dry_run: {
           type: "boolean",
           default: false,
-          description: "Preview without writes or AI recomputation. Returns setting_totals across all targets and details for at most 5 targets within a 12,000-character detail budget; detail_truncated marks omitted detail. Missing path detail has a 4,000-character budget and is trimmed further to keep the reply within 20,000 characters: missing_count and one-based missing_indices identify all missing inputs, and missing_truncated flags an incomplete missing list. Tables are summarized by entry count and strings over 128 characters by length and prefix.",
+          description: "Preview only, no AI updates. setting_totals covers all targets. details covers up to 5 targets (12,000 characters, see detail_truncated). missing_indices (one-based) and missing_count include paths omitted when missing_truncated is true. Missing paths share 4,000 characters within a 20,000-character reply. Tables show entry counts. Strings over 128 characters show length and prefix.",
         },
         source_id: photoIdSchema("Source photo ID or file path"),
         target_ids: photoIdArray("Target photo IDs or file paths"),
@@ -2328,15 +2329,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.updateAISettings",
     description:
-      "Update AI edits on one photo (LrC 13.3+). Wait for Denoise first. Checks mask markers, not overall AI status. Dialogs can block. Inspect before retrying.",
+      "Update AI edits by photo_id or photo_ids (1–100 local IDs, LrC 13.3+). Wait for Denoise first. Dialogs can block. Checks saved mask markers only. Batch results cover each distinct ID. Cancel or 240 s stops between photos. Resume only pending_ai_ids without reapplying settings. Inspect ai_failed_ids before retrying.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_id: { type: "integer", minimum: 1, maximum: 2147483647, description: "Catalog local ID, not a file path" },
+        photo_id: { ...aiPhotoId, description: "Catalog local ID, not a file path" },
+        photo_ids: { type: "array", items: aiPhotoId, minItems: 1, maxItems: 100 },
         dry_run: { type: "boolean", default: false, description: "Check API support and count AI mask components without updating" },
       },
-      required: ["photo_id"],
     },
   },
   {

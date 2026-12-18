@@ -1035,7 +1035,7 @@ local function applyDevelopBatch(catalog, actionName, resolved, expectedAI, cont
     if unsupported then messages[#messages + 1] = AI_UPDATE_UNSUPPORTED_NOTE .. "." end
     if #pending > 0 then
         messages[#messages + 1] = "AI masks were not recomputed for pending_ai_ids."
-            .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
+            .. " Pass up to 100 pending IDs as photo_ids to update_ai_settings (LrC 13.3+)."
     end
     if #failed > 0 then
         messages[#messages + 1] = string.format("AI mask update failed for %d photos. Check AI Edit Status before retrying.",
@@ -1065,36 +1065,112 @@ local function requireDryRun(args)
     end
 end
 
--- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
-function DevelopHandler.updateAISettings(args, context)
-    local id = args.photo_id
+local function requireLocalId(id)
     if type(id) ~= "number" or id < 1 or id > 2147483647 or id ~= math.floor(id) then
         error("photo_id must be a positive 32-bit local ID")
     end
-    requireDryRun(args)
-    local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOneForWrite(catalog, id)
-    if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
-    if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
-    local function checkCancellation()
-        if context and context:isCanceled() then error("Cancelled. Check AI Edit Status before retrying.") end
+end
+
+-- A nil count means we stopped before calling the SDK. Once attempted, even
+-- a late cancellation must wait for verification and never offer a blind retry.
+local function updateOneAI(catalog, photo, dryRun, stopped)
+    if stopped() then return nil end
+    local count = readAIComponents(catalog, photo).count
+    if dryRun then return count end
+    local attempted = false
+    local ok, err = LrTasks.pcall(CatalogWrite.write, catalog, "Update AI Settings", function()
+        if stopped() then return end
+        attempted = true
+        updateAI(photo)
+    end)
+    if not ok then
+        if not attempted and err == CatalogWrite.BUSY_MESSAGE then return nil, err end
+        error(err, 0)
     end
-    return DevelopSession.run("update_ai_settings", catalog, false, function()
-        checkCancellation()
-        local count = readAIComponents(catalog, photo).count
-        if not args.dry_run then
-            CatalogWrite.write(catalog, "Update AI Settings", function()
-                checkCancellation()
-                updateAI(photo)
-            end)
-            -- The write has committed: a later cancel must not invite a second update.
-            if not DevelopSession.waitFor(function()
-                return verifiedAI(catalog, photo, count)
-            end, AI_UPDATE_WAIT_SECONDS) then
-                error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+    if not attempted then return nil end
+    if not DevelopSession.waitFor(function()
+        return verifiedAI(catalog, photo, count)
+    end, AI_UPDATE_WAIT_SECONDS) then
+        error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+    end
+    return count
+end
+
+local function updateAIBatch(catalog, ids, dryRun, context)
+    if type(ids) ~= "table" or #ids < 1 or #ids > 100 then
+        error("photo_ids must contain 1 to 100 local IDs")
+    end
+    local unique, seen = {}, {}
+    for i = 1, #ids do
+        local id = ids[i]
+        requireLocalId(id)
+        if not seen[id] then
+            seen[id] = true
+            unique[#unique + 1] = id
+        end
+    end
+    local deadline = LrDate.currentTime() + 240
+    local function stopped()
+        return (context and context:isCanceled()) or LrDate.currentTime() >= deadline
+    end
+    local result = {
+        dry_run = dryRun, results = {}, ai_updated_ids = {}, ai_failed_ids = {},
+        missing_ids = {}, unsupported_ids = {}, pending_ai_ids = {},
+    }
+    -- catalog:updateAISettings has a selection fallback and no per-photo
+    -- acknowledgement. Keep each write and its read-back individually attributable.
+    for i, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, unique)) do
+        if LrTasks.yield then LrTasks.yield() end
+        if stopped() then break end
+        local id, photo = entry.id, entry.photo
+        local item = { photo_id = id }
+        if not photo or tonumber(photo.localIdentifier) ~= id then
+            item.status = "missing"
+            table.insert(result.missing_ids, id)
+        elseif type(photo.updateAISettings) ~= "function" then
+            item.status, item.error = "unsupported", AI_UPDATE_UNSUPPORTED_NOTE
+            table.insert(result.unsupported_ids, id)
+        else
+            local ok, count, reason = LrTasks.pcall(updateOneAI, catalog, photo, dryRun, stopped)
+            if not ok then
+                item.status, item.error = "failed", tostring(count)
+                table.insert(result.ai_failed_ids, id)
+            elseif count == nil then
+                result.message = reason
+                break
+            else
+                item.status, item.ai_components = dryRun and "ready" or "verified", count
+                if not dryRun then table.insert(result.ai_updated_ids, id) end
             end
         end
-        return { success = true, photo_id = tostring(id), dry_run = args.dry_run == true, ai_components = count }
+        result.results[i] = item
+        if context then
+            context:report(i, #unique, string.format("Update AI Settings: %d of %d", i, #unique))
+        end
+    end
+    for i = #result.results + 1, #unique do table.insert(result.pending_ai_ids, unique[i]) end
+    result.ai_updated = #result.ai_updated_ids
+    result.complete = #result.pending_ai_ids == 0
+    result.success = result.complete and #result.ai_failed_ids + #result.missing_ids + #result.unsupported_ids == 0
+    return result
+end
+
+-- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
+function DevelopHandler.updateAISettings(args, context)
+    if (args.photo_id == nil) == (args.photo_ids == nil) then error("Pass exactly one of photo_id or photo_ids") end
+    requireDryRun(args)
+    local catalog = LrApplication.activeCatalog()
+    local dryRun = args.dry_run == true
+    return DevelopSession.run("update_ai_settings", catalog, false, function()
+        if args.photo_ids ~= nil then return updateAIBatch(catalog, args.photo_ids, dryRun, context) end
+        local id = args.photo_id
+        requireLocalId(id)
+        local photo = PhotoLookup.resolveOneForWrite(catalog, id)
+        if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
+        if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
+        local count, reason = updateOneAI(catalog, photo, dryRun, function() return context and context:isCanceled() end)
+        if count == nil then error(reason or "Cancelled. Check AI Edit Status before retrying.") end
+        return { success = true, photo_id = tostring(id), dry_run = dryRun, ai_components = count }
     end)
 end
 
