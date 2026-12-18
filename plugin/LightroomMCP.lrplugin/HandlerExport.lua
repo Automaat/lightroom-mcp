@@ -8,6 +8,7 @@ local LrTasks = import 'LrTasks'
 local JSON = require 'JSON'
 local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
+local PhotoSources = require 'PhotoSources'
 local Log = require 'Log'
 local ExportPresets = require 'ExportPresets'
 local ExportSettings = require 'ExportSettings'
@@ -642,10 +643,11 @@ function ExportHandler.exportPhotoMetadata(args)
     -- UI thread and deadlocks inside it on Windows (#124/#134).
     local photos = {}
     local missingIds = {}
+    local scope = "photo_ids"
     if args.photo_ids then
         photos, missingIds = uniquePhotos(catalog, args.photo_ids)
     else
-        photos = catalog:getTargetPhotos() or {}
+        photos, scope = PhotoSources.targets(catalog)
         if #photos > MAX_METADATA_PHOTOS then
             error(string.format("%d photos are selected (or in the filmstrip); export at most %d "
                 .. "at a time by selecting fewer or passing photo_ids", #photos, MAX_METADATA_PHOTOS))
@@ -726,6 +728,7 @@ function ExportHandler.exportPhotoMetadata(args)
     return {
         success = true,
         exported = #records,
+        scope = scope,
         destination = destination,
         missing = missingIds,
     }

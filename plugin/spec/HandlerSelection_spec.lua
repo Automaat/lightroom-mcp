@@ -33,9 +33,13 @@ describe("HandlerSelection.getSelectedPhotos", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", fileName = "a.jpg", rating = 5 })
         local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", fileName = "b.jpg", rating = 3 })
         local p3 = helper.fakePhoto({ id = "3", path = "/c.jpg", fileName = "c.jpg", rating = 0 })
-        setup({ photos = { p1, p2, p3 }, targetPhotos = { p1, p3 } })
+        setup({ photos = { p1, p2, p3 }, targetPhotos = { p1, p3 }, targetPhoto = p3 })
 
         local r = Handler.getSelectedPhotos({})
+        assert.are.equal("selection", r.scope)
+        assert.are.equal("3", r.active_photo_id)
+        assert.is_nil(r.active_sources)
+        assert.is_nil(r.view_filter)
         assert.are.equal(2, r.count)
         assert.are.equal("1", r.photos[1].id)
         assert.are.equal("3", r.photos[2].id)
@@ -50,8 +54,91 @@ describe("HandlerSelection.getSelectedPhotos", function()
             },
         })
         local r = Handler.getSelectedPhotos({})
+        assert.are.equal("filmstrip", r.scope)
+        assert.is_nil(r.active_photo_id)
         assert.are.equal(2, r.count)
         assert.are.equal(2, #r.photos)
+    end)
+
+    it("inspects a single selection without fetching a page or changing the view", function()
+        local photo = helper.fakePhoto({ id = 42 })
+        setup({
+            targetPhoto = photo, targetPhotos = { photo },
+            activeSources = { {
+                type = function() return "LrCollection" end,
+                getName = function() return "Trips" end,
+                localIdentifier = 18,
+            } },
+            viewFilter = {
+                filtersActive = true, minRating = 0, ratingOp = "==", pick = "flagged",
+                label1 = false, edit = "edited", whichCopies = "masterImages",
+                searchStringActive = true, searchTarget = "filename", searchOp = "all", searchString = "Paris",
+                columnBrowserActive = true, columnBrowserDesc = { { criteria = "camera", extra = {} } },
+            },
+            viewPreset = "Travel",
+        })
+        local r = Handler.getSelectedPhotos({ include_view = true, limit = 0 })
+        assert.are.equal("selection", r.scope)
+        assert.are.equal(42, r.active_photo_id)
+        assert.are.equal(1, r.count)
+        assert.are.same({}, r.photos)
+        assert.are.same({ { type = "LrCollection", name = "Trips", id = 18 } }, r.active_sources)
+        assert.are.same({
+            available = true, preset = "Travel",
+            filtersActive = true, minRating = 0, ratingOp = "==", pick = "flagged",
+            label1 = false, edit = "edited", whichCopies = "masterImages",
+            searchStringActive = true, searchTarget = "filename", searchOp = "all", searchString = "Paris",
+            columnBrowserActive = true, columnBrowserDesc = { { criteria = "camera" } },
+        }, r.view_filter)
+        assert.is_nil(lastCatalog.getSelectionCall())
+        assert.is_false(lastCatalog.getQueriedInsideReadAccess())
+    end)
+
+    it("reports the filtered filmstrip and omits unsupported filter values and folder paths", function()
+        local function folder(name)
+            return {
+                type = function() return "LrFolder" end,
+                getName = function() return name end,
+                getPath = function() return "/private/" .. name end,
+            }
+        end
+        local visible = helper.fakePhoto({ id = 9 })
+        setup({
+            photos = { visible, helper.fakePhoto({ id = 8 }) }, targetPhotos = { visible },
+            activeSources = { folder("A"), folder("B") },
+            viewFilter = {
+                filtersActive = false, unknown = "private", label2 = {}, searchString = function() end,
+                minRating = math.huge, columnBrowserDesc = { 7, { criteria = {} }, { criteria = "date" } },
+            },
+        })
+        local r = Handler.getSelectedPhotos({ include_view = true })
+        assert.are.equal("filmstrip", r.scope)
+        assert.are.equal(1, r.count)
+        assert.are.same({ { type = "LrFolder", name = "A" }, { type = "LrFolder", name = "B" } }, r.active_sources)
+        assert.are.same({
+            available = true, filtersActive = false, columnBrowserDesc = { { criteria = "date" } },
+        }, r.view_filter)
+        local paths = Handler.getSelectedPhotos({ include_view = true, include_path = true })
+        assert.are.equal("/private/B", paths.active_sources[2].path)
+    end)
+
+    it("keeps the catalog source when filter inspection is unavailable", function()
+        setup({ activeSources = { "previous_import" } })
+        lastCatalog.getCurrentViewFilter = function() error("unsupported") end
+        local r = Handler.getSelectedPhotos({ include_view = true })
+        assert.are.same({ { type = "catalog", name = "previous_import" } }, r.active_sources)
+        assert.are.same({ available = false }, r.view_filter)
+    end)
+
+    it("refuses a filmstrip that became a selection during the query", function()
+        local photo = helper.fakePhoto({ id = 1 })
+        setup({})
+        lastCatalog.getTargetPhotos = function()
+            lastCatalog.getTargetPhoto = function() return photo end
+            return { photo }
+        end
+        assert.has_error(function() Handler.getSelectedPhotos({}) end,
+            "The active photo changed while reading the selection. Retry the request.")
     end)
 
     it("returns serialized photo fields", function()
@@ -106,6 +193,8 @@ describe("HandlerSelection.getSelectedPhotos", function()
         setup({ photos = {}, targetPhotos = {} })
         local r = Handler.getSelectedPhotos({})
         assert.are.equal(0, r.count)
+        assert.are.equal("filmstrip", r.scope)
+        assert.is_nil(r.active_photo_id)
         assert.are.same({}, r.photos)
         assert.is_false(r.has_more)
     end)

@@ -188,6 +188,14 @@ Set `LIGHTROOM_MCP_ALLOWED_CATALOGS` to allow writes only in known catalogs. Lis
 
 A master and its virtual copies share a file path. For catalog writes, use their numeric photo IDs. A shared path rejects the whole batch before any photo changes. The error lists the master ID first, followed by the copy IDs. Reads and dry runs still use the last match in catalog order.
 
+Before acting on a selection, call `get_selected_photos` with `{"include_view":true,"limit":0}`. This reads the Library without changing the view or fetching photo rows.
+
+- `scope` is `selection` when a photo is active and `filmstrip` when nothing is selected. `count` covers the entire target set, even on an empty page. `active_photo_id` is present only for a selection.
+- `include_view` adds `active_sources` with source types, names and collection IDs. Built-in sources use Lightroom's catalog identifiers. Folder paths require `include_path: true`.
+- `view_filter` reports the preset name when available and supported SDK fields. Check `filtersActive` for attributes (stars, flags, labels, edits and copy types), `searchStringActive` for text and `columnBrowserActive` for metadata columns. The response can include search text. Unsupported fields are omitted. `available: false` means Lightroom could not report the filter.
+
+Without `photo_ids`, `export_photo_metadata` uses the selection at export time or the entire filtered filmstrip if nothing is selected. To keep the target fixed, pass explicit IDs from the reviewed pages. The tool reports `scope` as `photo_ids`, `selection` or `filmstrip` in its reply. The JSON file format stays the same.
+
 To save a selection, pass `include_revision: true` to `get_selected_photos`, `search_photos`, `get_collection_photos` or `get_photo_metadata`. Save the top-level `catalog_id` and each photo’s exact `uuid` in order. With `workflow` enabled, send them to `resolve_photo_uuids` as `catalog_id` and `uuids` (1–100 per call). Each entry in `photos` keeps its position, including repeats. A match gives the current local `id`, `isVirtualCopy` and revision fields. An unknown UUID returns `{ "uuid": "...", "missing": true }`. A master and its virtual copies have distinct UUIDs.
 
 - The plug-in checks the SHA-256 digest of the open catalog path before looking up any UUIDs. Moving or renaming a catalog changes its `catalog_id`. Replacing a catalog at the same path keeps the same digest, so refresh saved identities after a replacement.
@@ -212,7 +220,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | Tool | What it does |
 | --- | --- |
 | `search_photos` | Search by filename, keywords, rating, date, camera, lens, ISO, focal length (mm), flag, color label, edited status, file type or folder; filters intersect. |
-| `get_selected_photos` | Photos selected in Lightroom (or filmstrip). |
+| `get_selected_photos` | Inspect selection or filmstrip scope, the active photo and, with `include_view`, Library sources and filters. |
 | `resolve_photo_uuids` | Resolve 1–100 saved UUIDs in the same catalog, preserving input order and duplicates (`workflow`). |
 | `rotate_photos` | In `workflow` on Lightroom Classic 11.4+, pass 1–100 `photo_ids` and `direction` (`left` or `right`). Lightroom turns each distinct photo 90° once without selecting it. Ordered `results` report `before` and `after` orientations for verified turns. Check each status even if `complete` is true. Cancellation leaves completed turns in place and marks the rest `not_attempted`. After a failure or lost reply, check the displayed preview before retrying. Another call turns the photo again. |
 | `build_smart_previews` | Build offline editing copies. Skips existing previews, videos and originals whose presence cannot be confirmed. |
@@ -259,7 +267,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `import_photos` | Import a file or folder into the catalog. A JPEG with a non-DNG raw file of exactly the same name stays the raw's sidecar unless `separate_jpegs` is set. Files already in the catalog are counted and left unchanged. |
 | `export_photos` | Export with format / quality / maximum width and height, or with a saved export preset. `settings` sets other export-dialog values (file naming, metadata, color space, bit depth, output sharpening, DNG options), keyed as in `.lrtemplate` files without `LR_`. `photos_per_session` (1-50, default 1) renders several photos in one export session, which is faster; a cancel then waits for the running session. One export runs at a time. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. |
 | `list_export_presets` | List saved export presets and whether `export_photos` can use them. `include_settings: true` adds each usable preset's values that `export_photos` `settings` accepts. |
-| `export_photo_metadata` | Write metadata (incl. keyword paths) for many photos, or the selection, to a JSON file. |
+| `export_photo_metadata` | Write metadata and keyword paths to JSON for explicit IDs, the selection or, with neither, the whole filmstrip. |
 | `list_develop_presets` | Discover presets and plugin checkpoints by name (`query`) or exact `folder`, with `limit` (default 100) and `offset`. Returns `name`, `folder`, `scope`, `uuid`, total `count` and `has_more`; use `get_develop_preset` for `file`. |
 | `get_develop_preset` | Read settings and backing-file metadata for one exact preset. |
 | `compare_develop_presets` | Diff an approved historical preset against a candidate. |

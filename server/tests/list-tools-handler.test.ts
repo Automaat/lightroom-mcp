@@ -315,6 +315,16 @@ describe('published schema trims', () => {
 });
 
 describe('photo list schemas', () => {
+  it('allows view inspection only on get_selected_photos', () => {
+    const accepts = (name: string, value: unknown) => {
+      const tool = TOOL_DEFINITIONS.find((entry) => entry.name === name)!;
+      return new Ajv({ strict: false }).compile(tool.inputSchema)({ include_view: value, limit: 0 });
+    };
+    expect(accepts('get_selected_photos', true)).toBe(true);
+    expect(accepts('get_selected_photos', 'true')).toBe(false);
+    expect(accepts('search_photos', true)).toBe(false);
+  });
+
   it.each([
     ['search_photos', {}],
     ['get_selected_photos', {}],

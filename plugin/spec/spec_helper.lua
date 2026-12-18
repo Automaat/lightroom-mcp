@@ -411,7 +411,10 @@ function M.fakeCatalog(opts)
             end
             return M.fakePhoto({ id = id, __dangling = true })
         end,
+        getTargetPhoto = function() markQuery() return opts.targetPhoto end,
         getTargetPhotos = function() markQuery() return opts.targetPhotos or photos end,
+        getActiveSources = function() markQuery() return opts.activeSources or {} end,
+        getCurrentViewFilter = function() markQuery() return opts.viewFilter, opts.viewPreset end,
         findPhotoByPath = function(_, path, caseSensitive)
             markQuery()
             for _, photo in ipairs(photos) do
