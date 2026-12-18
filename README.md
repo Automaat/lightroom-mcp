@@ -401,7 +401,9 @@ preset.
 
 Use the `develop` toolset and matching server and plug-in versions. Set
 `LIGHTROOM_MCP_RECEIPT_SECRET` to 64 random lowercase hex digits in the MCP
-client's server environment. Generate it once per client, keep it private
+client's server environment. In Claude Desktop, enter the value in the
+extension's **Batch receipt secret** field. Leave it blank if you do not
+use resumable batches. Generate it once per client, keep it private
 and reuse it after restarts. Clients sharing a secret share an identity.
 Keep the secret out of tool arguments.
 
@@ -723,6 +725,7 @@ Env vars:
 | `LIGHTROOM_MCP_TOOLSETS` | `core` | Comma-separated `core`, `develop`, `masks`, `analysis`, `workflow`, `delivery`, or `all`; core is always enabled. |
 | `LIGHTROOM_MCP_READ_ONLY` | `false` | `true` or `1` hides and refuses write tools; `false`, `0`, unset or empty disables the switch. Values are case-sensitive and surrounding whitespace is ignored. Invalid values fail startup. |
 | `LIGHTROOM_MCP_ALLOWED_CATALOGS` | unset | Catalog files, folders or `*`/`?` patterns separated by `;` or new lines. When set, write tools, `save_to` and `render: "export"` are refused unless the open catalog matches an entry. Relative entries fail startup. |
+| `LIGHTROOM_MCP_RECEIPT_SECRET` | unset | Private 64-digit lowercase hex value per client for [resumable Develop batches](#resuming-a-preset-or-copy-batch). Keep it across restarts. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`, `apply_metadata_preset`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 
