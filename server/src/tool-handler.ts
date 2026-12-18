@@ -7,6 +7,7 @@ import { findDuplicateGroups, type DuplicateGroupArgs } from "./duplicate-groups
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
+import { contactSheet } from "./contact-sheet.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -100,7 +101,7 @@ async function savePreviews(result: unknown, folder: string): Promise<unknown> {
   const save = async (preview: unknown): Promise<unknown> => {
     if (!isImagePayload(preview)) return preview;
     const { image, ...rest } = preview;
-    const base = `${String(rest.photo_id)}-${String(rest.width)}x${String(rest.height)}`;
+    const base = `${String(rest.photo_id ?? "contact-sheet")}-${String(rest.width)}x${String(rest.height)}`;
     return { ...rest, path: await writeNewFile(folder, base, Buffer.from(image.data, "base64")) };
   };
   if (typeof result === "object" && result !== null && "previews" in result && Array.isArray(result.previews)) {
@@ -155,6 +156,12 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         saveTo = saveFolder(String(folder));
         args = rest;
       }
+      let sheetIds: (string | number)[] | undefined;
+      if (name === "get_photo_previews") {
+        const { contact_sheet, ...batch } = args as { contact_sheet?: boolean; photo_ids: (string | number)[] };
+        if (contact_sheet) sheetIds = batch.photo_ids;
+        args = batch;
+      }
       if (name === "get_photo_preview") {
         const previewArgs = args as { photo_id: number | string; size?: number | keyof typeof PREVIEW_SIZES };
         if (typeof previewArgs.size === "string") {
@@ -178,8 +185,9 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           isError: true,
         };
       }
-      if (region && options?.signal?.aborted) throw new Error("Request cancelled");
-      const rendered = region ? cropPreview(resp.result, region) : resp.result;
+      if ((region || sheetIds) && options?.signal?.aborted) throw new Error("Request cancelled");
+      const rendered = sheetIds ? contactSheet(resp.result, sheetIds)
+        : region ? cropPreview(resp.result, region) : resp.result;
       return { content: successContent(saveTo ? await savePreviews(rendered, saveTo) : rendered) };
     } catch (e) {
       return {

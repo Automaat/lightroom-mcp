@@ -450,6 +450,21 @@ describe('preview save_to', () => {
     expect(readFileSync(path.join(folder, '3-855x570.jpg'), 'utf8')).toBe('C');
   });
 
+  it('saves one numbered contact sheet even when the whole batch timed out', async () => {
+    const handler = makeHandler({ call: async () => ({ id: '1', result: {
+      previews: [], complete: false, remaining_ids: [7, 7],
+    } }) });
+    const result = await handler('get_photo_previews', { photo_ids: [7, 7], contact_sheet: true, save_to: folder });
+    expect(result.content).toHaveLength(1);
+    const body = JSON.parse(result.content[0].text) as { path: string; bytes: number };
+    expect(body).toMatchObject({ complete: false, remaining_ids: [7, 7], tiles: [
+      { tile: 1, requested_id: 7 }, { tile: 2, requested_id: 7 },
+    ] });
+    expect(path.dirname(body.path)).toBe(folder);
+    expect(path.basename(body.path)).toMatch(/^contact-sheet-.*\.jpg$/);
+    expect(readFileSync(body.path)).toHaveLength(body.bytes);
+  });
+
   it('reports a file it cannot write on that preview and still returns the files already written', async () => {
     for (let n = 1; n < 1000; n++) writeFileSync(path.join(folder, n === 1 ? '3-855x570.jpg' : `3-855x570-${n}.jpg`), '');
     const handler = makeHandler({ call: async () => ({ id: '1', result: {
