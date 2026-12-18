@@ -42,6 +42,30 @@ describe("HandlerSearch.searchPhotos", function()
         assert.is_false(catalog:getQueriedInsideWriteAccess())
     end)
 
+    it("accepts either hex case for the same catalog without changing the returned digest", function()
+        local saved = Handler.searchPhotos({ include_revision = true })
+        for _, digest in ipairs({ saved.catalog_id:upper(), string.rep("aA", 32) }) do
+            local result = Handler.resolvePhotoUuids({ catalog_id = digest, uuids = { saved.photos[1].uuid } })
+            assert.are.equal(saved.catalog_id, result.catalog_id)
+            assert.are.equal(saved.photos[1].id, result.photos[1].id)
+        end
+    end)
+
+    it("rejects missing, malformed and different digests before any UUID lookup", function()
+        local function reject(digest)
+            assert.has_error(function()
+                Handler.resolvePhotoUuids({ catalog_id = digest, uuids = { "uuid-1" } })
+            end, "Saved catalog_id does not match the open catalog")
+        end
+        reject(nil)
+        reject(42)
+        reject(string.rep("a", 63))
+        reject(string.rep("a", 64) .. "A")
+        reject(string.rep("a", 63) .. "G")
+        reject(string.rep("A", 63) .. "b")
+        assert.are.equal(0, catalog:getQueryCount())
+    end)
+
     it("rejects another catalog before looking up even a shared UUID", function()
         local saved = Handler.searchPhotos({ include_revision = true })
         catalog = helper.fakeCatalog({ path = "/other/test.lrcat", photos = { helper.fakePhoto({ id = "1" }) } })

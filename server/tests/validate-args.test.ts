@@ -15,7 +15,11 @@ describe('validateToolArgs', () => {
     const uuid = 'fe40a3ef-cb76-485f-88b6-59eb56a3681d';
     const name = 'resolve_photo_uuids';
     expect(validateToolArgs(name, { catalog_id, uuids: Array(100).fill(uuid) })).toBeNull();
+    for (const digest of [catalog_id.toUpperCase(), 'aA'.repeat(32)]) {
+      expect(validateToolArgs(name, { catalog_id: digest, uuids: [uuid] })).toBeNull();
+    }
     for (const args of [
+      { catalog_id: 'g'.repeat(64), uuids: [uuid] }, { catalog_id: catalog_id + 'a', uuids: [uuid] },
       { uuids: [uuid] }, { catalog_id }, { catalog_id, uuids: [] }, { catalog_id, uuids: [42] },
       { catalog_id, uuids: Array(101).fill(uuid) }, { catalog_id, uuids: ['/private/photo'] },
       { catalog_id: 'wrong', uuids: [uuid] }, { catalog_id, uuids: [uuid], include_path: true },

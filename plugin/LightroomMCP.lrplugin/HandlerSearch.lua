@@ -266,7 +266,7 @@ function SearchHandler.resolvePhotoUuids(args)
 
     local catalog = LrApplication.activeCatalog()
     local catalogId = PhotoSummary.catalogId(catalog)
-    if args.catalog_id ~= catalogId then
+    if type(args.catalog_id) ~= "string" or args.catalog_id:lower() ~= catalogId:lower() then
         error("Saved catalog_id does not match the open catalog", 0)
     end
 
