@@ -135,6 +135,9 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "get_publish_status" && params.collection_id !== undefined && params.service_id === undefined) {
+      return "Invalid arguments for get_publish_status: collection_id requires service_id";
+    }
     if (name === "set_rating_and_flag" && params.rating === undefined && params.flag === undefined) {
       return `Invalid arguments for ${name}: rating or flag is required`;
     }

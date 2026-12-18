@@ -1190,6 +1190,24 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_publish_status",
+    toolset: "delivery",
+    title: "Get publish status",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPublish.getPublishStatus",
+    description: "List services, pass service_id for collections, then both IDs for local photo publication status.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        service_id: { type: "integer", minimum: 1 },
+        collection_id: { type: "integer", minimum: 1, description: "Requires service_id" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+        offset: { type: "integer", minimum: 0 },
+      },
+    },
+  },
+  {
     name: "create_collection",
     toolset: "core",
     title: "Create collection",

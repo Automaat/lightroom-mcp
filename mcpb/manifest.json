@@ -132,6 +132,10 @@
       "description": "List all collections and collection sets."
     },
     {
+      "name": "get_publish_status",
+      "description": "Read local publish status by service and collection."
+    },
+    {
       "name": "create_smart_collection",
       "description": "Save search filters as a smart collection"
     },
