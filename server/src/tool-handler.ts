@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { CallOptions, Dispatcher } from "./dispatcher.js";
+import { UnknownOutcomeError, type CallOptions, type Dispatcher } from "./dispatcher.js";
 import { validateToolArgs } from "./validate-args.js";
 import { createDuplicateFinder, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
@@ -32,6 +32,7 @@ export interface ToolResponse {
   // The first block is always text, so callers can read content[0].text.
   content: [TextBlock, ...(TextBlock | ImageBlock)[]];
   isError?: boolean;
+  outcomeUnknown?: boolean;
   [key: string]: unknown;
 }
 
@@ -194,6 +195,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     } catch (e) {
       return {
         content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }],
+        ...(e instanceof UnknownOutcomeError ? { outcomeUnknown: true } : {}),
         isError: true,
       };
     }

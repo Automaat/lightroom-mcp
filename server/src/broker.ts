@@ -351,7 +351,10 @@ export class BrokerClient {
     sock.on("error", () => {});
     sock.on("close", () => {
       this.sock = null;
-      for (const pending of this.pending.values()) { pending.cleanup(); pending.resolve(errorResponse(OWNER_LOST_MESSAGE)); }
+      for (const pending of this.pending.values()) {
+        pending.cleanup();
+        pending.resolve({ ...errorResponse(OWNER_LOST_MESSAGE), outcomeUnknown: true });
+      }
       this.pending.clear();
       this.opts.onClose?.();
     });

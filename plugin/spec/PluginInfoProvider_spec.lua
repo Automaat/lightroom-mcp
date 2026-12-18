@@ -28,6 +28,7 @@ local HANDLER_MODULES = {
 local function installStubs(prefs, asyncTasks, opts)
     opts = opts or {}
     helper.installImport({
+        LrApplication = { activeCatalog = function() return helper.fakeCatalog({}) end },
         LrProgressScope = function()
             return { setCancelable = function() end, setPortionComplete = function() end,
                 setCaption = function() end, isCanceled = function() return false end, done = function() end }
@@ -652,6 +653,7 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
     }) do
         it("gives " .. case.action .. " a progress scope and a cancel context", function()
             local binds, sent, seen = {}, {}, {}
+            package.loaded.OperationStatus = nil
             installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
             package.loaded.JSON = nil
             package.loaded.HandlerDevelop = {
@@ -661,7 +663,7 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
                     binds[1].onMessage(nil, '{"action":"cancel","hello":"' .. _G.LightroomMCP_State.token
                         .. '","params":{"request_id":"d1"}}')
                     seen.cancelled = context:isCanceled()
-                    return { complete = false }
+                    return { complete = false, pending_ai_ids = { 7 }, remaining_ids = { "8" } }
                 end,
             }
             local mod = loadInfoProvider()
@@ -672,7 +674,7 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
             state.responseSocket = { send = function(_, line) sent[#sent + 1] = line end }
 
             binds[1].onMessage(nil, '{"id":"d1","action":"' .. case.action
-                .. '","reportProgress":true,"params":{},"hello":"' .. state.token .. '"}')
+                .. '","reportProgress":true,"params":{"operation_id":"' .. string.rep("a", 32) .. '"},"hello":"' .. state.token .. '"}')
 
             assert.is_true(seen.scoped)
             assert.is_true(seen.cancelled)
@@ -681,6 +683,14 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
                 if line:find('"progressFor":"d1"', 1, true) then progress = true end
             end
             assert.is_true(progress)
+            -- A new bridge has no pending request for the original reply.
+            sent = {}
+            binds[1].onMessage(nil, '{"id":"s1","action":"get_operation_status","params":{"operation_id":"'
+                .. string.rep("a", 32) .. '"},"hello":"' .. state.token .. '"}')
+            local recovered = require('JSON'):decode(sent[1]).result
+            assert.are.equal("partial", recovered.status)
+            assert.same({ 7 }, recovered.result.pending_ai_ids)
+            assert.same({ "8" }, recovered.result.remaining_ids)
         end)
     end
 end)

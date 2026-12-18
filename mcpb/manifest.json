@@ -116,6 +116,10 @@
       "description": "Path and name of the open catalog and the Lightroom version."
     },
     {
+      "name": "get_operation_status",
+      "description": "Recover the status and retry IDs of a long write without repeating it."
+    },
+    {
       "name": "list_folders",
       "description": "List catalog folders with full paths and direct photo counts."
     },

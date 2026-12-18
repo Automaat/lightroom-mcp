@@ -15,6 +15,7 @@ local HandlerCollections = require 'HandlerCollections'
 local HandlerPublish = require 'HandlerPublish'
 local HandlerFolders = require 'HandlerFolders'
 local HandlerCatalog = require 'HandlerCatalog'
+local OperationStatus = require 'OperationStatus'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
 local HandlerMetadataPresets = require 'HandlerMetadataPresets'
@@ -221,6 +222,7 @@ local DISPATCH = {
     search_photos = HandlerSearch.searchPhotos,
     resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,
     get_catalog_info = HandlerCatalog.getCatalogInfo,
+    get_operation_status = OperationStatus.get,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
     resolve_photo_ids = HandlerFolders.resolvePhotoIds,
@@ -486,9 +488,15 @@ local function dispatchAction(request)
         end
         activeRequests[id] = context
     end
+    local operation
     local execOk, resultOrErr = LrTasks.pcall(function()
+        if action ~= 'get_operation_status' and params.operation_id ~= nil then
+            operation = OperationStatus.start(action, params.operation_id)
+            params.operation_id = nil
+        end
         return handler(params, context)
     end)
+    if operation then OperationStatus.finish(operation, execOk, resultOrErr) end
     activeRequests[id] = nil
     if context then
         if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
@@ -775,6 +783,7 @@ local function startServer()
         while pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested() do
             ticks = ticks + 1
             local checkSuperseded = checkSupersededNow or ticks % SUPERSEDED_CHECK_TICKS == 0
+            if ticks % 60 == 0 then OperationStatus.prune() end
             checkSupersededNow = false
             if checkSuperseded and isSuperseded(myToken, readTokenFile()) then
                 addLog("Superseded by a newer plugin instance (token file changed), releasing ports")
