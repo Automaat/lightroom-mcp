@@ -4,18 +4,17 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #596 adds 557 characters to core for status and 60 per long write
-// (8 core, 12 develop, 3 masks and 4 workflow). Keep prior headroom.
-// Full listing: 121,817 characters (27,875 read-only).
+// #597 adds 2,124 characters to Develop for keyed writes and resume.
+// Full listing: 123,941 characters (27,875 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
-  { toolsets: ['develop'], write: 35_920, readOnly: 7_200 },
-  { toolsets: ['core', 'develop'], write: 76_957, readOnly: 24_657 },
+  { toolsets: ['develop'], write: 38_044, readOnly: 7_200 },
+  { toolsets: ['core', 'develop'], write: 79_081, readOnly: 24_657 },
   { toolsets: ['masks'], write: 38_680, readOnly: 4_000 },
   { toolsets: ['core', 'masks'], write: 79_717, readOnly: 20_057 },
-  { toolsets: ['develop', 'masks'], write: 72_700, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 113_737, readOnly: 26_657 },
+  { toolsets: ['develop', 'masks'], write: 74_824, readOnly: 10_000 },
+  { toolsets: ['core', 'develop', 'masks'], write: 115_861, readOnly: 26_657 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>

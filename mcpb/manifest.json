@@ -260,6 +260,10 @@
       "description": "Write Develop settings for many photos to a JSON file."
     },
     {
+      "name": "resume_operation",
+      "description": "Resume a keyed Develop preset or copy batch in its original catalog."
+    },
+    {
       "name": "apply_develop_preset",
       "description": "Apply a Develop preset to photos."
     },

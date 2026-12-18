@@ -37,6 +37,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     apply_auto_adjustments: longRunning,
     apply_develop_preset: longRunning,
     copy_develop_settings: longRunning,
+    resume_operation: longRunning,
     match_photo_style: longRunning,
     create_mask: longRunning,
     create_mask_batch: longRunning,

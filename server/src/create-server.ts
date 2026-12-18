@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { Server } from "@modelcontextprotocol/server";
 import type { ToolCaller } from "./broker.js";
 import { createCallToolHandler, SAVE_TO_TOOLS, type ToolHandlerDeps } from "./tool-handler.js";
@@ -14,6 +14,7 @@ import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalog
 export type ServerDeps = ToolHandlerDeps | { callTool: ToolCaller };
 
 export interface ServerOptions {
+  receiptSecret?: string;
   toolsets?: readonly Toolset[];
   readOnly?: boolean;
   allowedCatalogs?: CatalogGuard | null;
@@ -49,6 +50,7 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
   // The key stays with this stdio caller across broker elections. Even a
   // public ID copied from another caller maps to a different plug-in entry.
   const operationSecret = randomBytes(32);
+  const receiptSecret = options.receiptSecret ?? process.env.LIGHTROOM_MCP_RECEIPT_SECRET;
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
     if (readOnly && !allowedTools.has(name)) {
@@ -74,6 +76,21 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     }
     const progressToken = request.params._meta?.progressToken;
     let params = args ?? {};
+    if (name === "resume_operation" || ((name === "apply_develop_preset" || name === "copy_develop_settings")
+      && ("idempotency_key" in params || "catalog_id" in params || "pre_edit_snapshot" in params))) {
+      const key = params.idempotency_key;
+      if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !params.catalog_id || params.dry_run) {
+        return { isError: true, content: [{ type: "text", text: "Require idempotency_key (64 lowercase hex digits) and catalog_id for a resumable write. Omit receipt options for dry_run." }] };
+      }
+      if (!receiptSecret || !/^[0-9a-f]{64}$/.test(receiptSecret)) {
+        return { isError: true, content: [{ type: "text", text: "Configure LIGHTROOM_MCP_RECEIPT_SECRET with 64 random lowercase hex digits unique to this client. Keep it across restarts." }] };
+      }
+      // Separate lookup from ownership. A different caller reusing a public key
+      // must hit the existing receipt and be refused before starting another edit.
+      const lookupId = createHash("sha256").update(key).digest("hex").slice(0, 32);
+      const owner = createHmac("sha256", receiptSecret).update(key).digest("hex").slice(0, 32);
+      params = { ...params, idempotency_key: lookupId + owner };
+    }
     let operationId: string | undefined;
     if (lookup || TRACKED_WRITES.has(name)) {
       const supplied = params.operation_id;

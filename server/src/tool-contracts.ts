@@ -690,6 +690,17 @@ const photoPageProperties = {
 };
 
 const operationId = { type: "string", pattern: "^[0-9a-f]{32}$" } as const;
+const receiptIdentity = {
+  idempotency_key: {
+    type: "string", pattern: "^[0-9a-f]{64}$",
+    description: "Random 64 lowercase hex digits per batch. Requires catalog_id and a stable, private LIGHTROOM_MCP_RECEIPT_SECRET per client. Repeat only with the same arguments or use resume_operation.",
+  },
+  catalog_id: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Expected catalog from include_revision." },
+} as const;
+const batchReceipt = {
+  ...receiptIdentity,
+  pre_edit_snapshot: { type: "boolean", description: "Create a Develop snapshot per target before editing. Requires idempotency_key. Receipt options cannot be used with dry_run." },
+} as const;
 
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
@@ -1957,6 +1968,18 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "resume_operation",
+    toolset: "develop",
+    title: "Resume a Develop batch",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.resumeOperation",
+    description: "Resume a keyed preset or copy batch in its original catalog. Checks UUIDs, Develop settings and requested snapshots. Returns targets with state and snapshot IDs. Only untouched targets receive edits. AI recovery never reapplies a preset. Inspect failures in Lightroom before further edits.",
+    inputSchema: {
+      type: "object", additionalProperties: false, properties: receiptIdentity,
+      required: ["idempotency_key", "catalog_id"],
+    },
+  },
+  {
     name: "apply_develop_preset",
     toolset: "develop",
     title: "Apply develop preset",
@@ -1968,6 +1991,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        ...batchReceipt,
         dry_run: {
           type: "boolean",
           default: false,
@@ -1998,6 +2022,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        ...batchReceipt,
         dry_run: {
           type: "boolean",
           default: false,

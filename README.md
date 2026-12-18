@@ -277,6 +277,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `export_develop_settings` | Write the Develop settings of up to 3000 photos, or only the listed `keys`, to one JSON file, keyed by SDK name. Returns counts and missing IDs, not the settings. Refuses an existing file unless `overwrite` is true. |
 | `apply_develop_preset` | Apply an exact preset by UUID or disambiguated name; recomputes AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
+| `resume_operation` | [Resume a keyed preset or copy batch](#resuming-a-preset-or-copy-batch) after interruption or restart. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
 | `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
@@ -395,6 +396,42 @@ unreadable values excluded from the diff. `unknown_effects` lists effects that
 remain unpredicted: SDK-generated values such as `GrainSeed` and preset
 bookkeeping. This preview does not predict the complete result of applying a
 preset.
+
+### Resuming a preset or copy batch
+
+Use the `develop` toolset and matching server and plug-in versions. Set
+`LIGHTROOM_MCP_RECEIPT_SECRET` to 64 random lowercase hex digits in the MCP
+client's server environment. Generate it once per client, keep it private
+and reuse it after restarts. Clients sharing a secret share an identity.
+Keep the secret out of tool arguments.
+
+1. Read `catalog_id` with `include_revision: true`. Save it and a fresh random
+   64-character lowercase hex `idempotency_key` for the batch.
+2. Add both fields to `apply_develop_preset` or `copy_develop_settings`.
+   Set `pre_edit_snapshot: true` to create a named Develop snapshot before
+   each target edit. Omit all three fields for a dry run. A keyed batch
+   requires every target to resolve and excludes the copy source.
+3. After an interruption call `resume_operation` with just `catalog_id` and
+   `idempotency_key`. Repeating the exact original request also continues
+   the batch. Use a fresh `operation_id` for each call if supplying one.
+   Never start over with another key after a timeout.
+
+Keyed writes use per-photo transactions. The catalog retains a receipt
+with request and settings fingerprints, source selectors, target IDs and
+UUIDs, progress and optional snapshot references. Receipts have no automatic
+expiry. Only `untouched` targets get the edit. An `applied` edit proceeds to
+verification or `ai_pending`. AI recovery updates the existing masks, then
+checks their count and digests. A committed AI update awaiting verification
+is checked without repeating it. Inspect `targets` for `verified` or
+`failed`, `failed_step` and any `snapshot_id`. Check `complete` before export.
+
+Recovery stops on changed identity, settings, missing snapshots or ambiguous
+read-back, including a snapshot whose ID was never recorded. Check Develop
+History, AI Edit Status and `list_develop_snapshots` on affected photos.
+Restore a known snapshot only if you intend to undo the edits. After catalog
+restore or Undo, inspect the photos before any retry because receipts are
+part of the catalog. Without a key, the existing chunked writes and
+session-only status lookup below still apply.
 
 ### Recovering a long write
 
