@@ -1,5 +1,6 @@
 import { Ajv, type ValidateFunction } from "ajv";
 import type { PreviewArgs } from "./preview-region.js";
+import type { PhotoStatsArgs } from "./photo-stats.js";
 import {
   deleteMasksValidationSchema,
   developSettingKeysValidationSchema,
@@ -173,6 +174,15 @@ export function validateToolArgs(name: string, args: unknown): string | null {
     if (["create_gradient_mask", "create_brush_mask", "create_range_mask"].includes(name)
       && params.mask_id !== undefined && params.adjustments !== undefined) {
       return `Invalid arguments for ${name}: adjustments cannot be used with mask_id`;
+    }
+    if (name === "get_photo_stats") {
+      const { regions = [] } = args as PhotoStatsArgs;
+      if (new Set(regions.map(region => region.name.trim())).size !== regions.length) {
+        return "Invalid arguments for get_photo_stats: region names must be unique";
+      }
+      if (regions.some(region => region.x + region.width > 1 || region.y + region.height > 1)) {
+        return "Invalid arguments for get_photo_stats: regions must fit within the rendered frame";
+      }
     }
     if (name === "get_photo_preview") {
       const region = (args as PreviewArgs).region;

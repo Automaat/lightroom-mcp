@@ -229,7 +229,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `summarize_develop_settings` | Read-only medians and ranges of numeric Develop settings by camera and ISO (1–400, 401–1600, 1601–6400, 6401+, unknown). Rating ≥4 by default; optional exported filter intersects rating. Reads up to 200 photos; reports matched/scanned/truncated and settings omitted to keep each group under 6,000 characters. Excludes crop, perspective and white balance. |
 | `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails with per-photo errors and partial timeout results; `save_to` writes them into a folder instead. |
-| `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos; errors stay with each photo. |
+| `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
 | `find_duplicate_groups` | Find near-duplicate and burst groups using JPEG dHash and raw capture time (up to 100 photos; defaults 5 s / 10 bits; 25 s partial-result budget) |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
 | `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |
@@ -453,6 +453,39 @@ settings to verify the values. Use a new render to judge their visual effect.
 - If Lightroom times out or has no usable preview, retry later. When a batch
   stops early, retry `remaining_ids`. Saving a cached JPEG with `save_to`
   preserves its unknown freshness.
+
+### Measuring part of a preview
+
+Pass `regions` to `get_photo_stats` to compare a subject with its surroundings.
+Omit it for the original compact whole-frame statistics. This example samples
+the center and the entire image from the same cached JPEG.
+
+```json
+{
+  "photo_ids": [914],
+  "regions": [
+    { "name": "center", "x": 0.25, "y": 0.25, "width": 0.5, "height": 0.5 },
+    { "name": "frame", "x": 0, "y": 0, "width": 1, "height": 1 }
+  ]
+}
+```
+
+Use 1–8 unique names. Coordinates run from 0 to 1 from the top left of
+the rendered image, right and down, after crop and rotation. Each result
+reports the actual sampled rectangle in JPEG pixels (`left`, `top`, `width`,
+`height`), rounded outward. All regions use the same decode.
+
+- `clipping` reports each RGB channel's fraction of values at or below 1
+  and at or above 254. RAW sensor clipping remains unknown.
+- Color assumes 8-bit sRGB and ignores embedded profiles. In CIELAB D65,
+  `lightness` is mean `L*` (0–100), `cast` gives mean `a*` (green to red) and
+  `b*` (blue to yellow), and `colorfulness` is mean chroma `C*ab`. A colorful
+  subject can bias the cast. Use a known neutral patch to judge white balance.
+- Regional `sharpness` is the variance of the four-neighbor luma Laplacian
+  at the JPEG's native scale. Fewer than two interior pixels yield `null`
+  with an `unavailable` reason. Compare regions at the same scale. The
+  top-level score resamples to a 512-pixel long edge. Neither score
+  establishes full-resolution focus.
 
 ### First-pass cull workflow
 
