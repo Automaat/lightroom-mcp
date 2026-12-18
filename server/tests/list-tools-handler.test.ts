@@ -100,6 +100,7 @@ const EXPECTED_TOOL_NAMES = [
   'delete_masks',
   'set_mask_adjustments',
   'get_mask',
+  'set_mask_visibility',
   'invert_mask',
   'create_mask',
   'create_mask_batch',
@@ -127,8 +128,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 94 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(94);
+  it('contains exactly 95 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(95);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -398,6 +399,7 @@ describe('tool required fields', () => {
     ['create_range_mask', ['photo_id', 'type']],
     ['set_mask_adjustments', ['photo_id', 'mask_id', 'adjustments']],
     ['get_mask', ['photo_id', 'mask_id']],
+    ['set_mask_visibility', ['photo_id', 'mask_id', 'hidden']],
     ['invert_mask', ['photo_id', 'mask_id', 'mode']],
     ['create_mask', ['photo_id', 'type']],
     ['create_mask_batch', ['photo_ids', 'type']],
