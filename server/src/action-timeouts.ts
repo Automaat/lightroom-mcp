@@ -7,7 +7,7 @@ const LONG_RUNNING_FLOOR_MS = 300_000;
 // (CatalogWrite.lua). Up to 1000 photos per call, each chunk also queuing XMP
 // sidecar writes when "Automatically write changes into XMP" is on, so give
 // them longer than a read before giving up and asking the plug-in to stop.
-const BULK_WRITE_FLOOR_MS = 120_000;
+export const BULK_WRITE_FLOOR_MS = 120_000;
 
 /** Per-action plug-in response timeouts; others use the request timeout. */
 export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number): Record<string, number> {

@@ -663,7 +663,10 @@ Inspect `results[0].settings` and copy `results[0].revision` into
 }
 ```
 
-- A revision covers the catalog, photo UUID and full Develop settings.
+- A revision covers the catalog, photo UUID, full Develop settings and
+  the plug-in's count of setting writes to the photo in this session.
+  Refresh previews after a plug-in restart. An overlapping checked call
+  reports a conflict until the first call finishes reading back that photo.
   Rapid edits can share an `editCount`. A stale token produces `conflict`
   and skips that photo. An item without a token has no preview precondition.
 - `verify: true`, a revision check or `pre_edit_snapshot: true` enables
@@ -680,7 +683,9 @@ Inspect `results[0].settings` and copy `results[0].revision` into
 - Check `success`, `missing`, `remaining_ids` and each row's `state` before
   extending a batch. `applied` counts committed writes, including
   `unverified` ones. Use [operation status](#recovering-a-long-write) after a timeout.
-  Never blindly retry a partial write.
+  Checked calls allow at least 120 seconds and request cancellation on
+  timeout. Status retains counts and remaining IDs only. Inspect History
+  and list snapshots before deciding how to recover a timed-out edit.
 - No mismatch triggers an automatic undo. To restore individual settings,
   submit the reviewed `before` values with the verified post-write
   `revision` as `expected_revision`. For a full restore, inspect subsequent

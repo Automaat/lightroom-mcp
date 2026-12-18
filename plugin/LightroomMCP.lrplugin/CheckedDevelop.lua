@@ -5,6 +5,14 @@ local CatalogWrite = require 'CatalogWrite'
 local PhotoSummary = require 'PhotoSummary'
 
 local CheckedDevelop = {}
+local inFlight, generations = {}, {}
+
+-- A write can outlive the read-back budget. Invalidate earlier tokens
+-- immediately, even while Lightroom is still serving the old values.
+function CheckedDevelop.wrote(photo)
+    local id = photo.localIdentifier
+    generations[id] = (generations[id] or 0) + 1
+end
 
 function CheckedDevelop.validate(args, items)
     for _, key in ipairs({ "dry_run", "verify", "pre_edit_snapshot" }) do
@@ -78,7 +86,7 @@ local function current(catalogId, photo, row)
     row.uuid = uuid
     local settings = photo:getDevelopSettings()
     if type(settings) ~= "table" then error("Develop settings unavailable", 0) end
-    return settings, BatchReceipt.fingerprint({ catalogId, uuid, settings })
+    return settings, BatchReceipt.fingerprint({ catalogId, uuid, settings, generations[photo.localIdentifier] or 0 })
 end
 
 local function snapshotId(photo, name)
@@ -140,6 +148,7 @@ local function process(catalog, target, row, args, result, stopped, budget)
         if photo:applyDevelopSettings(target.settings, "Set Develop Settings") == false then
             error("Develop write rejected", 0)
         end
+        CheckedDevelop.wrote(photo)
     end) then return false end
     row.applied = true
     result.applied = result.applied + 1
@@ -173,8 +182,16 @@ function CheckedDevelop.run(catalog, targets, missing, args, context)
         local id = target.photo.localIdentifier
         local row = { photo_id = id }
         result.results[i] = row
-        if stopped() then row.state = "cancelled" else
+        if stopped() then
+            row.state = "cancelled"
+        elseif inFlight[id] then
+            row.state = "conflict"
+            row.reason = "Another checked Develop edit is in progress"
+            result.failed = result.failed + 1
+        else
+            inFlight[id] = true
             local ok, success = LrTasks.pcall(process, catalog, target, row, args, result, stopped, budget)
+            inFlight[id] = nil
             if not ok then
                 row.state = row.applied and "unverified" or "failed"
                 row.reason = tostring(success)

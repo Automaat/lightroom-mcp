@@ -1572,6 +1572,7 @@ local function setDevelopSettingsBatch(args, context)
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do
                 target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
+                checked.wrote(target.photo)
             end
         end)
     end
@@ -1607,6 +1608,7 @@ function DevelopHandler.setDevelopSettings(args, context)
 
     catalog:withWriteAccessDo("Set Develop Settings", function()
         photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
+        checked.wrote(photo)
         applied = true
     end)
 

@@ -163,6 +163,48 @@ describe("Checked Develop settings", function()
         assert.equals(1, f.writes)
     end)
 
+    it("refuses overlapping writes and stale no-ops until the saved edit becomes visible", function()
+        local f = fixture()
+        local token = f.run({ dry_run = true, items = { item(1) } }).results[1].revision
+        local nested, unchanged, other
+        f.apply = function(photo, settings)
+            if photo.localIdentifier == 2 then photo:getDevelopSettings().Exposure2012 = settings.Exposure2012 end
+        end
+        f.onSleep = function()
+            if nested then f.settings.Exposure2012 = 1 return end
+            nested = f.run({ photo_id = 1, expected_revision = token, settings = { Exposure2012 = 0.5 } })
+            unchanged = f.run({ photo_id = 1, verify = true, settings = { Exposure2012 = 0 } })
+            other = f.run({ verify = true, items = { item(2) } })
+        end
+        local first = f.run({ items = { item(1, token) } })
+        assert.equals("verified", first.results[1].state)
+        assert.equals("conflict", nested.results[1].state)
+        assert.equals("conflict", unchanged.results[1].state)
+        assert.is_false(unchanged.success)
+        assert.is_true(other.success)
+        assert.equals(2, f.writes)
+        assert.equals("unchanged", f.run(item(1, first.results[1].revision)).results[1].state)
+    end)
+
+    it("invalidates pre-commit revisions even if the SDK still returns the old values after retries", function()
+        for _, verify in ipairs({ true, false }) do
+            local f = fixture()
+            f.apply = function() end
+            local token = f.run({ dry_run = true, items = { item(1) } }).results[1].revision
+            f.run({ items = { item(1) }, verify = verify })
+            assert.equals("conflict", f.run(item(1, token)).results[1].state)
+            assert.equals(1, f.writes)
+        end
+    end)
+
+    it("releases the photo guard after an SDK failure", function()
+        local f = fixture()
+        f.apply = function() error("rejected") end
+        assert.equals("failed", f.run({ verify = true, items = { item(1) } }).results[1].state)
+        f.apply = nil
+        assert.is_true(f.run({ verify = true, items = { item(1) } }).success)
+    end)
+
     it("limits the whole batch to 20 sleeps even with persistent read-back mismatches", function()
         local f = fixture(10)
         local items = {}

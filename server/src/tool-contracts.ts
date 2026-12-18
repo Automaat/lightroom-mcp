@@ -2080,7 +2080,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set SDK keys on one photo or up to 100 distinct items. Preview with dry_run, then pass each photo's revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
+      "Set SDK keys on one photo or up to 100 distinct items. Non-raw WB: IncrementalTemperature/Tint. Curves: ToneCurvePV2012 and Red/Green/Blue channels. Pass each dry_run revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
