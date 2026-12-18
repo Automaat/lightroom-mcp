@@ -247,6 +247,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
 
   const callTool = createCallToolHandler({
     dispatcher,
+    connectionGeneration: () => liveness.connectionGeneration(),
     isReady: () => socketsConnected() && liveness.isUsable(),
     notReadyMessage: () => {
       if (socketsConnected()) return unresponsive.current();

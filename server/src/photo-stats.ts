@@ -82,6 +82,10 @@ export function photoStats(encoded: string, regions?: NamedRegion[]) {
   const image = jpeg.decode(Buffer.from(encoded, "base64"), {
     useTArray: true, formatAsRGBA: false, maxResolutionInMP: 16, maxMemoryUsageInMB: 128,
   });
+  return measurePreview(image, regions);
+}
+
+export function measurePreview(image: jpeg.RawImageData<Uint8Array>, regions?: NamedRegion[], longEdge = LONG_EDGE) {
   const { width, height, data } = image;
   const luma = new Float64Array(width * height);
   const histogram = Array<number>(BINS).fill(0);
@@ -94,7 +98,7 @@ export function photoStats(encoded: string, regions?: NamedRegion[]) {
     if (value >= 254) highlights++;
     sum += value;
   }
-  const scale = LONG_EDGE / Math.max(width, height);
+  const scale = longEdge / Math.max(width, height);
   const targetWidth = Math.max(3, Math.round(width * scale));
   const targetHeight = Math.max(3, Math.round(height * scale));
   const resized = new Float64Array(targetWidth * targetHeight);

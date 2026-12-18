@@ -917,14 +917,17 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.findDuplicateGroups",
     description:
-      "Group near-duplicates and bursts among up to 100 photos by 64-bit dHash of current JPEG previews and raw capture time; every pair in a group must meet both thresholds (inclusive). Groups keep input order and omit singletons and repeated photos. Similarity is approximate and does not rank frames. photos gives raw capture_time in Lightroom seconds (no timezone normalization). Nothing is cached or changed. At 25 s returns partial groups, complete=false and remaining_ids; photos without a preview or capture time are unprocessed with reasons. Retry remaining IDs with the originals to grow groups.",
+      "Every pair meets inclusive JPEG dHash and capture time limits. Default groups in input order. For ranked pages pass continuation, keeping more_pages true until last. Retry remaining_ids after 25s. Review complete groups via get_photo_previews contact_sheet:true. Preserve flags and ratings. Ask before changes.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 100, description: "Between 1 and 100 IDs or paths" },
-        time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Maximum capture gap in seconds (default 5)" },
-        max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Maximum differing dHash bits (default 10)" },
+        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 100 },
+        time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Default 5" },
+        max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Default 10 bits" },
+        rank_keepers: { type: "boolean", description: "Suggest keepers by preview sharpness and clipping. Incomplete groups and ties need review." },
+        more_pages: { type: "boolean" },
+        continuation: { type: "string", minLength: 1, description: "Ranked token, 5 min, 500 inputs, fixed thresholds" },
       },
       required: ["photo_ids"],
     },
