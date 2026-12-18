@@ -1,5 +1,16 @@
 local PhotoSources = {}
 
+-- A nonempty filmstrip can look exactly like a selection. Check the active
+-- photo across the yielding query, outside any catalog access gate.
+function PhotoSources.targets(catalog)
+    local active = catalog:getTargetPhoto()
+    local photos = catalog:getTargetPhotos() or {}
+    if catalog:getTargetPhoto() ~= active then
+        error("The active photo changed while reading the selection. Retry the request.", 0)
+    end
+    return photos, active and "selection" or "filmstrip", active and active.localIdentifier
+end
+
 -- The photos' own folders, a lighter source than All Photographs on a large
 -- catalog. Returns nil when any folder cannot be resolved or is not on a
 -- mounted drive, so callers fall back to All Photographs.

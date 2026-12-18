@@ -542,7 +542,9 @@ describe("HandlerExport.exportPhotoMetadata", function()
     local function setupMetadata(opts)
         opts = opts or {}
         createdDirs = {}
-        local catalog = helper.fakeCatalog({ photos = opts.photos or {}, targetPhotos = opts.targetPhotos })
+        local catalog = helper.fakeCatalog({
+            photos = opts.photos or {}, targetPhotos = opts.targetPhotos, targetPhoto = opts.targetPhoto,
+        })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrLogger = helper.defaultLrLogger(),
@@ -613,6 +615,7 @@ describe("HandlerExport.exportPhotoMetadata", function()
         local out = tempJson()
 
         local r = Handler.exportPhotoMetadata({ photo_ids = { 11, 12 }, destination = out })
+        assert.are.equal("photo_ids", r.scope)
         assert.is_nil(r.message)
 
         assert.is_true(r.success)
@@ -648,13 +651,23 @@ describe("HandlerExport.exportPhotoMetadata", function()
     it("exports the current selection when photo_ids is omitted", function()
         local p1 = photoOne()
         local p2 = helper.fakePhoto({ id = 12, path = "/p/b.jpg", fileName = "b.jpg", keywords = {} })
-        local catalog, Handler = setupMetadata({ photos = { p1, p2 }, targetPhotos = { p2 } })
+        local catalog, Handler = setupMetadata({ photos = { p1, p2 }, targetPhotos = { p2 }, targetPhoto = p2 })
         local out = tempJson()
 
         local r = Handler.exportPhotoMetadata({ destination = out })
 
+        assert.are.equal("selection", r.scope)
         assert.are.equal(1, r.exported)
         assert.are.equal(12, readJson(out).photos[1].id)
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+    end)
+
+    it("reports filmstrip scope when no photo is selected", function()
+        local catalog, Handler = setupMetadata({ photos = { photoOne() } })
+        local out = tempJson()
+        local r = Handler.exportPhotoMetadata({ destination = out })
+        assert.are.equal("filmstrip", r.scope)
+        assert.are.equal(11, readJson(out).photos[1].id)
         assert.is_false(catalog.getQueriedInsideReadAccess())
     end)
 

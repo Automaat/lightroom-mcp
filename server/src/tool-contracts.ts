@@ -707,11 +707,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get selected photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSelection.getSelectedPhotos",
-    description: "List selected photos or the filmstrip if none are selected.",
+    description: "List photos with scope (selection or filmstrip), count and active_photo_id when selected.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: photoPageProperties,
+      properties: {
+        ...photoPageProperties,
+        include_view: { type: "boolean", description: "Add active_sources and supported view_filter fields including search text. Use limit 0 for no rows. Folder paths require include_path." },
+      },
     },
   },
   {
@@ -1774,12 +1777,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotoMetadata",
     description:
-      "Export up to 1000 photos to disk JSON: file/capture time/dimensions/rating/title/caption/GPS/location/keywords/keywordPaths, no develop settings. Omitted photo_ids uses selection, or filmstrip if none. Prefer over per-photo get_photo_metadata. Returns success, exported, destination and missing IDs.",
+      "Write metadata for up to 1000 photos to JSON (includes GPS and keyword paths, excludes Develop). Returns scope (photo_ids, selection or filmstrip), success, exported, destination and missing IDs.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Photo IDs or file paths (default: current selection)"),
+        photo_ids: photoIdArray("Photo IDs or file paths. Omit for the current selection, or the entire filmstrip if nothing is selected."),
         ...jsonFileProperties,
       },
       required: ["destination"],
