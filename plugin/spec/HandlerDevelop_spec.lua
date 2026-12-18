@@ -3064,6 +3064,38 @@ describe("HandlerDevelop.updateAISettings", function()
         assert.is_nil(catalog.getSelectionCall())
     end)
 
+    it("stops at a busy gate and resumes only unattempted IDs", function()
+        local list = {}
+        for i = 1, 3 do list[i] = aiTarget({ id = i, aiUpdate = "ok" }) end
+        local catalog, handler = setup({ photos = list })
+        local write, attempts = catalog.withWriteAccessDo, 0
+        catalog.withWriteAccessDo = function(...)
+            attempts = attempts + 1
+            if attempts > 1 then error("blocked by another write access") end
+            return write(...)
+        end
+        local r = handler.updateAISettings({ photo_ids = { 1, 2, 3 } })
+        assert.equals(2, attempts)
+        assert.is_false(r.complete)
+        assert.matches("Lightroom is busy", r.message)
+        assert.same({ 1 }, r.ai_updated_ids)
+        assert.same({}, r.ai_failed_ids)
+        assert.same({ 2, 3 }, r.pending_ai_ids)
+        assert.is_nil(list[2]:getRawMetadata("__aiUpdateCalls"))
+        assert.is_nil(list[3]:getRawMetadata("__aiUpdateCalls"))
+        catalog.withWriteAccessDo = write
+        assert.is_true(handler.updateAISettings({ photo_ids = r.pending_ai_ids }).success)
+        for _, photo in ipairs(list) do assert.equals(1, photo:getRawMetadata("__aiUpdateCalls")) end
+    end)
+
+    it("never offers a retry for an attempted update that reports the busy error", function()
+        local _, update, photo = fixture()
+        photo.updateAISettings = function() error(require("CatalogWrite").BUSY_MESSAGE, 0) end
+        local r = update({ photo_ids = { 42 } })
+        assert.same({ 42 }, r.ai_failed_ids)
+        assert.same({}, r.pending_ai_ids)
+    end)
+
     it("keeps an ID pending when cancelled waiting for write access", function()
         local catalog, update, photo = fixture()
         local cancelled = false

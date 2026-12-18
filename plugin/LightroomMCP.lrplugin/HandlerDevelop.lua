@@ -1078,11 +1078,15 @@ local function updateOneAI(catalog, photo, dryRun, stopped)
     local count = readAIComponents(catalog, photo).count
     if dryRun then return count end
     local attempted = false
-    CatalogWrite.write(catalog, "Update AI Settings", function()
+    local ok, err = LrTasks.pcall(CatalogWrite.write, catalog, "Update AI Settings", function()
         if stopped() then return end
         attempted = true
         updateAI(photo)
     end)
+    if not ok then
+        if not attempted and err == CatalogWrite.BUSY_MESSAGE then return nil, err end
+        error(err, 0)
+    end
     if not attempted then return nil end
     if not DevelopSession.waitFor(function()
         return verifiedAI(catalog, photo, count)
@@ -1127,11 +1131,12 @@ local function updateAIBatch(catalog, ids, dryRun, context)
             item.status, item.error = "unsupported", AI_UPDATE_UNSUPPORTED_NOTE
             table.insert(result.unsupported_ids, id)
         else
-            local ok, count = LrTasks.pcall(updateOneAI, catalog, photo, dryRun, stopped)
+            local ok, count, reason = LrTasks.pcall(updateOneAI, catalog, photo, dryRun, stopped)
             if not ok then
                 item.status, item.error = "failed", tostring(count)
                 table.insert(result.ai_failed_ids, id)
             elseif count == nil then
+                result.message = reason
                 break
             else
                 item.status, item.ai_components = dryRun and "ready" or "verified", count
@@ -1163,8 +1168,8 @@ function DevelopHandler.updateAISettings(args, context)
         local photo = PhotoLookup.resolveOneForWrite(catalog, id)
         if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
         if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
-        local count = updateOneAI(catalog, photo, dryRun, function() return context and context:isCanceled() end)
-        if count == nil then error("Cancelled. Check AI Edit Status before retrying.") end
+        local count, reason = updateOneAI(catalog, photo, dryRun, function() return context and context:isCanceled() end)
+        if count == nil then error(reason or "Cancelled. Check AI Edit Status before retrying.") end
         return { success = true, photo_id = tostring(id), dry_run = dryRun, ai_components = count }
     end)
 end

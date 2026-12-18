@@ -367,11 +367,16 @@ that every kind of AI edit is current.
   `ai_updated_ids`. Check `missing_ids`, `unsupported_ids` and `ai_failed_ids`
   separately. A finished batch with any of these has `complete: true` and
   `success: false`.
-- On cancellation or after about 240 seconds, the batch finishes checking
-  the current update and leaves unstarted IDs in `pending_ai_ids`. If
-  `complete` is false, resume with just those IDs and the same `dry_run`
-  choice. A disconnected client can lose the response. Inspect AI Edit
-  Status before retrying when the outcome is unknown.
+- If Lightroom refuses write access before an update starts, the batch
+  stops and reports the busy catalog in `message`. The current ID and
+  all later IDs stay in `pending_ai_ids`. On cancellation or after about
+  240 seconds, the batch finishes checking any update already started.
+  If `complete` is false, resume with just `pending_ai_ids` and the same
+  `dry_run` choice.
+- The 240-second limit governs when another update can start. It leaves
+  60 seconds before the default 300-second server timeout. An unusually
+  slow SDK call or a dialog can outlast that margin. If the response is
+  lost, inspect AI Edit Status before retrying.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
