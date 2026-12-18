@@ -1249,10 +1249,14 @@ describe('batch and filter arguments', () => {
   });
 });
 
-it('requires one unambiguous local ID to update AI settings', () => {
+it('requires exactly one explicit, bounded set of local IDs to update AI settings', () => {
   expect(validateToolArgs('update_ai_settings', { photo_id: 42, dry_run: true })).toBeNull();
   expect(validateToolArgs('update_ai_settings', { photo_id: 42 })).toBeNull();
-  for (const bad of [{}, { photo_ids: [42] }, { photo_id: '/photo.raw' }, { photo_id: '42' },
+  expect(validateToolArgs('update_ai_settings', { photo_ids: [42, 42, 2147483647], dry_run: true })).toBeNull();
+  expect(validateToolArgs('update_ai_settings', { photo_ids: Array(100).fill(1) })).toBeNull();
+  for (const bad of [{}, { photo_ids: [] }, { photo_id: 1, photo_ids: [42] }, { photo_ids: Array(101).fill(1) },
+    ...[0, 1.5, 2147483648, '42', '/photo.raw', null].map(id => ({ photo_ids: [42, id] })),
+    { photo_id: '/photo.raw' }, { photo_id: '42' },
     { photo_id: -1 }, { photo_id: 1.5 }, { photo_id: 0 }, { photo_id: 42, dry_run: 'yes' },
     { photo_id: 42, all: true }]) {
     expect(validateToolArgs('update_ai_settings', bad)).not.toBeNull();

@@ -285,7 +285,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
 | `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
 | `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
-| `update_ai_settings` | Recompute AI masks on one photo by catalog id (LrC 13.3+), for example after Denoise so an export does not stop at "AI Updates Recommended". `dry_run` counts AI mask components without writing. |
+| `update_ai_settings` | Update AI edits by `photo_id` or `photo_ids` (1–100 numeric catalog IDs, LrC 13.3+). Wait for Denoise to finish first. `dry_run` checks API support and counts AI mask components without writing. |
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
 | `delete_spot` | Delete one Remove spot by index with `confirm: true` |
@@ -348,13 +348,30 @@ Check the three numeric catalog ID lists before export.
   could not be verified. `ai_update_failed` keeps the original selectors for
   existing clients. Inspect AI Edit Status before retrying an update.
 - `pending_ai_ids` lists changed photos skipped due to cancellation or an
-  unavailable SDK method. Call `update_ai_settings` once per `photo_id`
-  in Lightroom Classic 13.3 or later.
+  unavailable SDK method. Pass up to 100 of these IDs at a time to
+  `update_ai_settings` in Lightroom Classic 13.3 or later.
 
 Retry the original operation only for untouched `remaining_ids`. Reapplying
 a preset stacks masks. For example, with `ai_updated_ids: [4]`,
-`ai_failed_ids: [5]` and `pending_ai_ids: [6]`, leave photo 4 alone,
-inspect photo 5 and call `update_ai_settings` with `{"photo_id":6}`.
+`ai_failed_ids: [5]` and `pending_ai_ids: [6,7]`, leave photo 4 alone,
+inspect photo 5 and call `update_ai_settings` with `{"photo_ids":[6,7]}`.
+
+The AI update batch processes each distinct ID once, in order. It never
+reapplies Develop settings. Each photo gets its own transaction and up to
+15 seconds of mask verification before progress advances. Lightroom dialogs
+can block the update. A saved digest does not prove a fresh computation or
+that every kind of AI edit is current.
+
+- `results` reports each processed ID as `verified` (`ready` on a dry run),
+  `missing`, `unsupported` or `failed`. Only verified writes enter
+  `ai_updated_ids`. Check `missing_ids`, `unsupported_ids` and `ai_failed_ids`
+  separately. A finished batch with any of these has `complete: true` and
+  `success: false`.
+- On cancellation or after about 240 seconds, the batch finishes checking
+  the current update and leaves unstarted IDs in `pending_ai_ids`. If
+  `complete` is false, resume with just those IDs and the same `dry_run`
+  choice. A disconnected client can lose the response. Inspect AI Edit
+  Status before retrying when the outcome is unknown.
 
 Preset previews compare only declared settings whose current values the SDK
 exposes. `preview_scope` states this limit, and `unknown_current_totals` counts
