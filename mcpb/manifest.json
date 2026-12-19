@@ -145,6 +145,14 @@
       "description": "Read local publish status by service and collection."
     },
     {
+      "name": "preview_favorites",
+      "description": "Preview Pic-Time or Pixieset favorites locally."
+    },
+    {
+      "name": "create_favorites_collection",
+      "description": "Create a collection from approved favorites."
+    },
+    {
       "name": "create_smart_collection",
       "description": "Save search filters as a smart collection"
     },

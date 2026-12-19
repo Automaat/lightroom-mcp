@@ -41,6 +41,8 @@ const EXPECTED_TOOL_NAMES = [
   'resolve_photo_ids',
   'list_collections',
   'get_publish_status',
+  'preview_favorites',
+  'create_favorites_collection',
   'create_collection',
   'create_smart_collection',
   'get_smart_collection_rules',
@@ -131,8 +133,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 98 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(98);
+  it('contains exactly 100 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(100);
   });
 
   it('replaces the separate rating and flag tools', () => {

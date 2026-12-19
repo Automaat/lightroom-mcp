@@ -4,8 +4,8 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #599 adds 804 characters to a nonempty listing for the catalog audit.
-// Full listing: 124,924 characters (28,679 read-only).
+// #602 adds 2,245 characters for favorites (1,475 read-only) with delivery.
+// Full listing: 127,056 characters (30,154 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
@@ -63,7 +63,7 @@ describe('tools/list size', () => {
         const enabled = new Set([...toolsets, ...additions]);
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
-        const delivery = enabled.has('delivery') ? 527 : 0;
+        const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
         const analysis = enabled.has('analysis') ? 804 : 0;
         assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis);
       }

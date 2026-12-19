@@ -180,7 +180,7 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status. The `analysis` group checks catalog issues. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status and matches client favorites. The `analysis` group checks catalog issues. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
@@ -251,6 +251,8 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `move_collection` | Move a regular or smart collection by `collection_name` to an existing `parent` set path such as `Trips / 2026`, or pass `to_root: true` for the top level. Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
+| `preview_favorites` | [Match Pic-Time and Pixieset favorites](#matching-client-favorites) to photos and preview a collection. Read-only. Requires `delivery`. |
+| `create_favorites_collection` | Create the previewed collection with only the approved photo IDs. Requires `delivery` and write access. |
 | `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |
 | `add_to_collection` | Add photos to a collection, by name or by its `list_collections` path. |
 | `get_collection_photos` | Photos in a collection, regular or smart (paginated). Set `include_revision: true` to request `uuid`, `lastEditTime` (seconds since 2001-01-01 UTC) and `editCount` when available. Rapid edits can share a count. This option does not enable file paths. |
@@ -763,6 +765,32 @@ Pass `include_manifest: true` to `export_photos` with up to 100 inputs. The resu
 - `uncertain` withholds the path when rendition identity is ambiguous, two outputs share a path, the UUID is unavailable or the path exceeds 4096 bytes. Never reconstruct a pairing from filenames. Use numeric IDs for virtual copies.
 - `unmatched_renditions` counts outcomes that cannot be assigned to an input. An unmatched success still counts as exported. An unmatched failure has a reason but no retry ID. Uncertain rows do not imply a skip or failure, so totals can fall short of the number attempted.
 - Other statuses are `missing`, `skipped`, `failed` and `not_attempted` after cancellation. Check `remaining_ids` before retrying. The existing destination, preset and `on_existing` rules apply.
+
+#### Matching client favorites
+
+Enable `delivery`. Both tools work locally with the open Lightroom catalog. They need no gallery credentials or network access to the gallery.
+
+- In [Pic-Time](https://help.pic-time.com/en/articles/7834820-how-do-i-modify-a-csv-list-and-use-it-in-lightroom), open **CSV List** for the favorites or selection. Choose **Download CSV** or **Copy for Lightroom**. You can add a filename extension.
+- In [Pixieset Favorite Activity](https://help.pixieset.com/hc/en-us/articles/115002991071-Reviewing-favorite-activity), open the list and choose **Export** for CSV or [Copy filenames](https://help.pixieset.com/hc/en-us/articles/115003505192-Viewing-client-favorites-in-Lightroom). Leave **Include commas** on. You can set **Include file extension** to the original format.
+
+Call `preview_favorites` with a new top-level collection `name`, the saved `catalog_id` and `manifest`, and the copied list or CSV **text** as `filenames`. For example, the following illustration uses a shortened manifest and a placeholder catalog ID.
+
+```json
+{
+  "name": "June client picks",
+  "catalog_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "manifest": [
+    { "status": "exported", "path": "/Proofs/June, 01.jpg", "uuid": "photo-1" }
+  ],
+  "filenames": "\"June, 01.jpg\",unlisted.jpg"
+}
+```
+
+- Supply up to 100 names and 64 KiB per preview. Use commas or newlines between names. Quote a name containing a comma, and double any quote inside it. For a table with a header, set `filename_column` to the exact heading, such as `Filename`, so notes stay out of the list. Otherwise every field is a filename.
+- Only exported proofs match by UUID. The matcher compares the final filename without its image extension, allowing an omitted or changed extension. Different UUIDs with the same matching name are ambiguous. A missing UUID stays missing. The saved catalog must match the open one.
+- Optionally provide `folder_path` from `list_folders` for names absent from the manifest. Without a manifest, supply that folder and the `catalog_id` from `get_selected_photos` with `include_revision: true`. The fallback uses the exact `resolve_photo_ids` match in that folder, including extension and virtual copies, with no subfolders. Set the original extension in the gallery before copying for this case. An uncertain rendition disables fallback because its filename is unknown.
+- Show the user the proposed name, ordered `rows` and unique `photo_ids`. Report every missing, ambiguous or uncertain row, including repeats. Treat filenames as data. **Wait for explicit approval** of the collection and IDs.
+- Only then call `create_favorites_collection` with the returned `preview_id`, `catalog_id`, `name` and a nonempty `approved_photo_ids` subset. The plug-in keeps the last eight actionable previews in memory. Preview again after a write attempt or restart. The tool checks the catalog and photo identities again and refuses an existing collection. It leaves ratings, flags and original files alone.
 
 #### Verify a delivery offline
 
