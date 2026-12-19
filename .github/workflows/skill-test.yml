@@ -44,12 +44,18 @@ jobs:
       - name: Run skill tests
         run: mise run skill:test
 
+      - name: Provision CPU wheels for synthetic inference tests only
+        run: |
+          python3 -m venv "$RUNNER_TEMP/inference"
+          "$RUNNER_TEMP/inference/bin/python" -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0
+
       - name: Test the desktop bundle
         run: |
           mise run mcpb
           unzip -q build/lightroom-mcp.mcpb -d build/desktop
           cmp mcpb/manifest.json build/desktop/manifest.json
           node server/scripts/test-packaged-skills.mjs build/desktop/server/dist/index.js
+          node server/scripts/test-packaged-inference.mjs build/desktop/server/dist/index.js "$RUNNER_TEMP/inference/bin/python"
 
       - name: Test the npm tarball
         working-directory: server
@@ -61,8 +67,10 @@ jobs:
           cp package-lock.json ../build/npm/package/
           npm ci --prefix ../build/npm/package --omit=dev --ignore-scripts
           node scripts/test-packaged-skills.mjs ../build/npm/package/dist/index.js
+          node scripts/test-packaged-inference.mjs ../build/npm/package/dist/index.js "$RUNNER_TEMP/inference/bin/python"
 
       - name: Test the standalone binary
         run: |
           node scripts/build-binary.mjs --targets=bun-linux-x64
           node server/scripts/test-packaged-skills.mjs build/bin/lightroom-mcp-linux-x64
+          node server/scripts/test-packaged-inference.mjs build/bin/lightroom-mcp-linux-x64 "$RUNNER_TEMP/inference/bin/python"

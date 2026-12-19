@@ -948,6 +948,7 @@ Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` respo
 ```
 lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
 lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
+lightroom-mcp infer-image --allow-processing MODEL SHA256 JPEG
 lightroom-mcp --help | --version
 ```
 
@@ -972,8 +973,89 @@ Env vars:
 | `LIGHTROOM_MCP_RECEIPT_SECRET` | unset | Private 64-digit lowercase hex value per client for [resumable Develop batches](#resuming-a-preset-or-copy-batch). Keep it across restarts. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`, `apply_metadata_preset`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
+| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference) only. |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
+
+### Optional local image inference
+
+`infer-image` runs one trusted ONNX graph on one approved JPEG and prints a JSON
+tensor. It works without Lightroom. MCP startup and tool calls never launch the
+worker, even with `--toolsets all`. No Python dependencies or models ship with
+the server. There is no installer, model lookup, remote fallback or index in
+this command.
+
+1. Choose a trusted local Python installation. Only if you approve downloading
+   the CPU runtime and its dependencies, create a private environment and run
+   the following commands. For an offline install, use a verified wheelhouse
+   with `pip install --no-index --find-links /path/to/wheels`. If your platform
+   lacks compatible wheels, leave inference disabled. The server still works.
+
+   ```sh
+   python3 -m venv .inference
+   .inference/bin/python -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0
+   export LIGHTROOM_MCP_INFERENCE_PYTHON="$PWD/.inference/bin/python"
+   ```
+
+   On Windows use `py -m venv .inference`, run pip with
+   `.inference\Scripts\python.exe` and set
+   `$env:LIGHTROOM_MCP_INFERENCE_PYTHON = (Resolve-Path .inference\Scripts\python.exe).Path`
+   in PowerShell. The tested versions use ONNX Runtime (MIT), NumPy (BSD-3-Clause
+   plus bundled notices) and Pillow (MIT-CMU). Review their wheel notices and
+   those of transitive dependencies before redistribution.
+2. Obtain a self-contained model separately, with explicit permission for any
+   download. Record its publisher, source URL, revision, license, permitted uses,
+   expected preprocessing and SHA-256 from a trusted source. A matching digest
+   establishes identity only. Use vetted models and a trusted interpreter on a
+   local disk. Avoid network mounts. The child process isolates native failures
+   but has your account's permissions and no hard RAM quota.
+3. Replace the three placeholders below with absolute local paths and the
+   trusted 64-digit hex digest. Approve only the intended image. You can also
+   replace `lightroom-mcp` with the standalone binary, `node /path/to/package/dist/index.js`
+   or `node /path/to/bundle/server/dist/index.js`. Paths can appear in shell history.
+
+   ```sh
+   lightroom-mcp infer-image --allow-processing /path/model.onnx SHA256 /path/frame.jpg
+   ```
+
+The worker checks the exact model bytes (up to 256 MiB) before opening the
+JPEG (up to 8 MiB and 16 million pixels). Use an upright sRGB render.
+It ignores EXIF orientation and ICC profiles, stretches to the model size
+with bilinear interpolation and supplies RGB float32 in [0, 1] with fixed
+shape `[1,3,height,width]` (each edge up to 1024). Supply one input and one
+static float32 output of rank 1–6 with up to 65,536 finite values.
+The response contains `ok`, `sha256`, `shape` and row-major `values`. Keep the
+output private. The worker uses one CPU inference thread, caps each output
+stream at 2 MiB and stops after 30 seconds. Ctrl+C cancels it. Run one
+command at a time to bound total resources.
+
+Exit 2 indicates incorrect usage. Exit 1 returns `ok: false` and an error
+code. Check the environment for `runtime_unavailable`, the file and publisher
+for `model_unavailable` or `integrity_mismatch`, and the graph or JPEG for
+`invalid_model` or `invalid_image`. Never resolve a mismatch by trusting a
+newly calculated digest.
+
+#### Backend choice and offline test
+
+- [ONNX Runtime](https://onnxruntime.ai/docs/api/python/api_summary.html) accepts
+  model bytes directly. Its [thread settings](https://onnxruntime.ai/docs/performance/tune-performance/threading.html)
+  let us limit CPU parallelism. We [disable telemetry](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md#disabling-telemetry)
+  before import and via the runtime API. A disposable process keeps native
+  libraries outside Node and the Bun executable and allows hard cancellation.
+- [Transformers.js](https://huggingface.co/docs/transformers.js/custom_usage)
+  supports local-only loading. Its pipelines also manage processors and model
+  assets, adding configuration for a single already-prepared graph.
+- [OpenCV DNN](https://docs.opencv.org/4.x/d6/d0f/group__dnn.html) reads ONNX
+  buffers and offers image preprocessing. The direct runtime avoids another
+  graph importer and uses the model's declared tensor shapes.
+
+After building from source, run
+`node server/scripts/test-packaged-inference.mjs server/dist/index.js` for the
+missing-dependency and integrity checks (Python standard library only).
+Append the absolute path to the provisioned interpreter to also exercise
+real inference on generated red and blue JPEGs. The repository-authored
+99-byte GlobalAveragePool graph in that script is MIT licensed, has no
+trained weights and uses no downloaded images.
 
 ## Security
 

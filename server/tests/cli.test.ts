@@ -18,6 +18,16 @@ describe('parseCli', () => {
     expect(p('install-plugin').command).toBe('install-plugin');
   });
 
+  it('requires per-image consent separately from the MCP toolsets', () => {
+    const files = ['model', 'hash', 'jpeg'];
+    expect(() => p('infer-image', ...files)).toThrow(/--allow-processing/);
+    expect(() => p('infer-image', '--allow-processing', ...files, 'extra')).toThrow();
+    expect(() => p('stdio', '--toolsets', 'all', '--allow-processing')).toThrow();
+    expect(p('infer-image', '--allow-processing', ...files)).toMatchObject({
+      command: 'infer-image', model: 'model', sha256: 'hash', image: 'jpeg',
+    });
+  });
+
   it('accepts one saved manifest for offline verification', () => {
     expect(p('verify-export', 'Ślub 1.json')).toMatchObject({ command: 'verify-export', manifest: 'Ślub 1.json' });
     expect(() => p('verify-export')).toThrow(/one manifest/);

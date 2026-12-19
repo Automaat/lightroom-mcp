@@ -17,6 +17,7 @@ import { Bridge, type Leader } from "./bridge.js";
 import { brokerPath } from "./broker.js";
 import { parseCli, helpText } from "./cli.js";
 import { verifyExport } from "./verify-export.js";
+import { inferImage } from "./local-inference.js";
 import { VERSION } from "./version.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { ConnectionLossDeadline } from "./connection-loss.js";
@@ -87,6 +88,23 @@ async function main() {
   }
   if (cli.command === "install-plugin") {
     runInstallPlugin();
+    return;
+  }
+  if (cli.command === "infer-image") {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      const report = await inferImage({
+        ...cli, allowProcessing: true, python: process.env.LIGHTROOM_MCP_INFERENCE_PYTHON,
+      }, controller.signal);
+      process.stdout.write(JSON.stringify(report) + "\n");
+      process.exitCode = report.ok ? 0 : 1;
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
     return;
   }
   if (cli.command === "verify-export") {
