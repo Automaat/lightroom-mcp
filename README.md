@@ -229,6 +229,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `summarize_develop_settings` | Read-only medians and ranges of numeric Develop settings by camera and ISO (1–400, 401–1600, 1601–6400, 6401+, unknown). Rating ≥4 by default; optional exported filter intersects rating. Reads up to 200 photos; reports matched/scanned/truncated and settings omitted to keep each group under 6,000 characters. Excludes crop, perspective and white balance. |
 | `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
+| `get_culling_board` | Compare up to 20 cached thumbnails. Optional `suggested_keeper_ids` marks resolved photo IDs from duplicate ranking. MCP Apps hosts can show an interactive board. Other clients get the same numbered JPEG and JSON tile map. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
 | `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
@@ -547,7 +548,7 @@ checks remote changes or reads account settings.
 
 ### Checking a Develop edit
 
-`get_photo_preview`, `get_photo_previews` and `get_photo_stats` use Lightroom's
+`get_photo_preview`, `get_photo_previews`, `get_culling_board` and `get_photo_stats` use Lightroom's
 cached JPEGs by default. Each successful result reports `rendered_by: "cache"`
 and `freshness: "unknown"`. Even after a long wait, a full-sized JPEG or the
 same histogram twice can still reflect an earlier edit. Read back the Develop
@@ -641,7 +642,18 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
 
 1. Collect photo IDs with `search_photos`. Read existing flags and labels with
    `get_photo_metadata`, and private reasons with `get_ai_metadata`.
-2. Call `get_photo_previews` with at most 20 IDs at a time. The default target
+2. For interactive review, call `get_culling_board` with `photo_ids` and optional
+   numeric `suggested_keeper_ids`. Suggestions start unchecked. Select two
+   previews to compare, then keep the checkboxes selected only for photos
+   you want to change. Choose
+   Pick, Reject or Clear flag and approve the displayed change count. The app
+   calls `set_rating_and_flag` once through the host. Read-only mode and hosts
+   without tool calls allow comparison only. The board loads no remote content.
+   In other clients, review the JPEG against `tiles` and ask before flagging.
+   Use each approved tile's `photo_id` and matching `flag_revision` in parallel
+   `photo_ids` and `flag_revisions` arrays. A changed catalog, UUID or flag
+   invalidates the batch. Refresh after a write. Request `remaining_ids` separately.
+3. For individual images, call `get_photo_previews` with at most 20 IDs at a time. The default target
    edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
    8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.
    Inspect errors separately. Retry `remaining_ids` when `complete` is false.
@@ -652,14 +664,14 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
    The server fits each preview inside 256 × 256 pixels without cropping.
    `size` controls the source request. The grid stays under 3.5 MiB and works
    in read-only mode. With write access, `save_to` returns one grid `path`.
-3. Propose rejects with a reason per photo and show the list to the user before
+4. Propose rejects with a reason per photo and show the list to the user before
    writing. Keep uncertain shots for review; do not reject them automatically.
-4. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark
+5. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark
    uncertain photos with `set_color_label` using `label: "yellow"` for
    “needs a look”. Preserve existing labels unless the user approves replacing
    them. Store each decision's reason with `set_ai_metadata` in its `reason`
    field (private plug-in field `aiReason`), never as keywords.
-5. Verify flags and labels with `get_photo_metadata`, and reasons with
+6. Verify flags and labels with `get_photo_metadata`, and reasons with
    `get_ai_metadata`. Undo a reject with `set_rating_and_flag` and `flag: "none"`;
    restore the previous label and reason when undoing the whole decision.
 

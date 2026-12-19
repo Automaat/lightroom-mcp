@@ -385,6 +385,23 @@ describe("HandlerPreview export render", function()
 end)
 
 describe("HandlerPreview batch preview", function()
+    it("binds suggestions and flag revisions to resolved photos on the board only", function()
+        local photo = previewPhoto({ id = "17", localIdentifier = 17, path = "/bird.nef", pickStatus = -1 },
+            function(_, _, _, cb) cb(fakeJpeg()) end)
+        local catalog, Handler = setup({ photo })
+        local args = { photo_ids = { "/bird.nef", 21 }, suggested_keeper_ids = { 17, 21 } }
+        local result = Handler.getCullingBoard(args)
+        local first = result.previews[1]
+        assert.are.equal(17, first.photo_id)
+        assert.is_true(first.suggested_keeper)
+        assert.are.equal(-1, first.pickStatus)
+        assert.are.equal(string.rep("a", 64) .. ":17:uuid-17:-1", first.flag_revision)
+        assert.is_nil(result.previews[2].flag_revision)
+        assert.is_nil(Handler.getPhotoPreviews(args).previews[1].flag_revision)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+    end)
+
     it("renders in order and isolates missing photos", function()
         local one = previewPhoto({ id = "1" }, function(_, _, _, cb) cb(fakeJpeg()) end)
         local three = previewPhoto({ id = "3" }, function(_, _, _, cb) cb(fakeJpeg(400, 300)) end)

@@ -49,6 +49,12 @@ jobs:
       - name: Test
         run: npm run test:coverage -- --ci --reporters=default
 
+      - name: Test culling board in Chrome
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run test:board
+        env:
+          CULLING_BROWSER_CHANNEL: chrome
+
       - name: Live kit tests
         working-directory: .
         run: node --test "tests/e2e/live/unit/*.test.mjs"

@@ -77,6 +77,10 @@
       "description": "Get up to 20 ordered JPEG thumbnails for first-pass culling."
     },
     {
+      "name": "get_culling_board",
+      "description": "Review a numbered contact sheet and compare suggested keepers in MCP Apps."
+    },
+    {
       "name": "find_duplicate_groups",
       "description": "Find read-only duplicate and burst groups using preview similarity and raw capture time"
     },

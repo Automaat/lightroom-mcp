@@ -5,6 +5,7 @@ local LrTasks = import 'LrTasks'
 
 local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
+local PhotoSummary = require 'PhotoSummary'
 local Log = require 'Log'
 
 local PreviewHandler = {}
@@ -78,7 +79,7 @@ end
 -- applied, so raw files work), base64-encoded for the JSON response. The
 -- server turns `image` into an MCP image block.
 -- offerExport: only get_photo_preview takes render, so only its errors name it.
-local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport)
+local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport, board)
     if not args.photo_id then
         error("photo_id is required")
     end
@@ -94,7 +95,7 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
         error('render must be "export"')
     end
 
-    local catalog = LrApplication.activeCatalog()
+    local catalog = board and board.catalog or LrApplication.activeCatalog()
     local lookup = args.render == "export" and PhotoLookup.resolveOneForWrite or PhotoLookup.resolveOne
     local photo = lookup(catalog, args.photo_id)
     if not photo then
@@ -190,8 +191,17 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
     Log.info(string.format("Rendered preview for photo %s (%sx%s, %d bytes)",
         tostring(args.photo_id), tostring(width), tostring(height), #jpeg))
 
+    local revision, status
+    if board then
+        catalog:withReadAccessDo(function()
+            revision, status = PhotoSummary.flagRevision(board.id, photo)
+        end)
+    end
     return {
         photo_id = photo.localIdentifier,
+        flag_revision = revision,
+        pickStatus = status,
+        suggested_keeper = board and board.keepers[photo.localIdentifier],
         -- The cache exposes no edit revision, even for a full-sized JPEG.
         rendered_by = args.render or "cache",
         freshness = args.render == "export" and "at_render" or "unknown",
@@ -211,7 +221,7 @@ function PreviewHandler.getPhotoPreview(args)
     return renderPreview(args, nil, nil, nil, true)
 end
 
-function PreviewHandler.getPhotoPreviews(args)
+local function batchPreviews(args, board)
     if type(args.photo_ids) ~= "table" or #args.photo_ids < 1 or #args.photo_ids > 20 then
         error("photo_ids must contain between 1 and 20 photo IDs")
     end
@@ -224,7 +234,8 @@ function PreviewHandler.getPhotoPreviews(args)
             break
         end
         local ok, result = LrTasks.pcall(function()
-            return renderPreview({ photo_id = id, size = args.size or 256 }, deadline, math.min(MAX_BYTES, budget - bytes), true)
+            return renderPreview({ photo_id = id, size = args.size or 256 }, deadline,
+                math.min(MAX_BYTES, budget - bytes), true, false, board)
         end)
         -- A timed-out in-flight request is retried along with the untouched tail.
         if not ok and LrDate.currentTime() >= deadline then
@@ -240,6 +251,17 @@ function PreviewHandler.getPhotoPreviews(args)
         end
     end
     return { previews = previews, complete = #remaining == 0, remaining_ids = remaining, bytes = bytes }
+end
+
+function PreviewHandler.getPhotoPreviews(args)
+    return batchPreviews(args)
+end
+
+function PreviewHandler.getCullingBoard(args)
+    local catalog = LrApplication.activeCatalog()
+    local keepers = {}
+    for _, id in ipairs(args.suggested_keeper_ids or {}) do keepers[id] = true end
+    return batchPreviews(args, { catalog = catalog, id = PhotoSummary.catalogId(catalog), keepers = keepers })
 end
 
 function PreviewHandler.getPhotoStats(args)

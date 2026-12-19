@@ -256,6 +256,7 @@ local DISPATCH = {
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_previews = HandlerPreview.getPhotoPreviews,
+    get_culling_board = HandlerPreview.getCullingBoard,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     get_photo_stats = HandlerPreview.getPhotoStats,
     set_gps = HandlerMetadata.setGps,
