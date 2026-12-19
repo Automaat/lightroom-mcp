@@ -181,7 +181,13 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
       const resolve = async (uuids: string[], preview?: PreviewRequest) => {
         const reply = preview ? await call("suggest_photo_metadata", preview, { signal })
           : await call("resolve_photo_uuids", { catalog_id: catalog, uuids }, { signal });
-        const { photos } = payload<Page>(reply, catalog);
+        if (preview?.species && reply.isError) {
+          throw new IndexError("Check the open catalog and exact existing species paths, including case.");
+        }
+        const { photos, paths_checked } = payload<Page & { paths_checked?: boolean }>(reply, catalog);
+        if (preview?.species && paths_checked !== true) {
+          throw new IndexError("Update the plug-in to verify species keyword paths.");
+        }
         if (photos.length !== uuids.length || uuids.some((uuid, i) => photos[i].uuid !== uuid)) {
           throw new IndexError("Photo identity mismatch.");
         }

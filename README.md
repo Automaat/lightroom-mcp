@@ -1316,7 +1316,8 @@ and private paths out of these fields. Your MCP host sees the preview.
    and call `suggest_photo_metadata` with
    `{"catalog_id":"…","uuids":["…","…"],"allow_processing":true,"species":["Birds|Mallard","Birds|Gadwall"]}`.
    Omit `species` for aesthetics alone. Use up to eight distinct English leaf
-   names. Missing, stale or incompatible entries appear in `skipped`. Preview
+   names. Preview checks each path, including case, before inference. Missing,
+   stale or incompatible index entries appear in `skipped`. Preview
    never refreshes entries or writes metadata. Cancelling inference stops
    the worker and returns no proposal.
 2. Show the model, UUIDs, proposed changes and confidence margins. Verify the

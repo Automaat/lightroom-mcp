@@ -722,7 +722,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "analysis",
     title: "Preview local photo suggestions",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    luaHandler: "HandlerSearch.resolvePhotoUuids",
+    luaHandler: "HandlerAiMetadata.previewSuggestions",
     description: "With permission, preview CLIP species and aesthetic rank for indexed photos. Show confidence. Aesthetics do not measure focus.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["catalog_id", "allow_processing", "uuids"],

@@ -19,16 +19,34 @@ local function setup()
         end
     end
     helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
+    package.loaded.HandlerSearch = nil
     package.loaded.HandlerAiMetadata = nil
     local handler = require 'HandlerAiMetadata'
     local args = { approve = true, catalog_id = string.rep('a', 64), selections = {
         { uuid = 'uuid-1', id = 1, editCount = 0, lastEditTime = 3.125, keyword = 'Birds|Mallard' },
         { uuid = 'uuid-2', id = 2, editCount = 1, score = 0 },
     } }
-    return function() return handler.applySuggestions(args) end, args, meta, fields, catalog, duck
+    return function() return handler.applySuggestions(args) end, args, meta, fields, catalog, duck, handler
 end
 
 describe('approved photo suggestions', function()
+    it('checks exact paths before preview and again after a rename', function()
+        local apply, args, meta, _, catalog, duck, handler = setup()
+        local request = { catalog_id = args.catalog_id, allow_processing = true, uuids = { 'uuid-1' } }
+        for _, path in ipairs({ 'birds|mallard', 'Birds|Missing', 'Mallard' }) do
+            request.species = { path }
+            assert.has_error(function() handler.previewSuggestions(request) end, 'Missing keyword path')
+        end
+        request.species = { 'Birds|Mallard' }
+        local page = handler.previewSuggestions(request)
+        assert.is_true(page.paths_checked)
+        assert.are.equal('uuid-1', page.photos[1].uuid)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        duck:setAttributes({ keywordName = 'Renamed' })
+        assert.has_error(apply, 'Missing keyword path')
+        assert.is_nil(meta.__addedKeywords)
+    end)
+
     it('adds only the existing child and writes only the selected private score', function()
         local apply, args, meta, fields, catalog, duck = setup()
         fields[1].aiReason = 'prior decision'

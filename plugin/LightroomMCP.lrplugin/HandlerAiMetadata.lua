@@ -2,6 +2,7 @@ local LrApplication = import 'LrApplication'
 local PhotoLookup = require 'PhotoLookup'
 local PhotoSummary = require 'PhotoSummary'
 local KeywordTree = require 'KeywordTree'
+local HandlerSearch = require 'HandlerSearch'
 
 local Handler = {}
 local FIELD_IDS = { 'aiScore', 'aiReason' }
@@ -104,6 +105,18 @@ local function checkedKeyword(catalog, path)
     end
     if KeywordTree.pathOf(parent) ~= path then error('Keyword path changed', 0) end
     return parent
+end
+
+function Handler.previewSuggestions(args)
+    if args.allow_processing ~= true then error('Local processing requires permission', 0) end
+    local page = HandlerSearch.resolvePhotoUuids(args)
+    if args.species then
+        local catalog = LrApplication.activeCatalog()
+        if PhotoSummary.catalogId(catalog) ~= page.catalog_id then error('Catalog changed', 0) end
+        for _, path in ipairs(args.species) do checkedKeyword(catalog, path) end
+        page.paths_checked = true
+    end
+    return page
 end
 
 local function checkRevision(photo, row)

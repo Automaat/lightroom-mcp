@@ -38,7 +38,7 @@ function cosine(a: number[], b: number[]) {
   return a.reduce((sum, x, i) => sum + x * b[i], 0);
 }
 
-async function classifier(paths: string[], embed: (text: string) => Promise<number[]>) {
+function speciesNames(paths: string[]) {
   const leaves = paths.map(path => {
     const parts = path.split("|");
     if (parts.some(p => !p || p.trim() !== p || /\p{Cc}/u.test(p))) {
@@ -50,6 +50,10 @@ async function classifier(paths: string[], embed: (text: string) => Promise<numb
     throw new SuggestionError("Each species needs a distinct leaf name.");
   }
 
+  return leaves;
+}
+
+async function classifier(paths: string[], leaves: string[], embed: (text: string) => Promise<number[]>) {
   const good = await embed("a beautifully composed professional photograph");
   const poor = await embed("a poorly composed amateur snapshot");
   const species: number[][] = [];
@@ -93,14 +97,18 @@ export class PhotoSuggestions {
     resolve: () => Promise<(Identity & { missing?: boolean })[]>,
     current: (photo: Identity) => Promise<number[] | string>, signal: AbortSignal) {
     const model = provenance(raw);
-    const classify = await classifier(request.species ?? [], async text => {
+    const paths = request.species ?? [];
+    const leaves = speciesNames(paths);
+    signal.throwIfAborted();
+    const photos = await resolve();
+    const classify = await classifier(paths, leaves, async text => {
       signal.throwIfAborted();
       return embed(text);
     });
     signal.throwIfAborted();
     const results = [];
     const skipped = [];
-    for (const photo of await resolve()) {
+    for (const photo of photos) {
       signal.throwIfAborted();
       const { id, uuid, lastEditTime, editCount } = photo;
       const vector = photo.missing ? "missing_photo" : await current(photo);

@@ -28,7 +28,8 @@ function fixture() {
       const data = { catalog_id: state.previewCatalog, uuid: row.uuid, photo_id: 'id' in row && row.id };
       return { content: [{ type: 'text', text: JSON.stringify(data) }, { type: 'image', data: row.uuid, mimeType: 'image/jpeg' }] };
     }
-    const page = { catalog_id: state.catalog, photos: rows ?? state.photos, count: 10, has_more: true };
+    const page = { catalog_id: state.catalog, photos: rows ?? state.photos, count: 10, has_more: true,
+      paths_checked: name === 'suggest_photo_metadata' };
     return { content: [{ type: 'text', text: JSON.stringify(page) }] };
   });
   const infer = jest.fn<typeof inferClip>(async (_python, _model, sha256, input) => ({
@@ -122,6 +123,7 @@ it('requires opt-in and provenance, and stops on a missing model or cancellation
     expect((await run(name, { ...preview, ...extra })).isError).toBe(true);
   }
   expect(infer).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
   infer.mockResolvedValueOnce({ ok: false, error: 'model_unavailable' });
   expect((await run(name, preview)).content[0].text).toContain('model_unavailable');
   const controller = new AbortController();
@@ -131,7 +133,19 @@ it('requires opt-in and provenance, and stops on a missing model or cancellation
   });
   expect((await run(name, preview, { signal: controller.signal })).content[0].text).toContain('cancelled');
   expect(infer).toHaveBeenCalledTimes(2);
-  expect(call).not.toHaveBeenCalled();
+  expect(call.mock.calls.map(([action]) => action)).toEqual([name, name]);
+});
+
+it('requires catalog confirmation of exact species paths before running inference', async () => {
+  const { call, run, infer } = await suggestions();
+  infer.mockClear();
+  call.mockResolvedValueOnce({ isError: true, content: [{ type: 'text', text: 'Missing keyword path' }] });
+  const rejected = await run('suggest_photo_metadata', { ...preview, species: ['birds|mallard'] });
+  expect(rejected.isError).toBe(true);
+  expect(rejected.content[0].text).toContain('including case');
+  call.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify({ catalog_id: catalog }) }] });
+  expect((await run('suggest_photo_metadata', preview)).isError).toBe(true);
+  expect(infer).not.toHaveBeenCalled();
 });
 
 it('does not offer neutral scores or issue approvals in read-only mode', async () => {

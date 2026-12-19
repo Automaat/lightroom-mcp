@@ -101,7 +101,8 @@ async function call(action, args) {
     return { result: { applied: args.selections } };
   }
   const rows = args.uuids.map(uuid => photos.find(row => row.uuid === uuid));
-  if (action === 'resolve_photo_uuids' || action === 'suggest_photo_metadata') return { result: { catalog_id, photos: rows } };
+  if (action === 'suggest_photo_metadata') return { result: { catalog_id, photos: rows, paths_checked: true } };
+  if (action === 'resolve_photo_uuids') return { result: { catalog_id, photos: rows } };
   assert.equal(action, 'update_visual_index');
   const [{ id, uuid }] = rows;
   const rgb = [16, 16, 16, 255];
