@@ -134,7 +134,11 @@ export const NOT_CONNECTED_DETAILS =
   "in Plug-in Manager.";
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
-  const findDuplicateGroups = createDuplicateFinder(deps.dispatcher, deps.connectionGeneration);
+  const findDuplicateGroups = createDuplicateFinder(async (id, remaining, options) => {
+    const response = await deps.dispatcher.call("find_duplicate_groups", { photo_ids: [id] }, remaining, options);
+    if (response.error) throw new Error(response.error);
+    return response.result;
+  }, deps.connectionGeneration);
   return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
     const invalid = validateToolArgs(name, args);
     if (invalid) {
@@ -179,7 +183,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           args = { ...previewArgs, size: PREVIEW_SIZES[previewArgs.size] };
         }
       }
-      if (name === "find_duplicate_groups") {
+      if (name === "find_duplicate_groups" && !(args as DuplicateGroupArgs).local_focus) {
         return { content: successContent(await findDuplicateGroups(args as DuplicateGroupArgs, options)) };
       }
       if (name === "get_photo_stats") {

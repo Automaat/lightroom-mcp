@@ -65,6 +65,27 @@ describe("HandlerPreview.getPhotoPreview", function()
         assert.is_false(catalog:getQueriedInsideReadAccess())
     end)
 
+    it("requests a focus preview only for the approved catalog", function()
+        local reads = 0
+        local photo = previewPhoto({ id = 42, dateTimeOriginal = 123 }, function(_, w, _, cb)
+            assert.are.equal(1024, w)
+            reads = reads + 1
+            cb(fakeJpeg(1024, 1536))
+        end)
+        local catalog, Handler = setup({ photo })
+        local focus = { catalog_id = string.rep("a", 64) }
+        local args = { photo_ids = { 42 }, local_focus = focus }
+        assert.has_error(function() Handler.findDuplicateGroups(args) end)
+        focus.allow_processing = true
+        local result = Handler.findDuplicateGroups(args)
+        assert.are.same({ focus.catalog_id, 42, 123, "cache" },
+            { result.catalog_id, result.photo_id, result.capture_time, result.rendered_by })
+        focus.catalog_id = string.rep("b", 64)
+        assert.has_error(function() Handler.findDuplicateGroups(args) end)
+        assert.are.equal(1, reads)
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
     it("reads duplicate capture seconds raw and opens no write gate", function()
         local photo = previewPhoto({ id = "1", path = "/a.nef", dateTimeOriginal = 12345 },
             function(_, _, _, cb) cb("JPEGDATA") end)

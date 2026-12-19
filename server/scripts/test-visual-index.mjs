@@ -37,6 +37,21 @@ function model(input, ...ops) {
 }
 const vision = model(tensor(11, 'x', 1, [1, 3, 224, 224]),
   node('GlobalAveragePool', ['x'], 'rgb'), node('Flatten', ['rgb'], 'y'));
+// Synthetic detector. Mean brightness controls face confidence on a fixed layout.
+function floats(name, values) {
+  const data = Buffer.alloc(values.length * 4);
+  values.forEach((v, i) => data.writeFloatLE(v, 4 * i));
+  return field(5, 8, 1, 8, values.length, 16, 1, field(9, data), field(8, name));
+}
+const focus = bytes(8, 8, field(7,
+  node('GlobalAveragePool', ['x'], 'rgb'), node('Flatten', ['rgb'], 'channels'),
+  node('ReduceMean', ['channels'], 'score', field(5, field(1, 'axes'), 64, 1, int(160), 7)),
+  node('Concat', ['box', 'score', 'rest'], 'rows', attribute('axis', 1)),
+  node('Reshape', ['rows', 'shape'], 'y'), field(2, 'focus'),
+  floats('box', [0.125, 0.125, 0.875, 0.875]),
+  floats('rest', [1, 0.25, 0.25, 0.375, 0.375, 0.95, 2, 0.625, 0.25, 0.75, 0.375, 0.95, 2]),
+  constant('shape', [1, 3, 6]), tensor(11, 'x', 1, [1, 3, 224, 224]), tensor(12, 'y', 1, [1, 3, 6])),
+  field(8, 16, 13));
 const text = model(tensor(11, 'input_ids', 7, [1, 77]),
   node('Gather', ['input_ids', 'index'], 'word', attribute('axis', 1)),
   node('Equal', ['word', 'colors'], 'matches'), node('Cast', ['matches'], 'y', attribute('to', 1)),
@@ -58,6 +73,18 @@ function pin(name, data) {
   return createHash('sha256').update(data).digest('hex');
 }
 async function call(action, args) {
+  if (action === 'find_duplicate_groups') {
+    const [id] = args.photo_ids;
+    assert.deepEqual(args.local_focus, { ...common, mode: 'eyes' });
+    const data = Buffer.alloc(256 * 384 * 4);
+    for (let y = 0; y < 384; y++) {
+      const value = (id === 3 ? 100 : 225) + (y % 2 ? 1 : -1) * (id === 1 ? 5 : 20);
+      data.fill(value, y * 1024, (y + 1) * 1024);
+    }
+    const frame = jpeg.encode({ data, width: 256, height: 384 }, 100).data;
+    return { result: { catalog_id, photo_id: id, capture_time: id, rendered_by: 'cache',
+      image: { data: frame.toString('base64'), mime_type: 'image/jpeg' } } };
+  }
   if (action === 'search_visual_index') {
     assert.deepEqual(args, { rating: 4, limit: 500, offset: undefined, include_revision: true });
     return { result: { catalog_id, photos, count: photos.length, has_more: false } };
@@ -76,12 +103,24 @@ const client = new Client({ name: 'visual-fixtures', version: '1' });
 let server;
 try {
   process.env.LIGHTROOM_MCP_INFERENCE_PYTHON = resolve(process.argv[2]);
+  process.env.LIGHTROOM_MCP_FOCUS = JSON.stringify({ model: join(directory, 'focus.onnx'), sha256: pin('focus.onnx', focus) });
   process.env.LIGHTROOM_MCP_CLIP = JSON.stringify({ directory, vision: pin('vision.onnx', vision),
     text: pin('text.onnx', text), tokenizer: pin('tokenizer.json', tokenizer) });
   server = createMcpServer({ dispatcher: { call }, isReady: () => true },
     { toolsets: ['analysis'], allowedCatalogs: null, readOnly: false });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
+  for (const [ids, keeper] of [[[1, 2], 2], [[1, 3], null]]) {
+    const response = await client.callTool({ name: 'find_duplicate_groups', arguments: {
+      photo_ids: ids, max_hamming_distance: 64, rank_keepers: true, local_focus: { ...common, mode: 'eyes' },
+    } });
+    assert.equal(response.content.length, 1);
+    const { groups, unprocessed } = JSON.parse(response.content[0].text);
+    assert.deepEqual(unprocessed, []);
+    assert.equal(groups[0].suggested_keeper, keeper);
+    if (!keeper) assert.deepEqual(groups[0].review_reasons, ['low_detection_confidence']);
+  }
+  console.log('Offline eye focus ranked the sharper crop and abstained on low confidence.');
   async function run(name, args) {
     const reply = await client.callTool({ name, arguments: { ...common, ...args } });
     assert.ok(!reply.isError, reply.content[0].text);

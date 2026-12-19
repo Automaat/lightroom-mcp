@@ -64,7 +64,9 @@ describe('tools/list size', () => {
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
         const analysis = enabled.has('analysis') ? (readOnly ? 3_349 : 4_261) : 0;
-        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis);
+        // The opt-in local_focus argument extends only the core burst tool.
+        const focus = enabled.has('analysis') && enabled.has('core') ? 673 : 0;
+        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis + focus);
       }
     }
     expect(covered.size).toBe(2 ** TOOLSET_NAMES.length * 2);

@@ -1012,6 +1012,16 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Default 5" },
         max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Default 10 bits" },
         rank_keepers: { type: "boolean", description: "Suggest keepers by preview sharpness and clipping. Incomplete groups and ties need review." },
+        local_focus: {
+          type: "object", additionalProperties: false,
+          description: "With rank_keepers, repeat on each page. Independent offline estimates on cached JPEGs, separate from Lightroom Assisted Culling. Inspect candidate focus regions with get_photo_preview. Never identify people or act on uncertain results.",
+          properties: {
+            catalog_id: receiptIdentity.catalog_id,
+            mode: { type: "string", enum: ["subject", "eyes"] },
+            allow_processing: { type: "boolean", const: true, description: "Require explicit permission to process these photos locally." },
+          },
+          required: ["catalog_id", "mode", "allow_processing"],
+        },
         more_pages: { type: "boolean" },
         continuation: { type: "string", minLength: 1, description: "Ranked token, 5 min, 500 inputs, fixed thresholds" },
       },
