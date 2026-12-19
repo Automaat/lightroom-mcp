@@ -4,8 +4,8 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #597 adds 2,124 characters to Develop for keyed writes and resume.
-// Full listing: 123,941 characters (27,875 read-only).
+// #599 adds 804 characters to a nonempty listing for the catalog audit.
+// Full listing: 124,924 characters (28,679 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
@@ -64,7 +64,8 @@ describe('tools/list size', () => {
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? 527 : 0;
-        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery);
+        const analysis = enabled.has('analysis') ? 804 : 0;
+        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis);
       }
     }
     expect(covered.size).toBe(2 ** TOOLSET_NAMES.length * 2);

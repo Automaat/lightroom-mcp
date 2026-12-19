@@ -13,7 +13,7 @@ local function lightroomHint(photo)
     return available and "online" or "offline"
 end
 
-local function originalState(path)
+function Handler.originalState(path)
     if type(path) ~= "string" or path == "" then return "unknown" end
     local ok, kind = LrTasks.pcall(function() return LrFileUtils.exists(path) end)
     if ok and kind == "file" then return "online" end
@@ -21,7 +21,7 @@ local function originalState(path)
     return "unknown"
 end
 
-local function previewState(photo, format)
+function Handler.previewState(photo, format)
     if format == "VIDEO" then return "unsupported_video" end
     local ok, info = LrTasks.pcall(function() return photo:getRawMetadata("smartPreviewInfo") end)
     if not ok or type(info) ~= "table" then return "unknown" end
@@ -35,9 +35,9 @@ local function previewState(photo, format)
 end
 
 function Handler.availability(photo, raw)
-    local state, info = previewState(photo, raw.fileFormat)
+    local state, info = Handler.previewState(photo, raw.fileFormat)
     return {
-        original = originalState(raw.path),
+        original = Handler.originalState(raw.path),
         lightroomHint = lightroomHint(photo),
         smartPreview = state,
         smartPreviewInfo = info,
@@ -45,7 +45,7 @@ function Handler.availability(photo, raw)
 end
 
 local function process(photo, remove, path)
-    local state = previewState(photo, photo:getRawMetadata("fileFormat"))
+    local state = Handler.previewState(photo, photo:getRawMetadata("fileFormat"))
     if state == "unsupported_video" then return state end
     if remove then
         if state ~= "present" then return state end
@@ -54,7 +54,7 @@ local function process(photo, remove, path)
         return "failed", detail
     end
     if state == "present" then return "existed" end
-    local original = originalState(path)
+    local original = Handler.originalState(path)
     if original ~= "online" then return original end
     -- The catalog bulk API can return early without identifying why it stopped.
     local status = photo:buildSmartPreview()

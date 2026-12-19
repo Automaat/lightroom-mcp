@@ -71,7 +71,7 @@ end
 
 -- The three LrPublishedPhoto getters are synchronous. Isolate failures per
 -- field without starting a Lightroom task for each photo.
-local function describePhoto(member)
+function HandlerPublish.describePhoto(member)
     local row = { status = "unavailable" }
     local gotPhoto, photo = pcall(function() return member:getPhoto() end)
     if gotPhoto then row.photo_id = localId(photo) end
@@ -102,7 +102,7 @@ function HandlerPublish.getPublishStatus(args)
                 return collection:getPublishedPhotos()
             end
         end)
-        return page(args, "photos", members, describePhoto)
+        return page(args, "photos", members, HandlerPublish.describePhoto)
     end
     local services = read("table", function() return catalog:getPublishServices() end)
     if not args.service_id then return page(args, "services", services, describeService) end
