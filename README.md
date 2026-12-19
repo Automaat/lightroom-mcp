@@ -61,15 +61,16 @@ The npm server requires Node.js 20 or later.
 <details>
 <summary><b>Claude Code</b></summary>
 
-Load the Claude plugin from a checkout to get the MCP server and the bundled skill together:
+Load the Claude plugin from a checkout to get the MCP server and the bundled skills together:
 
 ```bash
 git clone https://github.com/Automaat/lightroom-mcp.git
 claude --plugin-dir ./lightroom-mcp
 ```
 
-Use `/plugin` to check that `lightroom` is loaded. The skill is available as
-`/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required: the
+Use `/plugin` to check that `lightroom` is loaded. Use `/lightroom:photo-culling`,
+`/lightroom:catalog-cleanup`, `/lightroom:photo-keywording` or
+`/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required. The
 plugin starts the published npm server with `npx`. That package includes the Lua bundle and
 installs it on first start when no Lightroom MCP plug-in is already installed.
 Restart Lightroom and click **Start Server** in Plug-in Manager.
@@ -171,6 +172,24 @@ If you'd rather drop the plugin in by hand:
 </details>
 
 ---
+
+## Bundled workflows
+
+Choose a prompt in your MCP client. The npm server, desktop bundle and standalone
+binary expose the same prompts through `prompts/list` and `prompts/get`.
+
+- `photo-culling` compares a selection and proposes picks or rejects.
+- `catalog-cleanup` reports issues and can stage a new review collection. A
+  whole-catalog audit requires the `analysis` toolset and explicit permission.
+- `photo-keywording` proposes existing keyword paths for specific photos.
+- `raw-photo-lightroom-preset` includes the full RAW editing and preset workflow.
+
+The three Library prompts load the [write checklist](skills/references/library-writes.md)
+only when needed, through the MCP resource `lightroom://skills/library-writes`.
+If the client cannot read it, stop at a proposal. When using the skills directly
+from a checkout, keep `skills/references/` beside the skill directories.
+The prompts work without a running plug-in. Reading or changing photos needs
+a connection to Lightroom Classic.
 
 ## Something not working?
 

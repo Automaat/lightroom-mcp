@@ -8,7 +8,7 @@ import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-hand
 import { VERSION } from "./version.js";
 import { registerApps } from "./mcp-apps.js";
 import { BatchReviews } from "./batch-review.js";
-import { getSkillPrompt, SKILL_PROMPT } from "./skill-prompt.js";
+import { getSkillPrompt, SKILL_PROMPTS } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
 import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
@@ -44,7 +44,7 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
 
   const supportsApps = registerApps(server, tools.tools);
   const batches = new BatchReviews();
-  server.setRequestHandler("prompts/list", async () => ({ prompts: [SKILL_PROMPT] }));
+  server.setRequestHandler("prompts/list", async () => ({ prompts: SKILL_PROMPTS }));
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
