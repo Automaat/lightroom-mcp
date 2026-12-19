@@ -66,7 +66,12 @@ const IMAGE = String.raw`
     shape = shape_of(target, 65536)
 
     error = "invalid_image"
-    with Image.open(io.BytesIO(read_local(image, 8 << 20)), formats=["JPEG"]) as photo:
+    if extra:
+        import base64
+        raw = base64.b64decode(image, validate=True)
+    else:
+        raw = read_local(image, 8 << 20)
+    with Image.open(io.BytesIO(raw), formats=["JPEG"]) as photo:
         if photo.width * photo.height > 16000000:
             raise ValueError()
         rgb = photo.convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
@@ -179,6 +184,10 @@ export async function inferImage(request: Request, signal: AbortSignal): Promise
 
   const digest = sha256.toLowerCase();
   return run(python, IMAGE, [model, digest, image], signal);
+}
+
+export function inferFocus(python: string, model: string, digest: string, jpeg: string, signal: AbortSignal) {
+  return run(python, IMAGE, [model, digest, jpeg, "preview"], signal);
 }
 
 export function inferClip(python: string, model: string, digest: string,

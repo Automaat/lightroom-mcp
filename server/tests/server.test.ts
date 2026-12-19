@@ -429,11 +429,22 @@ describe('createMcpServer', () => {
       expect(first.tools.map((tool) => tool.name)).toEqual(contracts.map((tool) => tool.name));
       first.tools.forEach((tool, index) => {
         expect(tool.description).toBe(contracts[index].description);
-        expect(tool.inputSchema).toEqual(publishedInputSchema(contracts[index].inputSchema));
+        const schema = structuredClone(publishedInputSchema(contracts[index].inputSchema));
+        if (tool.name === 'find_duplicate_groups' && toolsets !== 'all') delete schema.properties?.local_focus;
+        expect(tool.inputSchema).toEqual(schema);
       });
       expect(TOOL_CONTRACTS).toEqual(privateContracts);
       expect(JSON.stringify(await pair.client.listTools())).toBe(JSON.stringify(first));
       expect(pair.client.getServerCapabilities()?.tools).not.toHaveProperty('listChanged');
+    });
+
+    it('requires analysis for local burst focus even on direct calls', async () => {
+      pair = await connect({});
+      const result = await pair.client.callTool({ name: 'find_duplicate_groups', arguments: {
+        photo_ids: [1, 2], rank_keepers: true, local_focus: { mode: 'eyes', catalog_id: 'a'.repeat(64), allow_processing: true },
+      } });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('analysis') }]);
     });
 
     it.each([

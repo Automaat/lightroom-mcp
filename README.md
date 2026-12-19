@@ -665,6 +665,64 @@ The first page sets both thresholds for the whole read.
   Suggestions never change flags or ratings. Preserve existing decisions
   and ask for approval before any changes.
 
+#### Optional eye and subject focus
+
+For a burst where background detail dominates, ask permission to analyze
+the selected photos locally. Enable the `analysis` toolset.
+Set up [local inference](#optional-local-image-inference)
+and a trusted, licensed detector as described below. Restart the server and
+use the matching plug-in. Obtain `catalog_id` with `include_revision: true`.
+For example, call `find_duplicate_groups` with the following arguments.
+
+```json
+{
+  "photo_ids": [21, 22],
+  "rank_keepers": true,
+  "local_focus": {
+    "mode": "eyes",
+    "catalog_id": "<64 lowercase hex digits>",
+    "allow_processing": true
+  }
+}
+```
+
+- Repeat the same `local_focus` object on every page. The requesting client
+  holds the token for five minutes, even across a bridge election. Restart
+  the read after edits. Each approved frame uses one cached 1024-pixel
+  request for grouping and analysis. The actual size can differ.
+- Use `subject` to rank a single subject by native JPEG luma Laplacian
+  variance. Use `eyes` for one face with two distinct eyes. Open pairs
+  outrank closed pairs. The weaker eye sets the pair's focus score.
+  Inspect each candidate's `focus.regions[].region` with `get_photo_preview`
+  using the same photo ID. Coordinates follow the displayed JPEG after
+  crop and rotation, with the origin at top left.
+- Detector confidence measures support for a box and class. It is
+  model-specific. Below 0.8, or with missing, multiple or ambiguous targets,
+  the whole group gets no suggestion. Each face or subject needs at least
+  96 × 96 pixels, each eye 24 × 12 and every scored crop variance ≥1.
+  Mixed eye states, all eyes closed across a burst, incomplete reads,
+  differing sizes, greater clipping and focus leads ≤10% between eligible
+  frames also require manual review. There is no whole-frame fallback.
+- These independent estimates have medium confidence at best. Lightroom
+  Assisted Culling is separate. Noise, stale previews and false detections
+  can mislead. Verify at full size and ask before any catalog changes.
+  No identity matching, embeddings, index, image uploads or file writes
+  are involved. The MCP host receives the measurements and regions.
+
+Set `LIGHTROOM_MCP_FOCUS` to a JSON string such as
+`{"model":"/models/detector.onnx","sha256":"<trusted lowercase SHA-256>"}`.
+Use the same fixed RGB input and bilinear stretch as `infer-image`. Supply a
+graph with postprocessing and duplicate suppression included, one float32
+output `[1,N,6]` (1–64 rows), and normalized rows
+`[left, top, right, bottom, confidence, class]`. Coordinates and confidence
+range from 0 to 1. Zero confidence pads unused rows. Classes are 0 subject,
+1 face, 2 open eye and 3 closed eye. Subject-only models need only class 0.
+For eyes the graph must return both face and eye boxes. Do not use a raw
+detector head, an identity model or a model with a different class map.
+No weights ship with the server. The synthetic graph in
+`server/scripts/test-visual-index.mjs` exercises the format and confidence
+cutoff without trained weights or real photographs.
+
 ### First-pass cull workflow
 
 Use vision as a first-pass reject filter for clear blur, closed eyes, missed
@@ -977,6 +1035,7 @@ Env vars:
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 | `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). |
 | `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). |
+| `LIGHTROOM_MCP_FOCUS` | unset | Local ONNX detector and pin for [burst focus](#optional-eye-and-subject-focus). |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
 
@@ -984,7 +1043,7 @@ If you change ports on the server side, change them in **Plug-in Manager → Lig
 
 `infer-image` runs one trusted ONNX graph on one approved JPEG and prints a JSON
 tensor. It works without Lightroom. MCP startup never launches the worker.
-Only explicitly enabled visual search tools can invoke it from MCP.
+MCP can invoke it for explicitly approved visual search and burst focus.
 No Python dependencies or models ship with
 the server. There is no installer, model lookup, remote fallback or index in
 this command.

@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import jpeg from "jpeg-js";
-import type { CallOptions, Dispatcher } from "./dispatcher.js";
+import type { CallOptions } from "./dispatcher.js";
+import type { ToolCaller } from "./broker.js";
+import { detector, measureFocus, rankFocus, type Focus, type FocusRequest } from "./burst-focus.js";
+import type { inferFocus } from "./local-inference.js";
+import { validateToolArgs } from "./validate-args.js";
 import { measurePreview } from "./photo-stats.js";
 
 type PhotoId = string | number;
@@ -9,6 +13,7 @@ export interface DuplicateGroupArgs {
   time_window_seconds?: number;
   max_hamming_distance?: number;
   rank_keepers?: boolean;
+  local_focus?: FocusRequest;
   more_pages?: boolean;
   continuation?: string;
 }
@@ -17,7 +22,7 @@ interface Sample {
   photo_id: PhotoId;
   capture_time: number;
   hash: boolean[];
-  metrics?: { sharpness: number; clipped_fraction: number; width: number; height: number };
+  metrics?: { sharpness: number; clipped_fraction: number; width: number; height: number; focus?: Focus };
 }
 type Entry = Sample | { photo_id: PhotoId; reason: string } | { pending: PhotoId };
 interface Snapshot {
@@ -25,6 +30,7 @@ interface Snapshot {
   window: number;
   distance: number;
   generation: number;
+  focusKey?: string;
   expires: number;
 }
 
@@ -51,7 +57,13 @@ function hashPreview({ width, height, data }: jpeg.RawImageData<Uint8Array>): bo
   });
 }
 
-function samplePreview(response: unknown, id: PhotoId, rank: boolean): Sample {
+interface Analysis {
+  mode: FocusRequest["mode"];
+  model: ReturnType<typeof detector>;
+  signal: AbortSignal;
+}
+
+async function samplePreview(response: unknown, id: PhotoId, rank: boolean, analysis?: Analysis) {
   const result = response as { photo_id?: PhotoId; capture_time?: unknown; image?: { data?: unknown; mime_type?: unknown } } | undefined;
   if (typeof result?.capture_time !== "number" || !Number.isFinite(result.capture_time)) {
     throw new Error("No raw capture time");
@@ -65,8 +77,11 @@ function samplePreview(response: unknown, id: PhotoId, rank: boolean): Sample {
   const sample: Sample = { photo_id: result.photo_id ?? id, capture_time: result.capture_time, hash: hashPreview(image) };
   if (rank) {
     // Match the duplicate preview request instead of enlarging tiny thumbnails to 512 px.
-    const { sharpness, shadow_fraction, highlight_fraction, width, height } = measurePreview(image, undefined, 64);
-    sample.metrics = { sharpness, clipped_fraction: Math.round((shadow_fraction + highlight_fraction) * 1e6) / 1e6, width, height };
+    const measured = analysis && measureFocus(image, analysis.mode,
+      await analysis.model.run(result.image.data.replace(/\s/g, ""), analysis.signal));
+    const { sharpness, shadow_fraction, highlight_fraction, width, height } = measured?.stats ?? measurePreview(image, undefined, 64);
+    sample.metrics = { sharpness, clipped_fraction: Math.round((shadow_fraction + highlight_fraction) * 1e6) / 1e6,
+      width, height, ...(measured && { focus: measured.focus }) };
   }
   return sample;
 }
@@ -91,19 +106,23 @@ function groupSamples(samples: Sample[], window: number, distance: number) {
 
 function rankGroup(group: Sample[], complete: boolean) {
   const candidates = group.map(({ photo_id, metrics }) => ({ photo_id, ...metrics! }));
-  // Stable sort leaves exact ties in capture time and ID order.
-  candidates.sort((a, b) => b.sharpness - a.sharpness || a.clipped_fraction - b.clipped_fraction);
-  const [best, next] = candidates;
-  const reasons = [];
+  const reasons: string[] = [];
   if (!complete) reasons.push("incomplete");
-  if (best.sharpness === next.sharpness && best.clipped_fraction === next.clipped_fraction) reasons.push("tie");
-  else if (best.sharpness <= next.sharpness * 1.1) reasons.push("small_sharpness_gap");
-  if (candidates.some(c => c.clipped_fraction < best.clipped_fraction)) reasons.push("more_clipping");
-  if (candidates.some(c => c.width !== best.width || c.height !== best.height)) reasons.push("different_preview_sizes");
+  if (candidates.some(c => c.width !== candidates[0].width || c.height !== candidates[0].height)) reasons.push("different_preview_sizes");
+  const local = !!candidates[0].focus;
+  if (local) rankFocus(candidates, reasons);
+  else {
+    // Stable sort leaves exact ties in capture time and ID order.
+    candidates.sort((a, b) => b.sharpness - a.sharpness || a.clipped_fraction - b.clipped_fraction);
+    const [best, next] = candidates;
+    if (best.sharpness === next.sharpness && best.clipped_fraction === next.clipped_fraction) reasons.push("tie");
+    else if (best.sharpness <= next.sharpness * 1.1) reasons.push("small_sharpness_gap");
+    if (candidates.some(c => c.clipped_fraction < best.clipped_fraction)) reasons.push("more_clipping");
+  }
   const photo_ids = candidates.map(c => c.photo_id);
   return {
     photo_ids, candidates, complete,
-    suggested_keeper: complete && !reasons.includes("tie") ? best.photo_id : null,
+    suggested_keeper: complete && (local ? reasons.length === 0 : !reasons.includes("tie")) ? photo_ids[0] : null,
     confidence: reasons.length ? "low" : "medium",
     needs_review: reasons.length > 0, review_reasons: reasons,
     contact_sheets: Array.from({ length: Math.ceil(photo_ids.length / 20) }, (_, i) =>
@@ -111,9 +130,11 @@ function rankGroup(group: Sample[], complete: boolean) {
   };
 }
 
-export function createDuplicateFinder(dispatcher: Pick<Dispatcher, "call">, connectionGeneration = () => 0) {
+type ReadPreview = (id: PhotoId, remaining: number, options?: CallOptions, focus?: FocusRequest) => Promise<unknown>;
+
+export function createDuplicateFinder(read: ReadPreview, connectionGeneration = () => 0) {
   const snapshots = new Map<string, Snapshot>();
-  return async (args: DuplicateGroupArgs, options?: CallOptions) => {
+  return async (args: DuplicateGroupArgs, options?: CallOptions, model?: ReturnType<typeof detector>) => {
     const generation = connectionGeneration();
     const now = performance.now();
     const deadline = now + 25_000;
@@ -125,6 +146,13 @@ export function createDuplicateFinder(dispatcher: Pick<Dispatcher, "call">, conn
       throw new Error("Unknown or expired continuation. Restart the ranked read.");
     }
     const rank = args.rank_keepers ?? !!previous;
+    const focus = args.local_focus;
+    const focusKey = focus && [focus.catalog_id, focus.mode, model?.sha256].join(":");
+    if (focus && (!rank || !model)) throw new Error("Local focus requires rank_keepers and a configured model.");
+    if (previous && previous.focusKey !== focusKey) throw new Error("Cannot change focus settings during a ranked read.");
+    const timeout = focus && AbortSignal.timeout(25_000);
+    const signal = timeout && options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const analysis = focus && model && signal && { mode: focus.mode, model, signal };
     if (!rank && (previous || args.more_pages)) throw new Error("Paging requires rank_keepers");
     const window = args.time_window_seconds ?? previous?.window ?? 5;
     const distance = args.max_hamming_distance ?? previous?.distance ?? 10;
@@ -152,12 +180,14 @@ export function createDuplicateFinder(dispatcher: Pick<Dispatcher, "call">, conn
       const remaining = deadline - performance.now();
       if (remaining <= 0) break;
       try {
-        const response = await dispatcher.call("find_duplicate_groups", { photo_ids: [id] }, remaining, options);
-        if (performance.now() >= deadline) break;
-        if (response.error) throw new Error(response.error);
-        entries.set(key, samplePreview(response.result, id, rank));
+        const response = await read(id, remaining, focus ? { ...options, signal } : options, focus);
+        if (timeout?.aborted || performance.now() >= deadline) break;
+        checkRead();
+        const sample = await samplePreview(response, id, rank, analysis);
+        if (timeout?.aborted || performance.now() >= deadline) break;
+        entries.set(key, sample);
       } catch (error) {
-        if (performance.now() >= deadline) break;
+        if (timeout?.aborted || performance.now() >= deadline) break;
         const reason = error instanceof Error ? error.message : String(error);
         entries.set(key, { photo_id: id, reason: rank ? reason.slice(0, 512) : reason });
       }
@@ -180,15 +210,48 @@ export function createDuplicateFinder(dispatcher: Pick<Dispatcher, "call">, conn
     if (rank && !complete) {
       if (snapshots.size >= 16) snapshots.delete(snapshots.keys().next().value!);
       continuation = randomUUID();
-      snapshots.set(continuation, { entries, window, distance, generation, expires: performance.now() + 300_000 });
+      snapshots.set(continuation, { entries, window, distance, generation, focusKey, expires: performance.now() + 300_000 });
     }
     return {
       groups: groups.filter(group => group.length >= 2).map(group => rank
         ? rankGroup(group, complete) : { photo_ids: group.map(sample => sample.photo_id) }),
       photos: groups.flat().map(({ photo_id, capture_time }) => ({ photo_id, capture_time })),
       unprocessed, complete, remaining_ids, continuation,
-      ...(rank && { approval_required: true, ranking_basis: "Cached JPEG sharpness descending, then clipped luma fraction ascending. Review with get_photo_previews before requesting approval." }),
+      ...(rank && { approval_required: true, ranking_basis: focus
+        ? "Independent cached JPEG estimates, separate from Lightroom Assisted Culling. Detector confidence >=0.8, one target, native crop Laplacian variance (weaker eye for open pairs). Medium at best. Review normalized displayed regions with get_photo_preview before approval."
+        : "Cached JPEG sharpness descending, then clipped luma fraction ascending. Review with get_photo_previews before requesting approval." }),
       time_window_seconds: window, max_hamming_distance: distance,
     };
+  };
+}
+
+// Keep inference and its continuation tokens with the consenting stdio client, even on followers.
+export function focusFinder(call: ToolCaller, env = process.env, infer?: typeof inferFocus): ToolCaller {
+  const find = createDuplicateFinder(async (id, _remaining, options, local_focus) => {
+    const reply = await call("find_duplicate_groups", { photo_ids: [id], rank_keepers: true, local_focus }, options);
+    const image = reply.content[1];
+    if (reply.isError || image?.type !== "image" || image.mimeType !== "image/jpeg" || image.data.length > 5 * 1024 * 1024) {
+      throw new Error("No focus preview. Check the catalog and update the bridge and plug-in.");
+    }
+    const metadata = JSON.parse(reply.content[0].text) as { catalog_id?: string; photo_id?: number; rendered_by?: string };
+    if (!local_focus || metadata.catalog_id !== local_focus.catalog_id || metadata.rendered_by !== "cache" ||
+        !Number.isSafeInteger(metadata.photo_id) || (/^\d+$/.test(String(id)) && Number(id) !== metadata.photo_id)) {
+      throw new Error("Focus preview catalog or photo mismatch.");
+    }
+    return { ...metadata, image: { data: image.data, mime_type: image.mimeType } };
+  });
+  let busy = false;
+  return async (name, args, options) => {
+    const invalid = validateToolArgs(name, args);
+    if (invalid || busy) return { isError: true, content: [{ type: "text", text: invalid ?? "Focus detector busy." }] };
+    busy = true;
+    try {
+      const result = await find(args as DuplicateGroupArgs, options, detector(env, infer));
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+    } finally {
+      busy = false;
+    }
   };
 }

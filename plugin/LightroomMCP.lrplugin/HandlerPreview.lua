@@ -294,6 +294,10 @@ function PreviewHandler.findDuplicateGroups(args)
         error("The server requests one duplicate-group preview at a time")
     end
     local catalog = LrApplication.activeCatalog()
+    local focus = args.local_focus
+    if focus and (focus.allow_processing ~= true or focus.catalog_id ~= PhotoSummary.catalogId(catalog)) then
+        error("Local focus requires approval for the open catalog", 0)
+    end
     local photo = PhotoLookup.resolveOne(catalog, args.photo_ids[1])
     if not photo then error("Photo not found: " .. tostring(args.photo_ids[1])) end
     local captureTime
@@ -301,7 +305,9 @@ function PreviewHandler.findDuplicateGroups(args)
         captureTime = photo:getRawMetadata("dateTimeOriginal")
     end)
     if type(captureTime) ~= "number" then error("No raw capture time") end
-    local result = renderPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = focus and 1024 or MIN_SIZE },
+        nil, nil, nil, false, nil, { catalog = catalog, photo = photo })
+    if focus then result.catalog_id = focus.catalog_id end
     result.capture_time = captureTime
     return result
 end
