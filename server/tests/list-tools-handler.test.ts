@@ -14,6 +14,8 @@ import {
 } from '../src/tool-contracts.js';
 
 const EXPECTED_TOOL_NAMES = [
+  'suggest_photo_metadata',
+  'apply_photo_suggestions',
   'suggest_corrections',
   'update_visual_index',
   'search_immich',
@@ -140,8 +142,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 107 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(107);
+  it('contains exactly 109 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(109);
   });
 
   it('replaces the separate rating and flag tools', () => {

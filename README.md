@@ -281,6 +281,8 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
 | `update_visual_index` | Refresh or delete local embeddings for up to 16 approved UUIDs. Requires [local visual search](#local-visual-search) and write access. |
 | `search_visual_index` | Rank a filtered page by text or a reference photo and report indexing coverage. Requires [local visual search](#local-visual-search). |
+| `suggest_photo_metadata` | [Preview species keywords and aesthetic rankings](#local-photo-suggestions) for up to 16 indexed photos. Requires `analysis`. |
+| `apply_photo_suggestions` | Apply an approved subset of one preview to existing keyword paths or empty private AI fields. Requires `analysis` and write access. |
 | `search_immich` | Send an approved text query to [your Immich server](#optional-immich-search) and match original paths locally. |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `preview_favorites` | [Match Pic-Time and Pixieset favorites](#matching-client-favorites) to photos and preview a collection. Read-only. Requires `delivery`. |
@@ -1102,7 +1104,7 @@ If you change ports on the server side, change them in **Plug-in Manager → Lig
 
 `infer-image` runs one trusted ONNX graph on one approved JPEG and prints a JSON
 tensor. It works without Lightroom. MCP startup never launches the worker.
-MCP can invoke it for explicitly approved visual search and burst focus.
+MCP can invoke it for explicitly approved visual search, photo suggestions and burst focus.
 No Python dependencies or models ship with
 the server. There is no installer, model lookup, remote fallback or index in
 this command.
@@ -1290,6 +1292,61 @@ After building, run `node server/scripts/test-visual-index.mjs /absolute/path/to
 for a fully offline test. The repository-authored tiny ONNX graphs and six
 generated JPEGs test labeled color retrieval through both query paths.
 Evaluate scene relevance separately with your chosen model.
+
+### Local photo suggestions
+
+Use the matching plug-in and [local visual search](#local-visual-search).
+Choose a projected CLIP pair trained on image and English caption pairs.
+Confirm the checkpoint, conversion and tokenizer licenses permit your use.
+No weights ship with this project. The project MIT license covers the
+synthetic fixture graphs and scoring code, and grants no rights to external
+weights. Add these fields to the existing `LIGHTROOM_MCP_CLIP` JSON and restart.
+
+```json
+{"publisher":"MODEL_AUTHOR","source":"MODEL_CARD_URL","revision":"EXACT_RELEASE_OR_COMMIT","license":"LICENSE_ID_OR_TERMS_URL"}
+```
+
+Replace the placeholders with verified values. The server reports your
+declaration and the model version derived from all three SHA-256 pins.
+It never fetches the source URL or checks license terms. Keep credentials
+and private paths out of these fields. Your MCP host sees the preview.
+
+1. With permission, index the intended UUIDs. Check existing keyword paths
+   with `list_keywords`. Ask for permission to process these photos locally
+   and call `suggest_photo_metadata` with
+   `{"catalog_id":"…","uuids":["…","…"],"allow_processing":true,"species":["Birds|Mallard","Birds|Gadwall"]}`.
+   Omit `species` for aesthetics alone. Use up to eight distinct English leaf
+   names. Preview checks each path, including case, before inference. Missing,
+   stale or incompatible index entries appear in `skipped`. Preview
+   never refreshes entries or writes metadata. Cancelling inference stops
+   the worker and returns no proposal.
+2. Show the model, UUIDs, proposed changes and confidence margins. Verify the
+   subject visually. A center crop can omit wildlife, and an unlisted species
+   can resemble a candidate. These margins are **uncalibrated cosine differences**.
+   The keyword needs similarity ≥0.20 and a lead ≥0.02 over the nearest other
+   species or background prompt (landscape, object, other animal). Otherwise
+   the tool marks it uncertain or out of scope and omits the keyword.
+3. The aesthetic ranking compares a beautifully composed professional
+   photograph with a poorly composed amateur snapshot. It measures subjective
+   prompt preference, independent of [burst focus](#optional-eye-and-subject-focus). Higher
+   contrast ranks first, with ties broken by local ID. Absolute contrast
+   below 0.005 leaves the score unset. Otherwise the private score is
+   `round(50 + 500 × contrast)`, clamped to 0–100. The thresholds are
+   heuristics. The offline test uses synthetic colors and prompts only.
+4. Stop unless the user explicitly approves the exact photos and fields.
+   For `apply_photo_suggestions`, copy just the approved `change` objects
+   into `selections`, omitting any unapproved `keyword` or `score`. For example,
+   a keyword-only approval looks like
+   `{"catalog_id":"…","proposal_id":"…","approve":true,"selections":[{"id":42,"uuid":"…","editCount":3,"keyword":"Birds|Mallard"}]}`.
+   Echo both revision fields when present. The same client can use each
+   proposal once. It keeps the last eight pending proposals in memory and
+   offers none in read-only mode.
+
+The plug-in checks the catalog, identities, revisions and exact paths before
+writing. It refuses a score if a private score or reason already exists.
+Tags follow the existing hierarchy and export settings. Ratings, labels and
+flags stay unchanged. Verify with `get_photo_metadata` and `get_ai_metadata`
+after a write or an interrupted approval. Preview again before retrying.
 
 ## Security
 
