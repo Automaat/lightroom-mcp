@@ -11,6 +11,7 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
         LrFileUtils = {
+            fileAttributes = opts.fileAttributes,
             exists = function(path)
                 if paths[path] == nil then return "directory" end
                 return paths[path]
@@ -28,7 +29,7 @@ local function setup(opts)
             table.insert(exportSessionCalls, args)
             return {
                 doExportOnCurrentTask = function() end,
-                renditions = function() return helper.fakeRenditions(args) end,
+                renditions = function() return (opts.renditions or helper.fakeRenditions)(args) end,
             }
         end,
     })
@@ -54,6 +55,157 @@ local function setup(opts)
 end
 
 describe("HandlerExport.exportPhotos", function()
+    describe("opt-in manifest", function()
+        local function render(id, path, message)
+            return {
+                photo = id and { localIdentifier = id },
+                destinationPath = "/out/guessed.jpg",
+                waitForRender = function() return not message, message or path end,
+            }
+        end
+
+        local function batch(renders, paths)
+            local master = helper.fakePhoto({ id = "1", path = "/a/same.jpg" })
+            local copy = helper.fakePhoto({ id = "2", path = "/a/same.jpg", masterPhoto = master,
+                isVirtualCopy = true, uuid = "copy-uuid" })
+            local other = helper.fakePhoto({ id = "3", path = "/b/same.jpg" })
+            local _, handler, calls, created = setup({
+                photos = { master, copy, other }, paths = paths,
+                renditions = function() return ipairs(renders) end,
+                fileAttributes = function(path)
+                    local file = assert(io.open(path, "rb"))
+                    local bytes = file:seek("end")
+                    file:close()
+                    return { fileSize = bytes }
+                end,
+            })
+            return handler, { destination = "/out", photo_ids = { "1", "99", "2", "3" },
+                include_manifest = true, photos_per_session = 3 }, calls, created
+        end
+
+        it("uses final renamed paths and measured dimensions in input order across skips and copies", function()
+            local base = os.tmpname()
+            local first, second = base .. "-proof.jpg", base .. "-proof-2.png"
+            local jpeg = "\255\216\255\225\0\4ab\255\192\0\11\8\0\200\1\44\1\1\17\0"
+            local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\1\0\0\0\0\128"
+            assert(io.open(first, "wb")):write(jpeg):close()
+            assert(io.open(second, "wb")):write(png):close()
+            local handler, args, calls = batch({ render(2, second), render(1, first) },
+                { [first] = "file", [second] = "file" })
+            args.settings = { renamingTokensOn = true, tokens = "proof" }
+            args.on_existing = "skip"
+            local ok, r = pcall(handler.exportPhotos, args)
+            os.remove(first)
+            os.remove(second)
+            os.remove(base)
+            assert.is_true(ok, tostring(r))
+            assert.are.equal("skip", calls[1].exportSettings.LR_collisionHandling)
+            assert.are.equal("proof", calls[1].exportSettings.LR_tokens)
+            assert.are.equal(string.rep("a", 64), r.catalog_id)
+            assert.are.same({
+                { id = "1", uuid = "uuid-1", status = "exported", path = first, format = "jpeg",
+                    width = 300, height = 200, bytes = #jpeg },
+                { status = "missing" },
+                { id = "2", uuid = "copy-uuid", status = "exported", path = second, format = "png",
+                    width = 256, height = 128, bytes = #png },
+                { id = "3", uuid = "uuid-3", status = "skipped" },
+            }, r.manifest)
+            assert.are.same({ 2, 1, { "99" } }, { r.exported, r.skipped, r.missing })
+        end)
+
+        it("leaves failures and cancelled rows without output paths", function()
+            local handler, args = batch({ render(2, "/out/gone.jpg"), render(1, nil, "disk full") },
+                { ["/out/gone.jpg"] = false })
+            args.photos_per_session = 2
+            local started = false
+            local r = handler.exportPhotos(args, {
+                isCanceled = function() return started end, report = function() started = true end,
+            })
+            assert.are.same({ { id = "2", reason = "Lightroom wrote no file" },
+                { id = "1", reason = "disk full" } }, r.failed)
+            assert.are.equal("failed", r.manifest[1].status)
+            assert.are.equal("failed", r.manifest[3].status)
+            assert.is_nil(r.manifest[3].path)
+            assert.are.equal("not_attempted", r.manifest[4].status)
+            assert.are.same({ "3" }, r.remaining_ids)
+        end)
+
+        it("does not guess missing, foreign, or duplicate rendition identities", function()
+            local path = "/out/ambiguous.jpg"
+            for _, renders in ipairs({
+                { render(nil, path) }, { render(77, path) }, { render(1, path), render(1, path) },
+            }) do
+                local handler, args = batch(renders, { [path] = "file" })
+                args.on_existing = "skip"
+                local r = handler.exportPhotos(args)
+                assert.are.equal(#renders, r.exported)
+                assert.are.equal(#renders, r.unmatched_renditions)
+                assert.are.equal(0, r.skipped)
+                for _, i in ipairs({ 1, 3, 4 }) do
+                    assert.are.equal("uncertain", r.manifest[i].status)
+                    assert.is_nil(r.manifest[i].path)
+                end
+            end
+        end)
+
+        it("keeps a verified path when the output header cannot supply dimensions", function()
+            local path = os.tmpname()
+            local handler, args = batch({ render(1, path) }, { [path] = "file" })
+            local r = handler.exportPhotos(args)
+            os.remove(path)
+            assert.are.equal("exported", r.manifest[1].status)
+            assert.are.equal(path, r.manifest[1].path)
+            assert.is_true(r.manifest[1].metadata_incomplete)
+            assert.is_nil(r.manifest[1].width)
+        end)
+
+        it("measures a little-endian TIFF and avoids the preview in a DNG", function()
+            local base = os.tmpname()
+            local tif, dng = base .. ".tif", base .. ".dng"
+            local header = "II\42\0\8\0\0\0\2\0"
+                .. "\0\1\3\0\1\0\0\0\0\4\0\0"
+                .. "\1\1\4\0\1\0\0\0\0\3\0\0"
+            assert(io.open(tif, "wb")):write(header):close()
+            assert(io.open(dng, "wb")):write(header):close()
+            local handler, args = batch({ render(1, tif), render(2, dng) }, { [tif] = "file", [dng] = "file" })
+            local r = handler.exportPhotos(args)
+            os.remove(tif)
+            os.remove(dng)
+            os.remove(base)
+            assert.are.equal(1024, r.manifest[1].width)
+            assert.are.equal(768, r.manifest[1].height)
+            assert.are.equal("tiff", r.manifest[1].format)
+            assert.is_nil(r.manifest[3].width)
+            assert.is_true(r.manifest[3].metadata_incomplete)
+        end)
+
+        it("invalidates both proofs if the same output path is overwritten", function()
+            local path = "/out/shared.jpg"
+            local handler, args = batch({ render(1, path), render(2, path) }, { [path] = "file" })
+            args.on_existing = "overwrite"
+            local r = handler.exportPhotos(args)
+            assert.are.equal("uncertain", r.manifest[1].status)
+            assert.is_nil(r.manifest[1].path)
+            assert.are.equal("uncertain", r.manifest[3].status)
+            assert.are.equal("failed", r.manifest[4].status)
+        end)
+
+        it("bounds opt-in calls before creating a folder and leaves ordinary exports unchanged", function()
+            local handler, args, calls, created = batch({}, { ["/out"] = false })
+            for i = 1, 101 do args.photo_ids[i] = "1" end
+            assert.has_error(function() handler.exportPhotos(args) end, "include_manifest accepts at most 100 photo_ids")
+            args.include_manifest = 1
+            assert.has_error(function() handler.exportPhotos(args) end, "include_manifest must be a boolean")
+            assert.are.same({}, calls)
+            assert.are.same({}, created)
+            args.include_manifest = false
+            local r = handler.exportPhotos(args)
+            assert.is_nil(r.manifest)
+            assert.is_nil(r.catalog_id)
+            assert.are.equal("rename", calls[1].exportSettings.LR_collisionHandling)
+        end)
+    end)
+
     it("converts quality to Lightroom's 0 to 1 scale", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler, calls = setup({ photos = { p } })

@@ -863,6 +863,18 @@ describe('Remove spot contracts', () => {
 });
 
 describe('export settings schema', () => {
+  it('limits only opt-in manifests and still requires an export destination or preset', () => {
+    const batch = { photo_ids: Array<string>(101).fill('1'), destination: '/out' };
+    expect(validateToolArgs('export_photos', batch)).toBeNull();
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: false })).toBeNull();
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: true })).toContain('photo_ids');
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: 'true' })).toContain('include_manifest');
+    expect(validateToolArgs('export_photos', { photo_ids: ['1'], include_manifest: true })).not.toBeNull();
+    expect(validateToolArgs('export_photos', {
+      photo_ids: batch.photo_ids.slice(1), export_preset: 'Proofs', include_manifest: true,
+    })).toBeNull();
+  });
+
   it('matches the settings table the Lua handler validates against', () => {
     const luaPath = path.resolve(process.cwd(), '..', 'plugin', 'LightroomMCP.lrplugin', 'ExportSettings.lua');
     const luaNames = [...fs.readFileSync(luaPath, 'utf8').matchAll(/^ {4}(\w+) = \{ kind =/gm)].map((m) => m[1]);
