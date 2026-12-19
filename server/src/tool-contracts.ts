@@ -1760,16 +1760,20 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotos",
     description:
-      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings. Skips the preset's collision prompt and after-export action. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns success, exported and skipped counts, failed, missing IDs, destination, preset, complete and remaining_ids to retry.",
+      "Export photos. Explicit settings override preset values. No collision prompt or post-export action. Outdated AI settings can block on Lightroom's AI Updates dialog. Returns counts, failed, missing, destination, preset, complete and remaining_ids to retry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Photo IDs or file paths to export"),
+        include_manifest: {
+          type: "boolean",
+          description: "Max 100. Add catalog_id, unmatched_renditions count and ordered manifest rows with id, uuid, status, path, format, width, height and bytes when known.",
+        },
         destination: {
           type: "string",
           description:
-            "Absolute path of the export folder, created if missing; ~/ is expanded. Optional if export_preset has a fixed destination",
+            "Absolute folder (~/ allowed), created if missing. Optional for fixed-destination presets",
         },
         export_preset: {
           type: "string",
@@ -1783,7 +1787,6 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         format: {
           type: "string",
-          description: "Export format (jpeg, png, tiff, original)",
           enum: ["jpeg", "png", "tiff", "original"],
         },
         quality: {
@@ -1797,7 +1800,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         on_existing: {
           type: "string",
           description:
-            "What to do when the destination already holds a file with that name (default rename). Lightroom never prompts.",
+            "Filename collisions (default rename)",
           enum: ["rename", "overwrite", "skip"],
         },
         photos_per_session: {

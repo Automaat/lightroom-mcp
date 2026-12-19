@@ -136,6 +136,10 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "export_photos" && params.include_manifest === true
+      && Array.isArray(params.photo_ids) && params.photo_ids.length > 100) {
+      return "Invalid arguments for export_photos: include_manifest accepts at most 100 photo_ids";
+    }
     if (name === "set_lens_blur" && !Object.keys(params).some((key) => key !== "photo_id" && key !== "operation_id")) {
       return "Invalid arguments for set_lens_blur: provide at least one Lens Blur value";
     }
