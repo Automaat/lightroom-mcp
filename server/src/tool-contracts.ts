@@ -718,6 +718,56 @@ const visualConsent = { type: "boolean", const: true, description: "Require expl
 
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
+    name: "suggest_photo_metadata",
+    toolset: "analysis",
+    title: "Preview local photo suggestions",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.resolvePhotoUuids",
+    description: "With permission, preview CLIP species and aesthetic rank for indexed photos. Show confidence. Aesthetics do not measure focus.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "allow_processing", "uuids"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: { type: "boolean", const: true },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        species: {
+          type: "array", minItems: 1, maxItems: 8, uniqueItems: true,
+          items: { type: "string", minLength: 1, maxLength: 256 },
+          description: "Existing parent-first keyword paths (Birds|Mallard). Leaf names are the candidate species.",
+        },
+      },
+    },
+  },
+  {
+    name: "apply_photo_suggestions",
+    toolset: "analysis",
+    title: "Apply selected photo suggestions",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerAiMetadata.applySuggestions",
+    description: "Apply existing keywords and private scores once. Require explicit user approval for each field.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "proposal_id", "approve", "selections"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        proposal_id: { type: "string", pattern: "^[0-9a-f]{32}$" },
+        approve: { type: "boolean", const: true },
+        selections: {
+          description: "Echo selected changes from suggest_photo_metadata. Omit unapproved keyword or score. Scores require empty private AI fields.",
+          type: "array", minItems: 1, maxItems: 16, items: {
+            type: "object", additionalProperties: false, required: ["uuid", "id"],
+            properties: {
+              uuid: visualUuid, id: { type: "integer", minimum: 1 },
+              lastEditTime: { type: "number" }, editCount: { type: "number" },
+              keyword: { type: "string", minLength: 1, maxLength: 256 },
+              score: { type: "integer", minimum: 0, maximum: 100 },
+            },
+            anyOf: [{ required: ["keyword"] }, { required: ["score"] }],
+          },
+        },
+      },
+    },
+  },
+  {
     name: "suggest_corrections",
     toolset: "analysis",
     title: "Inspect dust and alignment",
@@ -1231,7 +1281,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.setAiMetadata",
     description:
-      "Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from 0 to 100; reason is at most 1024 characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata.",
+      "Set private catalog AI score, reason or both. Omit to keep, send empty string to clear. Leaves IPTC, XMP, keywords and exports unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1251,7 +1301,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.getAiMetadata",
     description:
-      "Read private per-photo AI scores and reasons in one batch (up to 1000 IDs or paths). Returns photos with photo_id, numeric score and reason; unset fields are omitted. Missing IDs are reported separately.",
+      "Read private AI score and reason by photo_id. Omits unset fields and lists missing IDs separately.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

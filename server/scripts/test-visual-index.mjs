@@ -56,8 +56,15 @@ const text = model(tensor(11, 'input_ids', 7, [1, 77]),
   node('Gather', ['input_ids', 'index'], 'word', attribute('axis', 1)),
   node('Equal', ['word', 'colors'], 'matches'), node('Cast', ['matches'], 'y', attribute('to', 1)),
   constant('index', [1]), constant('colors', [1, 2, 3]));
+// In the synthetic vocabulary, good and Mallard map to red, poor to green
+// and all three background prompts to blue.
 const tokenizer = JSON.stringify({
   version: '1.0',
+  normalizer: { type: 'Sequence', normalizers: [
+    ['a beautifully composed professional photograph', 'red'], ['a poorly composed amateur snapshot', 'green'],
+    ['a wildlife photograph of a Mallard', 'red'], ['a landscape photograph', 'blue'],
+    ['a photograph of an object', 'blue'], ['a photograph of another animal', 'blue'],
+  ].map(([String, content]) => ({ type: 'Replace', pattern: { String }, content })) },
   model: { type: 'WordLevel', vocab: { unknown: 0, red: 1, green: 2, blue: 3 }, unk_token: 'unknown' },
   post_processor: { type: 'RobertaProcessing', sep: ['end', 49407], cls: ['start', 49406],
     trim_offsets: false, add_prefix_space: false },
@@ -89,8 +96,12 @@ async function call(action, args) {
     assert.deepEqual(args, { rating: 4, limit: 500, offset: undefined, include_revision: true });
     return { result: { catalog_id, photos, count: photos.length, has_more: false } };
   }
+  if (action === 'apply_photo_suggestions') {
+    assert.deepEqual(args.selections, [{ ...photos[0], keyword: 'Birds|Mallard' }]);
+    return { result: { applied: args.selections } };
+  }
   const rows = args.uuids.map(uuid => photos.find(row => row.uuid === uuid));
-  if (action === 'resolve_photo_uuids') return { result: { catalog_id, photos: rows } };
+  if (action === 'resolve_photo_uuids' || action === 'suggest_photo_metadata') return { result: { catalog_id, photos: rows } };
   assert.equal(action, 'update_visual_index');
   const [{ id, uuid }] = rows;
   const rgb = [16, 16, 16, 255];
@@ -105,6 +116,7 @@ try {
   process.env.LIGHTROOM_MCP_INFERENCE_PYTHON = resolve(process.argv[2]);
   process.env.LIGHTROOM_MCP_FOCUS = JSON.stringify({ model: join(directory, 'focus.onnx'), sha256: pin('focus.onnx', focus) });
   process.env.LIGHTROOM_MCP_CLIP = JSON.stringify({ directory, vision: pin('vision.onnx', vision),
+    publisher: 'lightroom-mcp', source: 'test-visual-index.mjs', revision: 'synthetic-v1', license: 'MIT',
     text: pin('text.onnx', text), tokenizer: pin('tokenizer.json', tokenizer) });
   server = createMcpServer({ dispatcher: { call }, isReady: () => true },
     { toolsets: ['analysis'], allowedCatalogs: null, readOnly: false });
@@ -162,6 +174,20 @@ try {
       assert.ok(results.every(r => labels[r.id - 1] === label && r.uuid !== query.reference_uuid));
     }
   }
+  const preview = await run('suggest_photo_metadata', { uuids: refresh.uuids, species: ['Birds|Mallard'] });
+  assert.equal(preview.results.length, 6);
+  assert.equal(labels[preview.results[0].change.id - 1], 'red');
+  assert.equal(labels[preview.results.at(-1).change.id - 1], 'green');
+  for (const { change } of preview.results) {
+    assert.equal(change.keyword, labels[change.id - 1] === 'red' ? 'Birds|Mallard' : undefined);
+  }
+  const approval = { name: 'apply_photo_suggestions', arguments: {
+    catalog_id, proposal_id: preview.proposal_id, approve: true, selections: [{ ...photos[0], keyword: 'Birds|Mallard' }],
+  } };
+  const applied = await client.callTool(approval);
+  assert.deepEqual(JSON.parse(applied.content[0].text).applied, approval.arguments.selections);
+  assert.equal((await client.callTool(approval)).isError, true);
+  console.log('Synthetic CLIP preview ranked six photos, selected one keyword and refused replay.');
   writeFileSync(join(directory, 'tokenizer.json'), 'changed');
   const bad = await client.callTool({ name: 'search_visual_index', arguments: { ...common, text: 'blue', filters: { rating: 4 } } });
   assert.equal(bad.isError, true);

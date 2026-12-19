@@ -52,7 +52,7 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
   // Keep the index, runtime and processing consent local to this stdio client.
-  const visual = visualIndex(callTool);
+  const visual = visualIndex(callTool, process.env, undefined, allowedTools.has("apply_photo_suggestions"));
   const immich = immichSearch(callTool);
   const focus = focusFinder(callTool);
   // The key stays with this stdio caller across broker elections. Even a
@@ -135,7 +135,7 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
       }
     }
     const invoke = name === "search_immich" ? immich
-      : name === "search_visual_index" || name === "update_visual_index" ? visual
+      : ["search_visual_index", "update_visual_index", "suggest_photo_metadata", "apply_photo_suggestions"].includes(name) ? visual
       : name === "find_duplicate_groups" && "local_focus" in params ? focus : callTool;
     const { outcomeUnknown, ...result } = await invoke(name, params, {
       signal: ctx.mcpReq.signal,

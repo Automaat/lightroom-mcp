@@ -81,6 +81,14 @@
       "description": "Review a numbered contact sheet and compare suggested keepers in MCP Apps."
     },
     {
+      "name": "suggest_photo_metadata",
+      "description": "Preview species keywords and aesthetic rankings from the local CLIP index."
+    },
+    {
+      "name": "apply_photo_suggestions",
+      "description": "Apply explicitly approved species paths and private AI scores."
+    },
+    {
       "name": "suggest_corrections",
       "description": "Inspect dust and alignment on one approved cached preview with a local overlay."
     },

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { ToolCaller } from "./broker.js";
 import type { CallOptions } from "./dispatcher.js";
 import { inferClip, localPath } from "./local-inference.js";
+import { PhotoSuggestions, SuggestionError, type PreviewRequest, type Approval } from "./photo-suggestions.js";
 import type { ToolResponse } from "./tool-handler.js";
 import { validateToolArgs } from "./validate-args.js";
 
@@ -143,7 +144,8 @@ function payload<T extends { catalog_id: string }>(reply: ToolResponse, catalog:
   return data;
 }
 
-export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.env, infer = inferClip): ToolCaller {
+export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.env, infer = inferClip, writable = true): ToolCaller {
+  const suggestions = new PhotoSuggestions();
   let busy = false;
   return async (name, args, options: CallOptions = {}) => {
     const signal = options.signal ?? new AbortController().signal;
@@ -155,6 +157,10 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
     try {
       signal.throwIfAborted();
       const model = config(env.LIGHTROOM_MCP_CLIP);
+      if (name === "apply_photo_suggestions") {
+        suggestions.consume(args as Approval, model.version);
+        return await call(name, args, options);
+      }
       const catalog = (args as Update | Search).catalog_id;
       const directory = join(model.directory, "visual-index-" + catalog);
       const file = (uuid: string) => join(directory, hash(uuid) + ".json");
@@ -172,8 +178,9 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
         }
         return unit(result.values);
       };
-      const resolve = async (uuids: string[]) => {
-        const reply = await call("resolve_photo_uuids", { catalog_id: catalog, uuids }, { signal });
+      const resolve = async (uuids: string[], preview?: PreviewRequest) => {
+        const reply = preview ? await call("suggest_photo_metadata", preview, { signal })
+          : await call("resolve_photo_uuids", { catalog_id: catalog, uuids }, { signal });
         const { photos } = payload<Page>(reply, catalog);
         if (photos.length !== uuids.length || uuids.some((uuid, i) => photos[i].uuid !== uuid)) {
           throw new IndexError("Photo identity mismatch.");
@@ -247,13 +254,16 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
         }
       }
 
-      async function search(request: Search) {
-        const page = payload<Page>(await call("search_visual_index", request, { signal }), catalog);
-        if (!Array.isArray(page.photos) || page.photos.length > 500) throw new IndexError("Invalid Library page.");
+      async function checkDirectory() {
         const info = await lstat(directory).catch((e: NodeJS.ErrnoException) => {
           if (e.code !== "ENOENT") throw e;
         });
         if (info && !info.isDirectory()) throw new IndexError("Expected a private index directory.");
+      }
+
+      async function search(request: Search) {
+        const page = payload<Page>(await call("search_visual_index", request, { signal }), catalog);
+        if (!Array.isArray(page.photos) || page.photos.length > 500) throw new IndexError("Invalid Library page.");
         let query: number[];
         if (request.reference_uuid) {
           const [reference] = await resolve([request.reference_uuid]);
@@ -281,11 +291,18 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
           scanned: page.photos.length, next_offset: page.has_more ? (request.offset ?? 0) + page.photos.length : null };
       }
 
-      const result = name === "update_visual_index" ? await update(args as Update) : await search(args as Search);
+      async function suggest(request: PreviewRequest) {
+        return suggestions.preview(request, env.LIGHTROOM_MCP_CLIP!, model.version, writable,
+          text => embed({ text }), () => resolve(request.uuids, request), current, signal);
+      }
+
+      if (name !== "update_visual_index") await checkDirectory();
+      const result = name === "update_visual_index" ? await update(args as Update)
+        : name === "suggest_photo_metadata" ? await suggest(args as PreviewRequest) : await search(args as Search);
       return { content: [{ type: "text", text: JSON.stringify({ catalog_id: catalog, model_version: model.version, ...result }) }] };
     } catch (e) {
       return failure(signal.aborted ? "Visual index cancelled. Completed entries are retained."
-        : e instanceof IndexError ? e.message : "Visual index unavailable. Check the private index directory and model.");
+        : e instanceof IndexError || e instanceof SuggestionError ? e.message : "Visual index unavailable. Check the private index directory and model.");
     } finally {
       busy = false;
     }

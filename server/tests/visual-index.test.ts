@@ -44,6 +44,108 @@ function fixture() {
   return { refresh, search, infer, run, env, model, state, call };
 }
 
+const origin = { publisher: 'fixture', source: 'unit', revision: 'v1', license: 'MIT' };
+const preview = { ...common, uuids: update.uuids, species: ['Birds|Mallard', 'Birds|Teal'] };
+
+async function suggestions() {
+  const f = fixture();
+  f.env.LIGHTROOM_MCP_CLIP = JSON.stringify({ ...f.model, ...origin });
+  await f.refresh();
+  f.call.mockClear();
+  f.infer.mockImplementation(async (_python, _model, sha256, input) => {
+    if ('jpeg' in input) throw new Error('unexpected photo processing');
+    const values = input.text.includes('beautifully') || input.text.endsWith('Mallard') ? [1, 0]
+      : input.text.endsWith('Teal') ? [1, 1] : [0, 1];
+    return { ok: true, shape: [1, 2], sha256, values };
+  });
+  const suggest = async (extra = {}) => {
+    const reply = await f.run('suggest_photo_metadata', { ...preview, ...extra });
+    expect(reply.isError).toBeUndefined();
+    return JSON.parse(reply.content[0].text) as {
+      proposal_id?: string; model_version: string;
+      results: { change: { uuid: string; score?: number; keyword?: string } }[];
+    };
+  };
+  return { ...f, suggest };
+}
+
+it('ranks deterministically, abstains on close species or background and excludes stale vectors', async () => {
+  const { suggest, state, call, env, model } = await suggestions();
+  const first = await suggest();
+  expect(first).toMatchObject({ model: origin, model_version: expect.stringMatching(/^[a-f0-9]{64}$/),
+    results: [
+      { change: { uuid: 'red', score: 100 }, species: { status: 'uncertain' } },
+      { change: { uuid: 'blue', score: 0 }, species: { status: 'out_of_scope' } },
+    ] });
+  expect(first.results.every(r => !r.change.keyword)).toBe(true);
+  expect((await suggest({ uuids: ['blue', 'red'] })).results).toEqual(first.results);
+  state.photos[0].editCount++;
+  expect(await suggest()).toMatchObject({ skipped: [{ uuid: 'red', status: 'stale' }] });
+  env.LIGHTROOM_MCP_CLIP = JSON.stringify({ ...model, ...origin, vision: other });
+  expect((await suggest()).results).toEqual([]);
+  expect(call.mock.calls.every(([name]) => name === 'suggest_photo_metadata')).toBe(true);
+});
+
+it('accepts only approved fields of the exact proposal, once, in the same client and catalog', async () => {
+  const { suggest, run, call, env, infer, model } = await suggestions();
+  const result = await suggest({ species: ['Birds|Mallard'] });
+  const selection = { id: 2, uuid: 'red', editCount: 0, keyword: 'Birds|Mallard' };
+  expect(result.results[0].change).toEqual({ ...selection, score: 100 });
+  const approval = { catalog_id: catalog, proposal_id: result.proposal_id, selections: [selection], approve: true };
+  const apply = 'apply_photo_suggestions';
+  call.mockClear();
+  for (const extra of [{ approve: false }, { approve: undefined }, { catalog_id: other },
+    { selections: [selection, selection] }, { selections: [{ ...selection, score: 99 }] },
+    { selections: [{ ...selection, keyword: 'Mallard' }] }, { selections: [{ ...selection, editCount: 2 }] },
+    { selections: [{ ...selection, uuid: 'blue' }] }, { selections: [{ ...selection, rating: 1 }] }]) {
+    expect((await run(apply, { ...approval, ...extra })).isError).toBe(true);
+  }
+  expect((await visualIndex(call, env, infer)(apply, approval)).isError).toBe(true);
+  const raw = env.LIGHTROOM_MCP_CLIP;
+  env.LIGHTROOM_MCP_CLIP = JSON.stringify({ ...model, ...origin, text: other });
+  expect((await run(apply, approval)).isError).toBe(true);
+  env.LIGHTROOM_MCP_CLIP = raw;
+  expect(call).not.toHaveBeenCalled();
+  expect((await run(apply, approval)).isError).toBeUndefined();
+  expect((await run(apply, approval)).isError).toBe(true);
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(call.mock.calls[0].slice(0, 2)).toEqual([apply, approval]);
+});
+
+it('requires opt-in and provenance, and stops on a missing model or cancellation', async () => {
+  const { call, run, env, model, infer } = fixture();
+  const name = 'suggest_photo_metadata';
+  expect((await run(name, preview)).content[0].text).toContain('license');
+  env.LIGHTROOM_MCP_CLIP = JSON.stringify({ ...model, ...origin });
+  for (const extra of [{ allow_processing: false }, { species: ['Animals|'] },
+    { species: ['Birds|Duck', 'Game|duck'] }]) {
+    expect((await run(name, { ...preview, ...extra })).isError).toBe(true);
+  }
+  expect(infer).not.toHaveBeenCalled();
+  infer.mockResolvedValueOnce({ ok: false, error: 'model_unavailable' });
+  expect((await run(name, preview)).content[0].text).toContain('model_unavailable');
+  const controller = new AbortController();
+  infer.mockImplementationOnce(async () => {
+    controller.abort();
+    return { ok: true, sha256: catalog, shape: [1, 2], values: [1, 0] };
+  });
+  expect((await run(name, preview, { signal: controller.signal })).content[0].text).toContain('cancelled');
+  expect(infer).toHaveBeenCalledTimes(2);
+  expect(call).not.toHaveBeenCalled();
+});
+
+it('does not offer neutral scores or issue approvals in read-only mode', async () => {
+  const { call, env, infer, suggest } = await suggestions();
+  const reply = await visualIndex(call, env, infer, false)('suggest_photo_metadata', preview);
+  expect(reply.isError).toBeUndefined();
+  expect(reply.content[0].text).not.toContain('proposal_id');
+  infer.mockResolvedValue({ ok: true, shape: [1, 2], sha256: catalog, values: [1, 0] });
+  const result = await suggest({ species: undefined });
+  expect(result.proposal_id).toBeUndefined();
+  expect(result.results.map(r => r.change.uuid)).toEqual(['blue', 'red']);
+  expect(result.results.every(r => r.change.score === undefined)).toBe(true);
+});
+
 it('requires trusted configuration, processing consent, bounded unique UUIDs and exactly one query', async () => {
   const { call, refresh, run, env } = fixture();
   for (const extra of [{ allow_processing: false }, { uuids: Array.from({ length: 17 }, (_, i) => String(i)) },
