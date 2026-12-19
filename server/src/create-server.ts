@@ -6,6 +6,7 @@ import { checkedDevelopWrite, TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-cont
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
+import { registerCullingBoard } from "./culling-board.js";
 import { getSkillPrompt, SKILL_PROMPT } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
@@ -37,12 +38,10 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     .map((tool) => [tool.name, tool.toolset]));
   const server = new Server(
     { name: "lightroom-mcp-server", version: VERSION },
-    { capabilities: { tools: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: {}, prompts: {}, resources: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
-  server.setRequestHandler("tools/list", async () =>
-    tools,
-  );
+  const supportsBoard = registerCullingBoard(server, tools.tools);
   server.setRequestHandler("prompts/list", async () => ({ prompts: [SKILL_PROMPT] }));
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
@@ -117,6 +116,9 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
+    if (name === "get_culling_board" && !result.isError && supportsBoard()) {
+      result._meta = { canFlag: allowedTools.has("set_rating_and_flag") };
+    }
     if (operationId && outcomeUnknown) {
       return { ...result, content: [{ type: "text", text: `${result.content[0].text} Check get_operation_status with operation_id=${operationId} before retrying.` }] };
     }

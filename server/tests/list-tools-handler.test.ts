@@ -24,6 +24,7 @@ const EXPECTED_TOOL_NAMES = [
   'summarize_develop_settings',
   'get_photo_preview',
   'get_photo_previews',
+  'get_culling_board',
   'get_photo_stats',
   'find_duplicate_groups',
   'set_gps',
@@ -133,8 +134,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 100 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(100);
+  it('contains exactly 101 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(101);
   });
 
   it('replaces the separate rating and flag tools', () => {

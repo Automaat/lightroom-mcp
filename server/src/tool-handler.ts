@@ -161,6 +161,9 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         args = rest;
       }
       let sheetIds: (string | number)[] | undefined;
+      if (name === "get_culling_board") {
+        sheetIds = (args as { photo_ids: (string | number)[] }).photo_ids;
+      }
       if (name === "get_photo_previews") {
         const { contact_sheet, ...batch } = args as { contact_sheet?: boolean; photo_ids: (string | number)[] };
         if (contact_sheet) sheetIds = batch.photo_ids;

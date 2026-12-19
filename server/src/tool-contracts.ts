@@ -936,6 +936,23 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_culling_board",
+    toolset: "core",
+    title: "Review a culling board",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.getCullingBoard",
+    description: "Compare cached previews on a numbered contact sheet. Pass suggested_keeper_ids from duplicate ranking. Retry remaining_ids. Ask before flagging.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 20 },
+        suggested_keeper_ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 20 },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
     name: "find_duplicate_groups",
     toolset: "core",
     title: "Find duplicate groups",
@@ -1714,6 +1731,10 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Photo IDs or file paths"),
+        flag_revisions: {
+          type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 20,
+          description: "For flags only. Match each board tile's flag_revision in photo_ids order.",
+        },
         rating: {
           type: "number",
           description: "Star rating (0-5); supply rating, flag, or both",

@@ -27,6 +27,13 @@ function PhotoSummary.catalogId(catalog)
     return hex
 end
 
+function PhotoSummary.flagRevision(catalogId, photo)
+    local uuid = photo:getRawMetadata("uuid")
+    local status = photo:getRawMetadata("pickStatus") or 0
+    if not uuid or uuid == "" then error("Missing photo UUID", 0) end
+    return table.concat({ catalogId, photo.localIdentifier, uuid, status }, ":"), status
+end
+
 local REVISION_KEYS = PhotoSummary.revisionKeys(RAW_KEYS)
 local FORMATTED_KEYS = { 'fileName', 'dateTimeOriginal' }
 -- Lightroom Classic 16.0.1 reports an unlabeled photo as "gray" (the photos
