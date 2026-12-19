@@ -18,7 +18,10 @@ const prompts = [{
   text: sections.join('\n\n').trim(),
 }];
 
-for (const name of ['photo-culling', 'catalog-cleanup', 'photo-keywording']) {
+for (const name of [
+  'photo-culling', 'catalog-cleanup', 'photo-keywording',
+  'client-proofing', 'export-quality-control',
+]) {
   const skill = await read(`${name}/SKILL.md`);
   const match = /^---\nname: (.+)\ndescription: (.+)\n---\n\n# (.+)\n/.exec(skill);
   if (!match || match[1] !== name) throw new Error(`Invalid skill header in ${name}/SKILL.md`);

@@ -3,6 +3,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMcpServer } from '../src/create-server.js';
+import { validateToolArgs } from '../src/validate-args.js';
 
 interface ManifestPrompt {
   name: string;
@@ -29,6 +30,24 @@ async function connect(): Promise<Client> {
 }
 
 describe('served prompts vs mcpb manifest', () => {
+  it('serves a valid favorites example with an unmatched name even without delivery tools', async () => {
+    const client = await connect();
+    try {
+      const { messages } = await client.getPrompt({ name: 'client-proofing' });
+      const content = messages[0].content;
+      if (content.type !== 'text') throw new Error('Expected proofing instructions');
+      const json = /```json\n([\s\S]+?)\n```/.exec(content.text)?.[1];
+      if (!json) throw new Error('Missing favorites example');
+      const args = JSON.parse(json) as { filenames: string; manifest: { path: string }[] };
+      expect(validateToolArgs('preview_favorites', args)).toBeNull();
+      const proofs = args.manifest.map(row => path.basename(row.path));
+      expect(args.filenames.split(',').filter(name => !proofs.includes(name))).toEqual(['unlisted.jpg']);
+      expect(content.text).toContain('unlisted.jpg as missing');
+    } finally {
+      await client.close();
+    }
+  });
+
   it('declares exactly the prompts the server lists', async () => {
     const client = await connect();
     const { prompts } = await client.listPrompts();
