@@ -68,15 +68,22 @@ function BatchReview.apply(approval, context, resolve)
     }
     local result = CheckedDevelop.run(catalog, approved, {}, { pre_edit_snapshot = true }, progress)
     result.action = proposal.action
-    result.recovery = "Inspect History and snapshot IDs before restoring. Preview only untouched IDs again."
+    result.recovery = "Inspect History and snapshots, including on skipped photos. Preview only remaining_ids again."
     if approval.request.ai_photo_ids then
         result.ai_updated_ids, result.ai_failed_ids, result.pending_ai_ids = {}, {}, {}
         for _, row in ipairs(result.results) do
             if row.state == "verified" then table.insert(result.ai_updated_ids, row.photo_id)
             elseif row.ai_attempted then table.insert(result.ai_failed_ids, row.photo_id)
-            elseif row.state == "cancelled" then table.insert(result.pending_ai_ids, row.photo_id) end
+            else table.insert(result.pending_ai_ids, row.photo_id) end
         end
-        result.recovery = "Check AI Edit Status for failures. Preview only pending_ai_ids again."
+        result.recovery = "Check AI Edit Status and snapshots, including on skipped photos. Preview only pending_ai_ids again."
+    else
+        -- Only this summary includes pre-write failures. Keep cancellation
+        -- independent of whether a photo was skipped for another reason.
+        result.remaining_ids = {}
+        for i, row in ipairs(result.results) do
+            if not approved[i].settingsAttempted then table.insert(result.remaining_ids, row.photo_id) end
+        end
     end
     return result
 end

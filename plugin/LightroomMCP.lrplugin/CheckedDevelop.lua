@@ -148,6 +148,8 @@ local function process(catalog, target, row, args, result, stopped, budget)
             target.ai.update(photo)
             return
         end
+        -- An SDK error after entry cannot prove that the edit was untouched.
+        target.settingsAttempted = true
         if photo:applyDevelopSettings(target.settings, "Set Develop Settings") == false then
             error("Develop write rejected", 0)
         end

@@ -130,9 +130,36 @@ describe("Batch review", function()
         })
         assert.equals(1, r.applied)
         assert.equals("conflict", r.results[2].state)
-        assert.same({ 3 }, r.remaining_ids)
+        assert.same({ 2, 3 }, r.remaining_ids)
         assert.is_nil(f.snapshots[2])
         assert.is_nil(f.snapshots[3])
+    end)
+
+    it("distinguishes skipped edits from attempted writes without reporting cancellation", function()
+        for _, ai in ipairs({ true, false }) do
+            local f = fixture(4)
+            for i, photo in ipairs(f.photos) do
+                function photo:updateAISettings() return i ~= 4 end
+            end
+            local request = ai and { ai_photo_ids = { 1, 2, 3, 4 } }
+                or { items = { item(1), item(2), item(3), item(4) } }
+            local p = f.handler.previewBatch(request)
+            f.before = function() f.photos[2]:getDevelopSettings().Contrast2012 = 22 end
+            f.photos[3].createDevelopSnapshot = function() return false end
+            f.photos[4].applyDevelopSettings = function() error("unknown outcome") end
+            local r = approve(f, request, p)
+            assert.is_false(r.cancelled)
+            assert.is_false(r.success)
+            assert.equals("verified", r.results[1].state)
+            assert.equals("conflict", r.results[2].state)
+            assert.equals("failed", r.results[3].state)
+            assert.equals("failed", r.results[4].state)
+            assert.same({ 2, 3 }, ai and r.pending_ai_ids or r.remaining_ids)
+            if ai then
+                assert.same({ 1 }, r.ai_updated_ids)
+                assert.same({ 4 }, r.ai_failed_ids)
+            end
+        end
     end)
 
     it("separates verified, attempted and pending AI updates and never retries a failed update", function()

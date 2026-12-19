@@ -725,8 +725,9 @@ a dialog during an update. Verification covers saved AI mask markers only.
 - Check `results` for states and snapshot IDs. After interruption, use
   `get_operation_status` with the `proposal_id` as `operation_id` unless
   you supplied a separate operation ID. Inspect History and list snapshots
-  if the outcome is uncertain. Preview only confirmed untouched photos
-  again (`remaining_ids` or `pending_ai_ids`). Check AI Edit Status for
+  if the outcome is uncertain. For a new preview, include only photos whose
+  edit never started (`remaining_ids` or `pending_ai_ids`). A skipped edit can still
+  leave a pre-edit snapshot. Check AI Edit Status for
   `ai_failed_ids`. Restoring a snapshot replaces all Develop edits on
   that photo, including subsequent changes.
 
