@@ -875,6 +875,15 @@ Call `preview_favorites` with a new top-level collection `name`, the saved `cata
 
 Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool (`exiftool.exe` on Windows) in a trusted, absolute directory on PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
 
+If the command is missing from PATH, use the absolute path to the standalone
+binary or run Node with a trusted local entry point. Replace the example path
+with the installed npm package or unpacked desktop bundle location.
+
+```sh
+node "/path/to/@mskalski/lightroom-mcp/dist/index.js" verify-export proof.json
+node "/path/to/bundle/server/dist/index.js" verify-export proof.json
+```
+
 The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. Unknown dimensions, common for raw files, appear as `null` and fail only if a size was expected. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
 
 ```json

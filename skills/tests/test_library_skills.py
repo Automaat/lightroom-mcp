@@ -14,7 +14,9 @@ LIBRARY = {
 DELIVERY = {
     "client-proofing": ("on_existing: \"skip\"", "include_manifest: true", "preview_favorites",
                         "missing, ambiguous or uncertain", "explicit approval", "approved_photo_ids"),
-    "export-quality-control": ("verify-export", "exiftool_unavailable", "not_checked", "Hold delivery",
+    "export-quality-control": ('@mskalski/lightroom-mcp/dist/index.js" verify-export proof.json',
+                               'bundle/server/dist/index.js" verify-export proof.json',
+                               "exiftool_unavailable", "not_checked", "Hold delivery",
                                "without coordinates", "Exit 1", "invalid input"),
 }
 
