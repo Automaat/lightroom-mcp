@@ -258,6 +258,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
 | `get_culling_board` | Compare up to 20 cached thumbnails. Optional `suggested_keeper_ids` marks resolved photo IDs from duplicate ranking. MCP Apps hosts can show an interactive board. Other clients get the same numbered JPEG and JSON tile map. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
+| `suggest_corrections` | [Inspect dust and alignment](#inspect-dust-and-alignment) on one approved preview. Read-only, requires `analysis`. |
 | `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
 | `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |
@@ -630,6 +631,59 @@ reports the actual sampled rectangle in JPEG pixels (`left`, `top`, `width`,
   with an `unavailable` reason. Compare regions at the same scale. The
   top-level score resamples to a 512-pixel long edge. Neither score
   establishes full-resolution focus.
+
+### Inspect dust and alignment
+
+Enable `analysis` and use the matching plug-in. Get `catalog_id` and `uuid`
+from a photo list with `include_revision: true`. Ask permission to process
+that photo locally, then call `suggest_corrections` with
+
+```json
+{
+  "catalog_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "uuid": "8B01870A-228A-43AF-90A8-BA3961F4D6FA",
+  "allow_processing": true
+}
+```
+
+The server requests a 1024-pixel cached JPEG and analyzes it in memory.
+It needs no model, downloads or index. The MCP client receives JSON and
+one marked JPEG, even when nothing matches. Check `source_width` and
+`source_height` against the sampled overlay (`width`, `height`, up to 768
+pixels on the long edge). The cache can be stale. Small or faint marks
+can disappear at preview resolution.
+
+- **Pink rings** mark up to 12 isolated dark spots on smooth backgrounds.
+  Confidence measures contrast against surrounding tiles. Compare the same
+  sensor location across frames by eye. A bird or a distant object can look
+  like dust. Inspect at full resolution and use Remove manually. The tool
+  cannot create healing spots.
+- **Gold** marks a long near-horizontal edge. Positive
+  `counterclockwise_degrees` means turn the displayed picture counterclockwise
+  to level it. This is a visual delta. Never paste it into `CropAngle`.
+- **Cyan** marks two separated, near-vertical edges. Line confidence measures
+  the fraction of scans supporting the edge. All scores are heuristics from
+  0 to 1. Zero and empty candidates or a null edge mean no suggestion.
+
+Overlay coordinates run from 0 to 1 from the top left of the displayed
+JPEG. Only `upright.full_frame_guides` uses the full displayed frame.
+The plug-in accounts for rotation and mirroring when mapping a straight
+crop. Do not rotate those points again. A turned crop, active Transform,
+lens distortion correction or unknown orientation prevents this mapping.
+Guides are also withheld if current cropped dimensions are unavailable or
+the JPEG aspect ratio differs from them by more than 2%. A moved crop with
+the same aspect ratio can still produce misplaced guides on a stale preview.
+Never substitute the overlay edges when the guide list is empty.
+
+**Processing consent authorizes no edits.** Compare the overlay with the
+current photo and confirm the catalog, UUID, crop, orientation and Develop
+settings again. Discard stale suggestions. Show the proposed change and
+wait for separate explicit approval. For confirmed verticals, pass only the
+verified full-frame pair as `guides` with the current photo ID to
+`set_upright_guides`. It replaces existing guides, checks the saved lines
+and correction, and attempts restoration on failure. For numeric adjustments
+use [batch review and approval](#review-a-batch-before-writing). Check the
+result before any further correction.
 
 ### Review bursts across pages
 

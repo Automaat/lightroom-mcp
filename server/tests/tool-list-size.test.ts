@@ -4,7 +4,7 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #612 adds the 2,544-character visual search and 911-character writer, plus separators.
+// #614 adds 685 characters including the separator to both analysis lists.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
@@ -63,7 +63,7 @@ describe('tools/list size', () => {
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
-        const analysis = enabled.has('analysis') ? (readOnly ? 3_349 : 4_261) : 0;
+        const analysis = enabled.has('analysis') ? (readOnly ? 4_034 : 4_946) : 0;
         // The opt-in local_focus argument extends only the core burst tool.
         const focus = enabled.has('analysis') && enabled.has('core') ? 673 : 0;
         assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis + focus);

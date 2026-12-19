@@ -224,6 +224,7 @@ local DISPATCH = {
     search_photos = HandlerSearch.searchPhotos,
     search_visual_index = HandlerSearch.searchPhotos,
     update_visual_index = HandlerPreview.indexPreview,
+    suggest_corrections = HandlerPreview.correctionPreview,
     resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,
     get_catalog_info = HandlerCatalog.getCatalogInfo,
     audit_catalog = HandlerAudit.auditCatalog,

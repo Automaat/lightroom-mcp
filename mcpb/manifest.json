@@ -81,6 +81,10 @@
       "description": "Review a numbered contact sheet and compare suggested keepers in MCP Apps."
     },
     {
+      "name": "suggest_corrections",
+      "description": "Inspect dust and alignment on one approved cached preview with a local overlay."
+    },
+    {
       "name": "update_visual_index",
       "description": "Refresh or delete approved UUIDs in the optional offline CLIP index."
     },

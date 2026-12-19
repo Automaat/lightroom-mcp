@@ -718,6 +718,26 @@ const visualConsent = { type: "boolean", const: true, description: "Require expl
 
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
+    name: "suggest_corrections",
+    toolset: "analysis",
+    title: "Inspect dust and alignment",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.correctionPreview",
+    description: "Overlay dust and alignment.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        uuid: visualUuid,
+        allow_processing: {
+          type: "boolean", const: true,
+          description: "Require permission for one cached JPEG. Dust is advisory only. Verify the current frame and get separate approval before any correction.",
+        },
+      },
+      required: ["catalog_id", "uuid", "allow_processing"],
+    },
+  },
+  {
     name: "update_visual_index",
     toolset: "analysis",
     title: "Update local CLIP index",
