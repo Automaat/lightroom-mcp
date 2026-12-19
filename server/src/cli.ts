@@ -5,16 +5,16 @@ export interface StdioFlags {
   readOnly?: string;
 }
 
-export interface ParsedCli {
-  command: "stdio" | "install-plugin" | "help" | "version";
-  flags: StdioFlags;
-}
+export type ParsedCli =
+  | { command: "stdio" | "install-plugin" | "help" | "version"; flags: StdioFlags }
+  | { command: "verify-export"; manifest: string; flags: StdioFlags };
 
 const HELP = `lightroom-mcp — MCP bridge to Adobe Lightroom Classic
 
 USAGE
   lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
   lightroom-mcp install-plugin     Install bundled .lrplugin into Lightroom Modules folder
+  lightroom-mcp verify-export FILE Check a saved export manifest locally with ExifTool
   lightroom-mcp --help | --version
 
 OPTIONS (override the matching env var)
@@ -39,6 +39,10 @@ The server logs the toolsets, read-only state and ports it uses to stderr at sta
 export function parseCli(argv: string[]): ParsedCli {
   const args = argv.slice(2);
   const first = args[0];
+  if (first === "verify-export") {
+    if (args.length !== 2 || !args[1]) throw usageError("verify-export needs one manifest file.");
+    return { command: first, manifest: args[1], flags: {} };
+  }
   if (first === "install-plugin") return { command: "install-plugin", flags: {} };
   return parseStdio(first === "stdio" ? args.slice(1) : args);
 }

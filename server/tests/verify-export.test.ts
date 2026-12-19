@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { verifyExport } from "../src/verify-export.js";
+
+let dir: string;
+let manifest: string;
+let photo: string;
+const jpeg = {
+  SourceFile: "-", "File:FileType": "JPEG", "File:ImageWidth": 300, "File:ImageHeight": 200,
+  "IFD1:ImageWidth": 30, "IFD1:ImageHeight": 20,
+};
+const result = (data: unknown) => ({ status: 0, stdout: JSON.stringify(data), stderr: "" });
+const check = () => result([jpeg]);
+const row = () => ({
+  id: "1", uuid: "secret-id", status: "exported", path: photo,
+  bytes: 5, format: "jpeg", width: 300, height: 200,
+});
+
+function save(rows: unknown[], expected?: unknown) {
+  writeFileSync(manifest, JSON.stringify({ catalog_id: "secret", manifest: rows, expect: expected }));
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "proof-"));
+  manifest = join(dir, "proof.json");
+  photo = join(dir, "-© Łódź 🐈 $(echo 1); & [x] ' #.jpg");
+  writeFileSync(photo, "proof");
+  save([row()]);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("verify-export", () => {
+  it("reads the exact unusual filename and compares primary dimensions and grouped tags privately", () => {
+    save([row()], { width: 300, height: 200, profile: "Studio ICC", rights: "© Private", gps: false });
+    const report = verifyExport(manifest, (fd, timeout) => {
+      expect(timeout).toBe(5000);
+      expect(readFileSync(fd, "utf8")).toBe("proof");
+      return result([{ ...jpeg, "ICC_Profile:ProfileDescription": "Studio ICC",
+        "IPTC:CopyrightNotice": "© Private", "XMP-dc:Rights": "© Private" }]);
+    });
+    expect(report).toEqual({ ok: true, results: [{ row: 1, status: "checked", mismatches: [],
+      bytes: 5, width: 300, height: 200, profile: true, rights: true, gps: false }] });
+    expect(readFileSync(photo, "utf8")).toBe("proof");
+  });
+
+  it("lists all failures, including conflicting copies, without printing values or paths", () => {
+    save([{ ...row(), format: "png", bytes: 4, width: 301 }], { height: 201, profile: true, rights: "secret" });
+    const report = verifyExport(manifest, () => result([{ ...jpeg,
+      "IFD0:Copyright": "secret", "XMP-dc:Copy1:Rights": "someone else", "GPS:GPSLatitude": 51.123,
+    }]));
+    expect(report.ok).toBe(false);
+    expect(report.results[0]).toMatchObject({ status: "mismatch",
+      mismatches: ["bytes", "format", "width", "height", "profile", "rights", "gps"] });
+    expect(JSON.stringify(report)).not.toMatch(/secret|someone else|51\.123|proof|echo/);
+  });
+
+  it.each([["TIFF", "IFD0"], ["PNG", "PNG"]])("uses primary %s measurements when headers were incomplete", (type, group) => {
+    save([{ ...row(), format: type.toLowerCase(), width: undefined, height: undefined, metadata_incomplete: true }],
+      { profile: false, rights: true, gps: true });
+    const report = verifyExport(manifest, () => result([{
+      "File:FileType": type, [group + ":ImageWidth"]: 500, [group + ":ImageHeight"]: 400,
+      "XMP-iptcExt:LocationShownGPSLatitude": 0, "XMP-dc:Rights-en": "private",
+    }]));
+    expect(report.ok).toBe(true);
+    expect(report.results[0]).toMatchObject({ width: 500, height: 400, gps: true });
+  });
+
+  it("skips unproven rows even if given a path, distinguishes missing files, and continues in order", () => {
+    const statuses = ["uncertain", "missing", "failed", "skipped", "not_attempted"];
+    save([...statuses.map(status => ({ ...row(), status })), { ...row(), path: join(dir, "gone") },
+      { ...row(), path: dir }, { ...row(), path: "relative" }, { ...row(), uuid: undefined },
+      { ...row(), status: "secret" }, { ...row(), path: join(dir, "x".repeat(4096)) }, row()]);
+    const run = jest.fn(check);
+    const report = verifyExport(manifest, run);
+    expect(report.ok).toBe(false);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(report.results.slice(0, 5)).toEqual(statuses.map((reason, i) => ({ row: i + 1, status: "not_checked", reason })));
+    expect(report.results.slice(5).map(r => r.status)).toEqual(["missing_file", "unreadable_file",
+      "invalid_row", "invalid_row", "invalid_row", "invalid_row", "checked"]);
+  });
+
+  it.each([["ENOENT", "exiftool_unavailable"], ["ETIMEDOUT", "timeout"], ["ENOBUFS", "exiftool_error"]])(
+    "reports %s and suppresses diagnostics", (code, status) => {
+      const error = Object.assign(new Error(photo), { code });
+      expect(verifyExport(manifest, () => ({ ...check(), error, stderr: photo })))
+        .toEqual({ ok: false, results: [{ row: 1, status }] });
+    });
+
+  it.each([{ ...check(), stderr: "private" }, { ...check(), status: 1 }, { ...check(), stdout: "private" },
+    result([]), result([jpeg, jpeg]), result([{ ImageWidth: 300 }]), result([{ ...jpeg, "ExifTool:Warning": "private" }]),
+    result([{ ...jpeg, GPSLatitude: 30 }])])("fails closed on diagnostic or invalid output %#", output => {
+    const report = verifyExport(manifest, () => output);
+    expect(report.ok).toBe(false);
+    expect(JSON.stringify(report)).not.toContain("private");
+  });
+
+  it("does not print untrusted dimension values or validate a thumbnail", () => {
+    const report = verifyExport(manifest, () => result([{ ...jpeg, "File:ImageWidth": "private", "File:ImageHeight": 0 }]));
+    expect(report.results[0]).toMatchObject({ status: "mismatch", mismatches: ["width", "height"], width: null, height: null });
+  });
+
+  it("rejects oversized or malformed manifests and invalid policy before inspection", () => {
+    const run = jest.fn(check);
+    for (const invalid of [[], [null], Array(101).fill(row())]) {
+      save(invalid);
+      expect(() => verifyExport(manifest, run)).toThrow();
+    }
+    for (const expected of [null, { profile: "" }, { width: -1 }, { gps: "false" }, { typo: true }]) {
+      save([row()], expected);
+      expect(() => verifyExport(manifest, run)).toThrow();
+    }
+    writeFileSync(manifest, " ".repeat(1024 * 1024 + 1));
+    expect(() => verifyExport(manifest, run)).toThrow(/large/);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
