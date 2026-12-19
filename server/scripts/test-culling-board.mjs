@@ -163,6 +163,7 @@ test("batch app discards stale input and approves exactly the displayed AI propo
       } }, "*");
       if (data.method === "ui/notifications/initialized") window.ready = true;
       if (data.method === "tools/call") window.calls.push(data);
+      if (data.method === "notifications/cancelled") window.stopped = data.params.requestId;
     };
     frame.srcdoc = html;
   }, text);
@@ -189,11 +190,35 @@ test("batch app discards stale input and approves exactly the displayed AI propo
   assert.deepEqual(call.params.arguments, { ...result.structuredContent, decision: "approve" });
   await send({ method: "notifications/progress", params: { progressToken: call.id, progress: 1, total: 2 } });
   await app.getByText(/1 of 2/).waitFor();
+  await send({ method: "ui/notifications/tool-input", params: {} });
+  const newer = { ...result.structuredContent, proposal_id: "c".repeat(32),
+    proposal: { ...proposal, changes: [{ photo_id: 99, uuid: "id-99", ai_components: 1 }] } };
+  await show({ structuredContent: newer, _meta: { canApprove: true } });
+  const next = app.getByText("Review latest proposal");
+  await next.waitFor();
+  assert.equal(await next.isDisabled(), true);
+  assert.equal(await app.getByText("Stop").isVisible(), true);
+  assert.equal(await app.getByText("Photo 99").isVisible(), false);
+  await send({ method: "notifications/progress", params: { progressToken: call.id, progress: 2, total: 2 } });
+  await app.getByText("2 of 2 · Operation " + result.structuredContent.proposal_id).waitFor();
   await send({ id: call.id, result: { structuredContent: {
     success: false, applied: 1, ai_failed_ids: [18], recovery: "Check AI Edit Status",
     results: [{ photo_id: 17, state: "verified", snapshot_id: "123" }, { photo_id: 18, state: "failed" }],
   } } });
   await app.getByText(/Snapshot 123/).waitFor();
   await app.getByText(/ai_failed_ids.*18/).waitFor();
+  await app.getByText("Check AI Edit Status").waitFor();
   assert.equal(await approve.isVisible(), false);
+  await next.click();
+  await app.getByText("Photo 99").waitFor();
+  assert.equal(await app.getByText(/Snapshot 123/).isVisible(), false);
+  assert.equal(await page.evaluate(() => window.calls.length), 1);
+  await app.getByText("Approve 1 photo").click();
+  await page.waitForFunction(() => window.calls.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.calls[1].params.arguments), { ...newer, decision: "approve" });
+  await show(result);
+  await next.waitFor();
+  await app.getByText("Stop").click();
+  await page.waitForFunction(() => window.stopped === window.calls[1].id);
+  await app.getByText(new RegExp("Stop requested.*" + newer.proposal_id)).waitFor();
 });

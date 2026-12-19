@@ -18,12 +18,14 @@ progress { width:100%; accent-color:#126451 }
 </style></head>
 <body><h1>Review batch changes</h1><main></main>
 <footer><progress hidden></progress><p role="status">Waiting for a proposal…</p>
-<button id="approve" hidden>Approve</button> <button id="cancel" hidden>Cancel</button></footer>
+<button id="approve" hidden>Approve</button> <button id="cancel" hidden>Cancel</button>
+<button id="next" hidden>Review latest proposal</button></footer>
 <script>
 const main = document.querySelector("main"), statusLine = document.querySelector("[role=status]");
 const approve = document.querySelector("#approve"), cancel = document.querySelector("#cancel");
 const progress = document.querySelector("progress");
-let initialized = false, tools = false, current, pending, serial = 0;
+const next = document.querySelector("#next");
+let initialized = false, tools = false, current, pending, serial = 0, queued, showingOutcome = false;
 function send(message) { window.parent.postMessage({ jsonrpc:"2.0", ...message }, "*"); }
 function add(parent, tag, text) {
   const node = document.createElement(tag);
@@ -86,6 +88,26 @@ function decide(decision) {
     _meta:{ progressToken:id } } });
   current = undefined;
 }
+function receive(result) {
+  // Host notifications can start a different preview before our tools/call
+  // returns. Keep Stop and the outcome tied to the original operation.
+  if (pending || showingOutcome) {
+    queued = result;
+    next.hidden = !queued;
+    next.disabled = !!pending;
+    return;
+  }
+  if (!result) return clear("Waiting for a proposal…");
+  try { show(result); } catch { clear("Invalid proposal. Preview again."); }
+}
+next.onclick = () => {
+  if (pending || !queued) return;
+  const result = queued;
+  queued = undefined;
+  next.hidden = true;
+  showingOutcome = false;
+  receive(result);
+};
 approve.onclick = () => decide("approve");
 cancel.onclick = () => {
   if (!pending) return decide("cancel");
@@ -96,6 +118,8 @@ cancel.onclick = () => {
 function finish(msg) {
   const { operation, decision } = pending;
   pending = undefined;
+  showingOutcome = true;
+  next.disabled = false;
   progress.hidden = cancel.hidden = true;
   try {
     const result = data(msg.result);
@@ -124,13 +148,16 @@ window.addEventListener("message", event => {
     initialized = true;
     send({ method:"ui/notifications/initialized", params:{} });
   } else if (msg.method === "ui/resource-teardown") {
+    queued = undefined;
+    next.hidden = true;
+    showingOutcome = false;
     clear("Closed");
     initialized = false;
     send({ id:msg.id, result:{} });
   } else if (msg.method === "ui/notifications/tool-result") {
-    try { show(msg.params); } catch { clear("Invalid proposal. Preview again."); }
+    receive(msg.params);
   } else if (["ui/notifications/tool-input","ui/notifications/tool-input-partial","ui/notifications/tool-cancelled"].includes(msg.method)) {
-    clear("Waiting for a proposal…");
+    receive(undefined);
   } else if (pending && msg.method === "notifications/progress" && msg.params?.progressToken === pending.id) {
     if (msg.params.total > 0) {
       progress.max = msg.params.total;
