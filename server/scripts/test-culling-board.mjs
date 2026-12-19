@@ -32,8 +32,10 @@ test("sandboxed host uses only checked, visible changes from the current board",
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([client.connect(a), server.connect(b)]);
   t.after(() => Promise.all([server.close(), client.close()]));
-  const { resources: [resource] } = await client.listResources();
-  const { contents: [{ text }] } = await client.readResource({ uri: resource.uri });
+  const tool = (await client.listTools()).tools.find(tool => tool.name === "get_culling_board");
+  const uri = tool._meta.ui.resourceUri;
+  assert.ok((await client.listResources()).resources.some(resource => resource.uri === uri));
+  const { contents: [{ text }] } = await client.readResource({ uri });
   const result = await client.callTool({ name: "get_culling_board", arguments: {
     photo_ids: ["/bird.nef", 2, 33, 44, 55], suggested_keeper_ids: [91],
   } });

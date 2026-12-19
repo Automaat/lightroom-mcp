@@ -38,6 +38,33 @@ describe('served prompts vs mcpb manifest', () => {
       .toEqual(prompts.map((prompt) => [prompt.name, prompt.description]));
   });
 
+  it('serves the shared checklist on demand without UI support or a plug-in', async () => {
+    const client = await connect();
+    try {
+      const uri = 'lightroom://skills/library-writes';
+      const checklist = fs.readFileSync(path.resolve('..', 'skills/references/library-writes.md'), 'utf8')
+        .replace(/\r\n/g, '\n');
+      expect((await client.listResources()).resources).toContainEqual(
+        expect.objectContaining({ uri, mimeType: 'text/markdown' }),
+      );
+      expect((await client.readResource({ uri })).contents).toEqual([
+        { uri, mimeType: 'text/markdown', text: checklist },
+      ]);
+      await expect(client.readResource({ uri: uri + '/missing' })).rejects.toThrow();
+      for (const name of ['photo-culling', 'catalog-cleanup', 'photo-keywording']) {
+        const { messages } = await client.getPrompt({ name });
+        const content = messages[0].content;
+        expect(content).toMatchObject({ type: 'text', text: expect.stringContaining(uri) });
+        if (content.type === 'text') {
+          expect(content.text).not.toContain(checklist.trim());
+          expect(content.text).not.toContain('../references/');
+        }
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it('declares the joined, trimmed text Claude Desktop compares with each served prompt', async () => {
     const client = await connect();
     const declared = readManifestPrompts();

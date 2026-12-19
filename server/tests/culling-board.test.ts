@@ -32,7 +32,7 @@ async function board(types?: string[], readOnly = false) {
   await Promise.all([client.connect(a), server.connect(b)]);
   try {
     const tool = (await client.listTools()).tools.find(t => t.name === name);
-    const { resources } = await client.listResources();
+    const resources = (await client.listResources()).resources.filter(r => r.uri.startsWith('ui:'));
     const result = await client.callTool({ name, arguments: { photo_ids, suggested_keeper_ids: [91, 55] } });
     if (readOnly) {
       expect(await client.callTool({ name: 'set_rating_and_flag', arguments: { photo_ids: [91], flag: 'pick' } }))
