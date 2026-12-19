@@ -34,6 +34,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     update_ai_settings: longRunning,
     apply_denoise: longRunning,
     reset_develop_adjustments: longRunning,
+    compare_edits: longRunning,
     create_virtual_copies: longRunning,
     apply_auto_adjustments: longRunning,
     apply_develop_preset: longRunning,

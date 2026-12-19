@@ -289,6 +289,10 @@
       "description": "Match a reference photo's global style after a confirmed snapshot, preserving framing, white balance, lens corrections and masks."
     },
     {
+      "name": "compare_edits",
+      "description": "Compare numbered exports of the baseline and Develop variants on temporary virtual copies."
+    },
+    {
       "name": "set_develop_settings",
       "description": "Set Develop settings on one photo, or per-photo settings on up to 100 photos."
     },

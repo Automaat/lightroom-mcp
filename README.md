@@ -282,6 +282,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `resume_operation` | [Resume a keyed preset or copy batch](#resuming-a-preset-or-copy-batch) after interruption or restart. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
+| `compare_edits` | Compare an unchanged baseline and 1–4 labeled Develop patches on a numbered contact sheet. Requires write access, an online original, no AI masks and Lightroom Classic 14.3+. See [Comparing edits](#comparing-edits). |
 | `set_develop_settings` | Write SDK settings on one photo or up to 100 distinct `items`. Optionally [preview and verify](#preview-and-verify-develop-edits) each edit. |
 | `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
 | `edit_point_colors` | Add a swatch with `SrcHue`, `SrcSat`, `SrcLum`, update fields or delete by index, or clear global swatches. Up to 8 unique sources. Leaves local masks unchanged. |
@@ -678,6 +679,44 @@ Use a representative photo or virtual copy rather than a master edit:
 To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
 
 `create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
+
+### Comparing edits
+
+Enable the `develop` toolset. Use a numeric ID when a master and its virtual
+copies share the same path. For example, to check a face in two different edits,
+call `compare_edits` with
+
+```json
+{
+  "photo_id": 914,
+  "variants": [
+    { "label": "Brighter", "settings": { "Exposure2012": 0.4 } },
+    { "label": "Softer", "settings": { "Contrast2012": -12 } }
+  ],
+  "regions": [{ "name": "Face", "x": 0.35, "y": 0.2, "width": 0.3, "height": 0.4 }]
+}
+```
+
+- Tile 1 is the unchanged source edit. Each later tile starts from that same
+  edit. Use distinct labels and reserve `Baseline` for the first tile.
+- Lightroom exports an sRGB JPEG up to 512 px per tile. The server measures
+  those pixels before scaling them into the sheet. Optional `regions` use the
+  same normalized coordinates and measurements as `get_photo_stats`. A crop
+  changes the content in a region. The preview cache is never consulted.
+- Keep the selection unchanged while this runs. Each export and edit adds
+  History on a separate temporary virtual copy. The plug-in removes only the
+  copy it created, checks removal and restores the module, sources and selection.
+  Cancellation waits for the current export to return. If the client disconnects,
+  inspect the plug-in log and look for copies named `MCP comparison`.
+  Lightroom Undo is shared across the catalog. Whether Undo restores a removed
+  comparison copy is unverified. Check the source’s copies after using Undo.
+- Check `complete`, `view_restored` and `cleanup` before using a result. An
+  unconfirmed removal lists its copy name and available IDs. A retained export
+  folder is reported as `render_folder`. Inspect failures before retrying.
+- To apply an approved tile, use its saved `settings` with the original
+  `photo_id` and the comparison's `revision` as `expected_revision` in
+  `set_develop_settings`. This skips a source that changed after comparison.
+  `baseline_settings` lists the original values available for the requested keys.
 
 ### Preview and verify Develop edits
 
