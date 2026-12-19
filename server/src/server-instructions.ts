@@ -1,4 +1,6 @@
 export const SERVER_INSTRUCTIONS = [
+  "For reviewed Develop edits or AI updates, use preview_batch. Show the complete proposal and wait for explicit user approval before approve_batch. Never replay a decision or substitute an unchecked write.",
+  "For non-raw white balance use IncrementalTemperature/Tint. Curves use ToneCurvePV2012 and its Red/Green/Blue channels. AI updates process each distinct ID once. Never reapply settings when resuming AI updates.",
   "search_photos, get_selected_photos and get_collection_photos return id, filename, rating and dateTimeOriginal, plus pickStatus (1 pick, -1 reject) and colorLabel when set.",
   "On these lists and get_photo_metadata, include_revision adds a top-level catalog_id and per-photo uuid, lastEditTime (seconds since 2001-01-01 UTC) and editCount when available. Rapid edits can share a count. Keep catalog_id with UUIDs. Paths are off by default for revision reads.",
   "Develop-driving calls run one at a time; a second call is rejected until the first finishes. This includes Denoise, Remove spots, Develop adjustments, and mask calls, including People and Landscape computation. Wait for each call before starting another.",

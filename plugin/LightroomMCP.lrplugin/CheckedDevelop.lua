@@ -104,7 +104,13 @@ local function process(catalog, target, row, args, result, stopped, budget)
     end
     row.revision = revision
     local changed
-    row.settings, changed = preview(target, before)
+    if target.ai then
+        if type(photo.updateAISettings) ~= "function" then error("AI update needs Lightroom 13.3+", 0) end
+        row.ai_components = require('AIMaskData').scan(before).count
+        changed = true
+    else
+        row.settings, changed = preview(target, before)
+    end
     if target.expected and target.expected:lower() ~= revision:lower() then
         row.state = "conflict"
         return false
@@ -133,9 +139,14 @@ local function process(catalog, target, row, args, result, stopped, budget)
         row.snapshot_id = snapshotId(photo, name)
     end
     local generation
-    if not write("Set Develop Settings", function()
+    if not write(target.ai and "Update AI Settings" or "Set Develop Settings", function()
         if row.snapshot_id and snapshotId(photo, row.snapshot_name) ~= row.snapshot_id then
             error("Pre-edit snapshot changed", 0)
+        end
+        if target.ai then
+            row.ai_attempted = true
+            target.ai.update(photo)
+            return
         end
         if photo:applyDevelopSettings(target.settings, "Set Develop Settings") == false then
             error("Develop write rejected", 0)
@@ -146,6 +157,11 @@ local function process(catalog, target, row, args, result, stopped, budget)
     row.applied = true
     result.applied = result.applied + 1
     row.revision = nil
+    if target.ai then
+        target.ai.verify(catalog, photo, row.ai_components)
+        row.state = "verified"
+        return true
+    end
 
     -- Lightroom can publish the old settings briefly after commit. Bound
     -- retries both per photo and across the call. Never roll back on a race.
@@ -189,9 +205,9 @@ function CheckedDevelop.run(catalog, targets, missing, args, context)
             if not ok then
                 row.state = row.applied and "unverified" or "failed"
                 row.reason = tostring(success)
-                if row.applied then
+                if row.applied or row.ai_attempted then
                     row.revision = nil
-                    compare(row.settings, {})
+                    if row.settings then compare(row.settings, {}) end
                 end
             end
             if row.state ~= "cancelled" and (not ok or not success) then result.failed = result.failed + 1 end

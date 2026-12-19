@@ -6,7 +6,8 @@ import { checkedDevelopWrite, TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-cont
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
-import { registerCullingBoard } from "./culling-board.js";
+import { registerApps } from "./mcp-apps.js";
+import { BatchReviews } from "./batch-review.js";
 import { getSkillPrompt, SKILL_PROMPT } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
@@ -41,7 +42,8 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     { capabilities: { tools: {}, prompts: {}, resources: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
-  const supportsBoard = registerCullingBoard(server, tools.tools);
+  const supportsApps = registerApps(server, tools.tools);
+  const batches = new BatchReviews();
   server.setRequestHandler("prompts/list", async () => ({ prompts: [SKILL_PROMPT] }));
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
@@ -75,6 +77,19 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     }
     const progressToken = request.params._meta?.progressToken;
     let params = args ?? {};
+    if (name === "approve_batch") {
+      try {
+        const approval = batches.consume(params);
+        if (!approval) {
+          const cancelled = { cancelled: true, applied: 0 };
+          return { content: [{ type: "text", text: JSON.stringify(cancelled) }],
+            ...((server.getNegotiatedProtocolVersion() ?? "") >= "2025-06-18" ? { structuredContent: cancelled } : {}) };
+        }
+        params = approval;
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+      }
+    }
     if (name === "resume_operation" || ((name === "apply_develop_preset" || name === "copy_develop_settings")
       && ("idempotency_key" in params || "catalog_id" in params || "pre_edit_snapshot" in params))) {
       const key = params.idempotency_key;
@@ -116,7 +131,16 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
-    if (name === "get_culling_board" && !result.isError && supportsBoard()) {
+    if (name === "preview_batch" && !result.isError) {
+      try {
+        const preview = batches.preview(result.content[0].text, params, allowedTools.has("approve_batch"));
+        result.content[0].text = JSON.stringify(preview);
+        if (supportsApps()) result._meta = { canApprove: !!preview.proposal_id };
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+      }
+    }
+    if (name === "get_culling_board" && !result.isError && supportsApps()) {
       result._meta = { canFlag: allowedTools.has("set_rating_and_flag") };
     }
     if (operationId && outcomeUnknown) {

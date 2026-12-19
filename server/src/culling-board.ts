@@ -1,35 +1,5 @@
-import type { Server, Tool } from "@modelcontextprotocol/server";
-
-const resource = {
-  uri: "ui://lightroom/culling-board-v1.html",
-  name: "Lightroom culling board",
-  mimeType: "text/html;profile=mcp-app",
-};
-const ui = { csp: { connectDomains: [], resourceDomains: [] } };
-
-export function registerCullingBoard(server: Server, tools: Tool[]) {
-  function supported() {
-    const extension = server.getClientCapabilities()?.extensions?.["io.modelcontextprotocol/ui"];
-    return typeof extension === "object" && extension !== null && "mimeTypes" in extension
-      && Array.isArray(extension.mimeTypes) && extension.mimeTypes.includes(resource.mimeType);
-  }
-
-  server.setRequestHandler("tools/list", async () => ({
-    tools: supported() ? tools.map(tool => tool.name === "get_culling_board"
-      ? { ...tool, _meta: { ui: { resourceUri: resource.uri } } } : tool) : tools,
-  }));
-  server.setRequestHandler("resources/list", async () => ({
-    resources: supported() ? [{ ...resource, _meta: { ui } }] : [],
-  }));
-  server.setRequestHandler("resources/read", async ({ params }) => {
-    if (!supported() || params.uri !== resource.uri) throw new Error("Unknown UI resource");
-    return { contents: [{ ...resource, text: html, _meta: { ui } }] };
-  });
-  return supported;
-}
-
 // Static resource. All photo data arrives after initialization through the host.
-const html = String.raw`<!doctype html>
+export const cullingBoard = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">

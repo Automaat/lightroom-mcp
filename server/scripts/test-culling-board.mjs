@@ -125,3 +125,75 @@ test("sandboxed host uses only checked, visible changes from the current board",
   assert.equal(await approve.isVisible(), false);
   assert.deepEqual(errors, []);
 });
+
+test("batch app discards stale input and approves exactly the displayed AI proposal", async t => {
+  const proposal = {
+    action: "update_ai_settings", catalog_id: "catalog", revision: "revision", pre_edit_snapshot: true,
+    warnings: ["<script>unsafe</script>"], excluded: [{ photo_id: 91, reason: "missing" }],
+    changes: [17, 18].map(photo_id => ({ photo_id, uuid: "id-" + photo_id, ai_components: 3 })),
+  };
+  const server = createMcpServer({
+    isReady: () => true,
+    dispatcher: { call: async () => ({ id: "1", result: proposal }) },
+  }, { toolsets: ["develop"], readOnly: false, allowedCatalogs: null });
+  const client = new Client({ name: "test", version: "1" }, {
+    capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } },
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(a), server.connect(b)]);
+  t.after(() => Promise.all([server.close(), client.close()]));
+  const { contents: [{ text }] } = await client.readResource({ uri: "ui://lightroom/batch-review-v1.html" });
+  const result = await client.callTool({ name: "preview_batch", arguments: { ai_photo_ids: [17, 18, 91] } });
+  const browser = await chromium.launch({ channel: process.env.CULLING_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true });
+  page.setDefaultTimeout(5000);
+  const host = "https://host.test/";
+  await page.route(host, route => route.fulfill({
+    contentType: "text/html", body: '<iframe sandbox="allow-scripts" width="460" height="800"></iframe>',
+  }));
+  await page.goto(host);
+  await page.evaluate(html => {
+    const frame = document.querySelector("iframe");
+    window.calls = [];
+    window.onmessage = ({ data, source }) => {
+      if (source !== frame.contentWindow) return;
+      if (data.method === "ui/initialize") source.postMessage({ jsonrpc: "2.0", id: data.id, result: {
+        protocolVersion: data.params.protocolVersion, hostCapabilities: { serverTools: {} },
+      } }, "*");
+      if (data.method === "ui/notifications/initialized") window.ready = true;
+      if (data.method === "tools/call") window.calls.push(data);
+    };
+    frame.srcdoc = html;
+  }, text);
+  await page.waitForFunction(() => window.ready);
+  const send = msg => page.evaluate(data => document.querySelector("iframe").contentWindow.postMessage(data, "*"),
+    { jsonrpc: "2.0", ...msg });
+  const app = page.frameLocator("iframe");
+  const approve = app.getByText("Approve 2 photos");
+  const show = params => send({ method: "ui/notifications/tool-result", params });
+  await show({ ...result, _meta: { canApprove: false } });
+  await app.getByText(/Preview only/).waitFor();
+  assert.equal(await approve.isVisible(), false);
+  await show(result);
+  await app.getByText("<script>unsafe</script>").waitFor();
+  await app.getByText(/Excluded 91/).waitFor();
+  await send({ method: "ui/notifications/tool-cancelled", params: {} });
+  await approve.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.calls), []);
+  await show(result);
+  await approve.click();
+  await page.waitForFunction(() => window.calls.length === 1);
+  const [call] = await page.evaluate(() => window.calls);
+  assert.equal(call.params.name, "approve_batch");
+  assert.deepEqual(call.params.arguments, { ...result.structuredContent, decision: "approve" });
+  await send({ method: "notifications/progress", params: { progressToken: call.id, progress: 1, total: 2 } });
+  await app.getByText(/1 of 2/).waitFor();
+  await send({ id: call.id, result: { structuredContent: {
+    success: false, applied: 1, ai_failed_ids: [18], recovery: "Check AI Edit Status",
+    results: [{ photo_id: 17, state: "verified", snapshot_id: "123" }, { photo_id: 18, state: "failed" }],
+  } } });
+  await app.getByText(/Snapshot 123/).waitFor();
+  await app.getByText(/ai_failed_ids.*18/).waitFor();
+  assert.equal(await approve.isVisible(), false);
+});

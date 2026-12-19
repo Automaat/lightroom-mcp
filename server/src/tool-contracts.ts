@@ -2169,13 +2169,57 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "preview_batch",
+    toolset: "develop",
+    title: "Review batch changes",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.previewBatch",
+    description: "Preview set_develop_settings items or AI updates by local ID.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        items: {
+          type: "array", minItems: 1, maxItems: MAX_SETTINGS_BATCH_ITEMS,
+          items: {
+            type: "object", additionalProperties: false, required: ["photo_id", "settings"],
+            properties: {
+              photo_id: { type: "integer", minimum: 1, maximum: 2147483647 },
+              settings: { type: "object", minProperties: 1 },
+            },
+          },
+        },
+        ai_photo_ids: {
+          type: "array", minItems: 1, maxItems: 100, uniqueItems: true,
+          items: { type: "integer", minimum: 1, maximum: 2147483647 },
+        },
+      },
+      oneOf: [{ required: ["items"] }, { required: ["ai_photo_ids"] }],
+    },
+  },
+  {
+    name: "approve_batch",
+    toolset: "develop",
+    title: "Approve or discard a batch",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.approveBatch",
+    description: "Echo preview_batch once. Approve only with explicit user consent or cancel.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["decision", "proposal", "proposal_id"],
+      properties: {
+        decision: { enum: ["approve", "cancel"] },
+        proposal_id: { type: "string", pattern: "^[0-9a-f]{32}$" },
+        proposal: { type: "object" },
+      },
+    },
+  },
+  {
     name: "set_develop_settings",
     toolset: "develop",
     title: "Set develop settings",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set SDK keys on one photo or up to 100 distinct items. Non-raw WB: IncrementalTemperature/Tint. Curves: ToneCurvePV2012 and Red/Green/Blue channels. Pass each dry_run revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
+      "Set SDK keys on one photo or 1–100 distinct items. Pass each dry_run revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2519,7 +2563,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.updateAISettings",
     description:
-      "Update AI edits by photo_id or photo_ids (1–100 local IDs, LrC 13.3+). Wait for Denoise first. Dialogs can block. Checks saved mask markers only. Batch results cover each distinct ID. Cancel or 240 s stops between photos. Resume only pending_ai_ids without reapplying settings. Inspect ai_failed_ids before retrying.",
+      "Update AI edits (1–100 local IDs, LrC 13.3+). Wait for Denoise. Dialogs can block. Checks saved mask markers only. Stops between photos on cancel or 240 s. Resume only pending_ai_ids. Inspect ai_failed_ids before retrying.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
