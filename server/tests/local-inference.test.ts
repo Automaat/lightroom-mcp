@@ -72,6 +72,12 @@ it.each(['cancelled', 'timeout'])('kills and reaps a worker on %s', async error 
   expect(jest.getTimerCount()).toBe(0);
 });
 
+it.each([{ signal: 'SIGALRM' }, { code: 124 }])('reports a worker deadline %j', async reason => {
+  const result = inferImage(request, controller.signal);
+  complete(Object.assign(new Error(), reason), '');
+  await expect(result).resolves.toEqual({ ok: false, error: 'timeout' });
+});
+
 it.each([
   ['"invalid_model"', 'invalid_model'],
   ['"private path"', 'inference_failed'],

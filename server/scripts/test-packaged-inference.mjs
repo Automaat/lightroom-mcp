@@ -13,8 +13,24 @@ const [cmd, ...args] = entry.endsWith('.js') ? [process.execPath, entry] : [entr
 const dir = mkdtempSync(join(tmpdir(), 'inference-'));
 const model = join(dir, 'private model.onnx');
 const image = join(dir, 'private image.jpg');
-// Original ONNX IR 8, opset 13. x float[1,3,2,2] -> GlobalAveragePool -> y float[1,3,1,1].
-const graph = Buffer.from('CAg6WwoZCgF4EgF5IhFHbG9iYWxBdmVyYWdlUG9vbBIEdGVzdFobCgF4EhYKFAgBEhAKAggBCgIIAwoCCAIKAggCYhsKAXkSFgoUCAESEAoCCAEKAggDCgIIAQoCCAFCAhAN', 'base64');
+// Original ONNX IR 8, opset 13. Encode these tiny unary graphs without an ONNX build dependency.
+function unary(op, edge, outputEdge = edge) {
+  const bytes = (...parts) => Buffer.concat(parts.map(p => typeof p === 'number' ? Buffer.of(p) : Buffer.from(p)));
+  function field(id, ...parts) {
+    const body = bytes(...parts);
+    assert.ok(body.length < 128 && id < 16);
+    return bytes(8 * id + 2, body.length, body);
+  }
+  function tensor(id, name, size) {
+    const dims = [1, 3, size, size].map(d =>
+      field(1, 8, d < 128 ? d : bytes((d & 127) | 128, d >> 7)));
+    return field(id, field(1, name), field(2, field(1, 8, 1, field(2, ...dims))));
+  }
+  const node = field(1, field(1, 'x'), field(2, 'y'), field(4, op));
+  const graph = field(7, node, field(2, 'test'), tensor(11, 'x', edge), tensor(12, 'y', outputEdge));
+  return bytes(8, 8, graph, field(8, 16, 13));
+}
+const graph = unary('GlobalAveragePool', 2, 1);
 const digest = data => createHash('sha256').update(data).digest('hex');
 const hash = digest(graph);
 
@@ -47,8 +63,15 @@ try {
 
   if (runtime) {
     const bad = Buffer.from('invalid');
-    writeFileSync(model, bad);
-    call(runtime, 'invalid_model', digest(bad));
+    // One invalid file, one oversized input and one output with 67,500 elements.
+    for (const invalid of [bad, unary('Identity', 1025), unary('Identity', 150)]) {
+      writeFileSync(model, invalid);
+      call(runtime, 'invalid_model', digest(invalid));
+    }
+    const log = unary('Log', 2);
+    writeFileSync(model, log);
+    writeFileSync(image, jpeg.encode({ data: Buffer.alloc(16), width: 2, height: 2 }, 100).data);
+    call(runtime, 'inference_failed', digest(log)); // log(0) is non-finite.
     writeFileSync(model, graph);
     writeFileSync(image, bad);
     call(runtime, 'invalid_image');

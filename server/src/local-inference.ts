@@ -4,7 +4,16 @@ import { dirname, isAbsolute } from "node:path";
 // Keep the worker in the executable as well as npm and desktop packages.
 // Only the fixed program goes on the command line. Paths travel over stdin.
 const WORKER = String.raw`
-import hashlib, io, json, math, os, stat, sys
+import hashlib, io, json, math, os, signal, stat, sys
+
+# Keep a deadline even if the CLI crashes or is killed during inference.
+if hasattr(signal, "alarm"):
+    signal.alarm(30)
+else:
+    import threading
+    deadline = threading.Timer(30, os._exit, args=(124,))
+    deadline.daemon = True
+    deadline.start()
 
 def read_local(path, limit):
     if not stat.S_ISREG(os.lstat(path).st_mode):
@@ -125,7 +134,9 @@ export async function inferImage(request: Request, signal: AbortSignal): Promise
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
       if (signal.aborted) return resolve({ ok: false, error: "cancelled" });
-      if (timedOut) return resolve({ ok: false, error: "timeout" });
+      if (timedOut || err?.signal === "SIGALRM" || err?.code === 124) {
+        return resolve({ ok: false, error: "timeout" });
+      }
       if (err) return resolve({ ok: false, error: "runtime_unavailable" });
       try {
         resolve(parseOutput(stdout, digest));
