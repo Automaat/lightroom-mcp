@@ -12,7 +12,21 @@ local Previews = require 'HandlerSmartPreviews'
 local HandlerAudit = {}
 local MAX_NAMES, MAX_MEMBERS, MAX_NODES = 100000, 100000, 1000
 local INDEX_SECONDS, PAGE_SECONDS, TTL = 6, 10, 600
-local latest
+-- Multiple MCP clients share one plug-in. Keep the four most recently used scans.
+local MAX_SCANS = 4
+local scans = {}
+
+local function remember(scan)
+    for i, cached in ipairs(scans) do
+        if cached == scan then
+            table.remove(scans, i)
+            break
+        end
+    end
+    scan.expires = LrDate.currentTime() + TTL
+    table.insert(scans, scan)
+    if #scans > MAX_SCANS then table.remove(scans, 1) end
+end
 
 local function canceled(context)
     return context and context:isCanceled() or false
@@ -93,12 +107,15 @@ local function indexPublished(catalog, scan, context)
 end
 
 local function snapshot(catalog, catalogId, args, context)
+    local now = LrDate.currentTime()
+    for i = #scans, 1, -1 do
+        if now >= scans[i].expires then table.remove(scans, i) end
+    end
     if args.scan_id then
-        if not latest or args.scan_id ~= latest.id or latest.catalogId ~= catalogId
-            or LrDate.currentTime() >= latest.expires then
-            return nil
+        for _, scan in ipairs(scans) do
+            if scan.id == args.scan_id and scan.catalogId == catalogId then return scan end
         end
-        return latest
+        return nil
     end
     local scan = {
         id = import('LrUUID').generateUUID(), catalogId = catalogId, photos = catalog:getAllPhotos(),
@@ -215,8 +232,7 @@ local function audit(args, context)
     result.has_more = offset + result.scanned < result.total
     if result.has_more then result.next_offset = offset + result.scanned end
     if not result.cancelled or args.scan_id then
-        scan.expires = LrDate.currentTime() + TTL
-        if not args.scan_id then latest = scan end
+        remember(scan)
         result.scan_id = scan.id
     end
     return result
@@ -226,7 +242,7 @@ function HandlerAudit.auditCatalog(args, context)
     -- SDK exceptions can carry original paths and publish details.
     local ok, result = LrTasks.pcall(audit, args or {}, context)
     if not ok then error("Catalog audit unavailable", 0) end
-    if not result then error("Audit scan expired or catalog changed. Start a new scan.", 0) end
+    if not result then error("Audit scan expired, evicted or catalog changed. Start a new scan.", 0) end
     return result
 end
 

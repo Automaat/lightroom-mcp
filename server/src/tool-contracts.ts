@@ -1162,7 +1162,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        scan_id: { type: "string", minLength: 1, description: "Reuse the latest scan for 10 minutes between calls" },
+        scan_id: { type: "string", minLength: 1, description: "Four shared scans, expires after 10 idle minutes" },
         offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Photos skipped, default 0" },
         limit: { type: "integer", minimum: 1, maximum: 100, description: "Photos checked, default 50" },
       },

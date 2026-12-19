@@ -508,9 +508,10 @@ details are returned.
 
 While `has_more` is true, pass the returned `scan_id` and `next_offset` as
 `offset`, even after a page with no findings. `scanned` counts photos.
-The latest scan keeps catalog order and the filename and publication indexes
-for ten idle minutes. Other checks read current metadata. Restart after
-catalog changes, a new scan, or cancellation without a scan ID.
+Lightroom keeps catalog order and the filename and publication indexes for
+the four most recently used scans across clients. Scans expire after ten idle
+minutes. Other checks read current metadata. Restart after catalog changes,
+eviction, expiry, or cancellation without a scan ID.
 
 Check `coverage` before drawing conclusions. Each index gets six seconds,
 up to 100,000 filenames and 100,000 published memberships across 1,000 tree

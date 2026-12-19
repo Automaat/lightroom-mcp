@@ -170,15 +170,34 @@ describe("audit_catalog", function()
         assert.is_false(cancelled.coverage.publish.complete)
     end)
 
+    local stale = "Audit scan expired, evicted or catalog changed. Start a new scan."
+
+    it("lets clients interleave pages and evicts the least recently used of four scans", function()
+        local audit = setup({ fixture(1), fixture(2, { smartPreviewInfo = {} }) })
+        local first = audit({ limit = 1 })
+        local second = audit({ limit = 1 })
+        local function resume(page)
+            return audit({ scan_id = page.scan_id, offset = page.next_offset })
+        end
+        assert.same({ 2 }, resume(first).affected_ids)
+        assert.same({ 2 }, resume(second).affected_ids)
+        audit()
+        audit()
+        assert.same({ 2 }, resume(first).affected_ids)
+        audit()
+        assert.has_error(function() resume(second) end, stale)
+        assert.same({ 2 }, resume(first).affected_ids)
+    end)
+
     it("rejects stale indexes and cross-catalog offsets", function()
         local audit, catalog, clock = setup({ fixture(1) })
         local first = audit()
         local function resume() audit({ scan_id = first.scan_id }) end
         clock.now = 601
-        assert.has_error(resume)
+        assert.has_error(resume, stale)
         first = audit()
         catalog.getPath = function() return "/other.lrcat" end
-        assert.has_error(resume)
+        assert.has_error(resume, stale)
     end)
 
     it("creates a review collection only with separate explicit guarded writes", function()
