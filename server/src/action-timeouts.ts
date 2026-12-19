@@ -16,6 +16,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
   return {
     audit_catalog: Math.max(30_000, requestTimeoutMs),
     get_photo_previews: 30_000,
+    get_culling_board: 30_000,
     build_smart_previews: longRunning,
     remove_smart_previews: longRunning,
     rotate_photos: bulkWrite,
@@ -32,6 +33,8 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     set_upright_guides: longRunning,
     set_lens_blur: longRunning,
     update_ai_settings: longRunning,
+    preview_batch: bulkWrite,
+    approve_batch: longRunning,
     apply_denoise: longRunning,
     reset_develop_adjustments: longRunning,
     compare_edits: longRunning,

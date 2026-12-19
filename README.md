@@ -61,15 +61,17 @@ The npm server requires Node.js 20 or later.
 <details>
 <summary><b>Claude Code</b></summary>
 
-Load the Claude plugin from a checkout to get the MCP server and the bundled skill together:
+Load the Claude plugin from a checkout to get the MCP server and the bundled skills together:
 
 ```bash
 git clone https://github.com/Automaat/lightroom-mcp.git
 claude --plugin-dir ./lightroom-mcp
 ```
 
-Use `/plugin` to check that `lightroom` is loaded. The skill is available as
-`/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required: the
+Use `/plugin` to check that `lightroom` is loaded. Use `/lightroom:photo-culling`,
+`/lightroom:catalog-cleanup`, `/lightroom:photo-keywording`,
+`/lightroom:client-proofing`, `/lightroom:export-quality-control` or
+`/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required. The
 plugin starts the published npm server with `npx`. That package includes the Lua bundle and
 installs it on first start when no Lightroom MCP plug-in is already installed.
 Restart Lightroom and click **Start Server** in Plug-in Manager.
@@ -172,6 +174,31 @@ If you'd rather drop the plugin in by hand:
 
 ---
 
+## Bundled workflows
+
+Choose a prompt in your MCP client. The npm server, desktop bundle and standalone
+binary expose the same prompts through `prompts/list` and `prompts/get`.
+
+- `photo-culling` compares a selection and proposes picks or rejects.
+- `catalog-cleanup` reports issues and can stage a new review collection. A
+  whole-catalog audit requires the `analysis` toolset and explicit permission.
+- `photo-keywording` proposes existing keyword paths for specific photos.
+- [`client-proofing`](skills/client-proofing/SKILL.md) exports local proofs and
+  previews [client favorites](#matching-client-favorites) with the `delivery`
+  toolset. Review unmatched names before approving a new collection.
+- [`export-quality-control`](skills/export-quality-control/SKILL.md) walks through
+  [offline verification](#verify-a-delivery-offline) with the CLI and ExifTool.
+  Hold delivery on GPS warnings or incomplete checks. Neither workflow uploads,
+  shares or overwrites files.
+- `raw-photo-lightroom-preset` includes the full RAW editing and preset workflow.
+
+The three Library prompts load the [write checklist](skills/references/library-writes.md)
+only when needed, through the MCP resource `lightroom://skills/library-writes`.
+If the client cannot read it, stop at a proposal. When using the skills directly
+from a checkout, keep `skills/references/` beside the skill directories.
+The prompts work without a running plug-in. Reading or changing photos needs
+a connection to Lightroom Classic.
+
 ## Something not working?
 
 1. Open Lightroom → **File → Plug-in Manager → Lightroom MCP → Show Status**. Both sockets should say `connected: true`. If not, click **Start Server**.
@@ -229,6 +256,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `summarize_develop_settings` | Read-only medians and ranges of numeric Develop settings by camera and ISO (1–400, 401–1600, 1601–6400, 6401+, unknown). Rating ≥4 by default; optional exported filter intersects rating. Reads up to 200 photos; reports matched/scanned/truncated and settings omitted to keep each group under 6,000 characters. Excludes crop, perspective and white balance. |
 | `get_photo_preview` | JPEG preview of one photo (raw files too), optionally cropped to a rendered-frame region. `size: "cull"` requests 512 for culling; `"detail"` requests 1024 for inspecting details. Numeric sizes 64–2048 and the default 512 remain supported. `save_to` writes the JPEG into a folder and returns its path instead of the image. Lightroom's cached preview can fail with `error loading thumb` for minutes after a Develop change; `render: "export"` renders the current settings through an export instead (about 2 s). Lightroom lists that export in the photo's History, so it only runs when asked, and it is refused for photos with AI masks, whose export can open a blocking dialog. |
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
+| `get_culling_board` | Compare up to 20 cached thumbnails. Optional `suggested_keeper_ids` marks resolved photo IDs from duplicate ranking. MCP Apps hosts can show an interactive board. Other clients get the same numbered JPEG and JSON tile map. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
 | `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
@@ -284,6 +312,8 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `compare_edits` | Compare an unchanged baseline and 1–4 labeled Develop patches on a numbered contact sheet. Requires write access, an online original, no AI masks and Lightroom Classic 14.3+. See [Comparing edits](#comparing-edits). |
 | `set_develop_settings` | Write SDK settings on one photo or up to 100 distinct `items`. Optionally [preview and verify](#preview-and-verify-develop-edits) each edit. |
+| `preview_batch` | [Review Develop edits or AI updates](#review-a-batch-before-writing) without writing. Available in read-only mode. |
+| `approve_batch` | Apply the exact reviewed proposal once, or discard it. Requires write access. |
 | `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
 | `edit_point_colors` | Add a swatch with `SrcHue`, `SrcSat`, `SrcLum`, update fields or delete by index, or clear global swatches. Up to 8 unique sources. Leaves local masks unchanged. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
@@ -548,7 +578,7 @@ checks remote changes or reads account settings.
 
 ### Checking a Develop edit
 
-`get_photo_preview`, `get_photo_previews` and `get_photo_stats` use Lightroom's
+`get_photo_preview`, `get_photo_previews`, `get_culling_board` and `get_photo_stats` use Lightroom's
 cached JPEGs by default. Each successful result reports `rendered_by: "cache"`
 and `freshness: "unknown"`. Even after a long wait, a full-sized JPEG or the
 same histogram twice can still reflect an earlier edit. Read back the Develop
@@ -642,7 +672,20 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
 
 1. Collect photo IDs with `search_photos`. Read existing flags and labels with
    `get_photo_metadata`, and private reasons with `get_ai_metadata`.
-2. Call `get_photo_previews` with at most 20 IDs at a time. The default target
+2. For interactive review, call `get_culling_board` with `photo_ids` and optional
+   numeric `suggested_keeper_ids`. Suggestions start unchecked. Select two
+   previews to compare, then keep the checkboxes selected only for photos
+   you want to change. Choose
+   Pick, Reject or Clear flag and approve the displayed change count. The app
+   calls `set_rating_and_flag` once through the host. Read-only mode and hosts
+   without tool calls allow comparison only. The board loads no remote content.
+   In other clients, review the JPEG against `tiles` and ask before flagging.
+   Use each approved tile's `photo_id` and matching `flag_revision` in parallel
+   `photo_ids` and `flag_revisions` arrays. The board skips checked photos
+   already showing the target flag. A changed catalog, UUID or flag for any
+   photo in the write cancels the whole batch. Refresh after a write.
+   Request `remaining_ids` separately.
+3. For individual images, call `get_photo_previews` with at most 20 IDs at a time. The default target
    edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
    8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.
    Inspect errors separately. Retry `remaining_ids` when `complete` is false.
@@ -653,14 +696,14 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
    The server fits each preview inside 256 × 256 pixels without cropping.
    `size` controls the source request. The grid stays under 3.5 MiB and works
    in read-only mode. With write access, `save_to` returns one grid `path`.
-3. Propose rejects with a reason per photo and show the list to the user before
+4. Propose rejects with a reason per photo and show the list to the user before
    writing. Keep uncertain shots for review; do not reject them automatically.
-4. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark
+5. For approved clear failures, call `set_rating_and_flag` with `flag: "reject"`. Mark
    uncertain photos with `set_color_label` using `label: "yellow"` for
    “needs a look”. Preserve existing labels unless the user approves replacing
    them. Store each decision's reason with `set_ai_metadata` in its `reason`
    field (private plug-in field `aiReason`), never as keywords.
-5. Verify flags and labels with `get_photo_metadata`, and reasons with
+6. Verify flags and labels with `get_photo_metadata`, and reasons with
    `get_ai_metadata`. Undo a reject with `set_rating_and_flag` and `flag: "none"`;
    restore the previous label and reason when undoing the whole decision.
 
@@ -717,6 +760,42 @@ call `compare_edits` with
   `photo_id` and the comparison's `revision` as `expected_revision` in
   `set_develop_settings`. This skips a source that changed after comparison.
   `baseline_settings` lists the original values available for the requested keys.
+
+### Review a batch before writing
+
+Enable `develop`. Call `preview_batch` with 1–100 distinct numeric photo IDs.
+For example, to review different adjustments on two photos, send
+
+```json
+{"items":[{"photo_id":42,"settings":{"Exposure2012":0.35}},{"photo_id":43,"settings":{"Contrast2012":8}}]}
+```
+
+For AI updates, send `{"ai_photo_ids":[42,43]}` instead. Lightroom can open
+a dialog during an update. Verification covers saved AI mask markers only.
+
+- Apps hosts show the same `proposal` returned in text and structured data.
+  Review each photo ID, effective settings or AI component count, warnings,
+  exclusions and snapshot policy. Previewing creates no snapshots or edits.
+  A change in Lightroom selection never changes the targets.
+- **Wait for explicit user approval.** In a text client, pass the entire
+  preview result (`proposal_id` and unchanged `proposal`) to `approve_batch`
+  with `decision` set to `approve` or `cancel`. The app buttons do this for
+  you. Read-only and empty previews have no approval ID. Only the last
+  eight actionable previews in the same client session are available.
+  Either decision consumes the ID. Preview again after any change or restart.
+- The plug-in checks the catalog, photo identities and Develop revisions
+  before the first write. Each edit also checks its revision and requires
+  a confirmed pre-edit snapshot. A late conflict skips that photo.
+  Hosts that support progress receive per-photo updates. Stopping a running
+  batch leaves committed edits in place.
+- Check `results` for states and snapshot IDs. After interruption, use
+  `get_operation_status` with the `proposal_id` as `operation_id` unless
+  you supplied a separate operation ID. Inspect History and list snapshots
+  if the outcome is uncertain. For a new preview, include only photos whose
+  edit never started (`remaining_ids` or `pending_ai_ids`). A skipped edit can still
+  leave a pre-edit snapshot. Check AI Edit Status for
+  `ai_failed_ids`. Restoring a snapshot replaces all Develop edits on
+  that photo, including subsequent changes.
 
 ### Preview and verify Develop edits
 
@@ -834,6 +913,15 @@ Call `preview_favorites` with a new top-level collection `name`, the saved `cata
 #### Verify a delivery offline
 
 Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool (`exiftool.exe` on Windows) in a trusted, absolute directory on PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
+
+If the command is missing from PATH, use the absolute path to the standalone
+binary or run Node with a trusted local entry point. Replace the example path
+with the installed npm package or unpacked desktop bundle location.
+
+```sh
+node "/path/to/@mskalski/lightroom-mcp/dist/index.js" verify-export proof.json
+node "/path/to/bundle/server/dist/index.js" verify-export proof.json
+```
 
 The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. Unknown dimensions, common for raw files, appear as `null` and fail only if a size was expected. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
 

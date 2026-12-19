@@ -1079,6 +1079,14 @@ local function requireLocalId(id)
     end
 end
 
+local function confirmAI(catalog, photo, count)
+    if not DevelopSession.waitFor(function()
+        return verifiedAI(catalog, photo, count)
+    end, AI_UPDATE_WAIT_SECONDS) then
+        error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+    end
+end
+
 -- A nil count means we stopped before calling the SDK. Once attempted, even
 -- a late cancellation must wait for verification and never offer a blind retry.
 local function updateOneAI(catalog, photo, dryRun, stopped)
@@ -1096,11 +1104,7 @@ local function updateOneAI(catalog, photo, dryRun, stopped)
         error(err, 0)
     end
     if not attempted then return nil end
-    if not DevelopSession.waitFor(function()
-        return verifiedAI(catalog, photo, count)
-    end, AI_UPDATE_WAIT_SECONDS) then
-        error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
-    end
+    confirmAI(catalog, photo, count)
     return count
 end
 
@@ -1540,7 +1544,7 @@ end
 
 -- Per-photo settings for many photos: every item is checked before the one
 -- write gate opens, so a bad item writes nothing.
-local function setDevelopSettingsBatch(args, context)
+local function resolveSettingsBatch(args)
     if args.photo_id ~= nil or args.settings ~= nil then
         error("Provide photo_id and settings, or items, not both")
     end
@@ -1584,7 +1588,53 @@ local function setDevelopSettingsBatch(args, context)
         end
     end
 
-    if inspect then return checked.run(catalog, photos, missing, args, context) end
+    return catalog, photos, missing, inspect
+end
+
+local function resolveReview(request)
+    if request.items then
+        if request.ai_photo_ids then error("Choose settings or AI updates") end
+        for _, item in ipairs(request.items) do requireLocalId(item.photo_id) end
+        return resolveSettingsBatch({ items = request.items, dry_run = true })
+    end
+    local ids = request.ai_photo_ids
+    if type(ids) ~= "table" or #ids < 1 or #ids > 100 then error("Provide 1 to 100 IDs") end
+    local seen = {}
+    for _, id in ipairs(ids) do
+        requireLocalId(id)
+        if seen[id] then error("Duplicate AI target") end
+        seen[id] = true
+    end
+    local catalog = LrApplication.activeCatalog()
+    local targets, missing = {}, {}
+    for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, ids)) do
+        if entry.photo then
+            targets[#targets + 1] = { photo = entry.photo, ai = { update = updateAI, verify = confirmAI } }
+        else
+            missing[#missing + 1] = tostring(entry.id)
+        end
+    end
+    return catalog, targets, missing
+end
+
+function DevelopHandler.previewBatch(args, context)
+    return require('BatchReview').preview(args, context, resolveReview)
+end
+
+function DevelopHandler.approveBatch(args, context)
+    if args.decision ~= "approve" then error("Explicit approval required") end
+    local function apply()
+        return require('BatchReview').apply(args.proposal, context, resolveReview)
+    end
+    if args.proposal.request.ai_photo_ids then
+        return DevelopSession.run("approve_batch", LrApplication.activeCatalog(), false, apply)
+    end
+    return apply()
+end
+
+local function setDevelopSettingsBatch(args, context)
+    local catalog, photos, missing, inspect = resolveSettingsBatch(args)
+    if inspect then return require('CheckedDevelop').run(catalog, photos, missing, args, context) end
     if #photos > 0 then
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do

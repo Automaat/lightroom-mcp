@@ -3,6 +3,7 @@ local LrApplication = import 'LrApplication'
 local CatalogWrite = require 'CatalogWrite'
 local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
+local PhotoSummary = require 'PhotoSummary'
 local Log = require 'Log'
 
 local OrganizationHandler = {}
@@ -403,6 +404,18 @@ function OrganizationHandler.setRatingAndFlag(args)
     local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
 
     catalog:withWriteAccessDo("Set Rating and Flag", function()
+        -- Validate the entire selection under the same gate before changing any flag.
+        if args.flag_revisions ~= nil then
+            if hasRating or #args.flag_revisions ~= #resolved or #resolved ~= #args.photo_ids then
+                error("Expected one flag revision per photo and no rating", 0)
+            end
+            local catalogId = PhotoSummary.catalogId(catalog)
+            for index, entry in ipairs(resolved) do
+                if not entry.photo or PhotoSummary.flagRevision(catalogId, entry.photo) ~= args.flag_revisions[index] then
+                    error("Photo or flag changed. Refresh the culling board.", 0)
+                end
+            end
+        end
         for _, entry in ipairs(resolved) do
             if entry.photo then
                 if hasRating then entry.photo:setRawMetadata('rating', ratingValue) end

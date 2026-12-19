@@ -1,18 +1,15 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server';
-import { SKILL_TEXT } from './skill-content.js';
+import { SKILLS } from './skill-content.js';
 
-export const SKILL_PROMPT = {
-  name: 'raw-photo-lightroom-preset',
-  title: 'RAW Photo Lightroom Preset',
-  description: 'Closed-loop RAW editing, reference matching and Lightroom preset workflow.',
-};
+export const SKILL_PROMPTS = SKILLS.map(({ name, title, description }) => ({ name, title, description }));
 
 export function getSkillPrompt(name: string) {
-  if (name !== SKILL_PROMPT.name) {
+  const prompt = SKILLS.find(skill => skill.name === name);
+  if (!prompt) {
     throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown prompt: ${name}`);
   }
   return {
-    description: SKILL_PROMPT.description,
-    messages: [{ role: 'user' as const, content: { type: 'text' as const, text: SKILL_TEXT } }],
+    description: prompt.description,
+    messages: [{ role: 'user' as const, content: { type: 'text' as const, text: prompt.text } }],
   };
 }

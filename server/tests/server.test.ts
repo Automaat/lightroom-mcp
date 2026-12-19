@@ -19,6 +19,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   summarize_develop_settings: 'read-only',
   get_photo_preview: 'read-only',
   get_photo_previews: 'read-only',
+  get_culling_board: 'read-only',
   get_photo_stats: 'read-only',
   find_duplicate_groups: 'read-only',
   set_gps: 'destructive',
@@ -76,6 +77,8 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   resume_operation: 'destructive',
   match_photo_style: 'destructive',
   compare_edits: 'destructive',
+  preview_batch: 'read-only',
+  approve_batch: 'destructive',
   set_develop_settings: 'destructive',
   get_point_colors: 'read-only',
   edit_point_colors: 'destructive',
@@ -395,7 +398,7 @@ describe('createMcpServer', () => {
   describe('toolset selection', () => {
     const coreNames = [
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
-      'get_photo_previews', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
+      'get_photo_previews', 'get_culling_board', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
       'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'get_operation_status', 'list_folders',
       'get_folder_photos', 'resolve_photo_ids', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
@@ -412,10 +415,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 71, ['core', 'develop']],
-      ['masks', 54, ['core', 'masks']],
-      ['develop,masks', 87, ['core', 'develop', 'masks']],
-      ['all', 101, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
+      ['develop', 74, ['core', 'develop']],
+      ['masks', 55, ['core', 'masks']],
+      ['develop,masks', 90, ['core', 'develop', 'masks']],
+      ['all', 104, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -647,10 +650,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 101 tools', async () => {
+    it('returns all 104 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(101);
+      expect(tools).toHaveLength(104);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -782,7 +785,10 @@ describe('createMcpServer', () => {
     pair = await connect({ ready: false });
     expect(pair.client.getServerCapabilities()).toMatchObject({ prompts: {}, tools: {} });
     const { prompts } = await pair.client.listPrompts();
-    expect(prompts).toHaveLength(1);
+    expect(prompts.map(prompt => prompt.name)).toEqual([
+      'raw-photo-lightroom-preset', 'photo-culling', 'catalog-cleanup', 'photo-keywording',
+      'client-proofing', 'export-quality-control',
+    ]);
     expect(prompts[0].name).toBe('raw-photo-lightroom-preset');
     const result = await pair.client.getPrompt({ name: prompts[0].name });
     expect(result.messages).toEqual([{

@@ -38,6 +38,7 @@ import {
 // so a timed-out call is cancelled. Others are left to finish: an export
 // cancelled on timeout would drop the remaining_ids its late reply carries.
 const CHUNKED_WRITE_ACTIONS = new Set([
+  "approve_batch",
   "set_keywords", "set_location", "set_gps", "set_metadata", "apply_metadata_preset",
   "build_smart_previews", "remove_smart_previews", "rotate_photos", "compare_edits",
 ]);
@@ -180,7 +181,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
     timeoutMs: requestTimeoutMs,
     actionTimeoutsMs: actionTimeoutsMs(requestTimeoutMs, PING_TIMEOUT_MS),
     isWriteAction: (action) => WRITE_ACTIONS.has(action),
-    cancelsOnTimeout: (action) => action === "audit_catalog" || CHUNKED_WRITE_ACTIONS.has(action),
+    cancelsOnTimeout: (action) => action === "audit_catalog" || action === "preview_batch" || CHUNKED_WRITE_ACTIONS.has(action),
   });
   const liveness = new PluginLiveness();
   const unresponsive = new UnresponsiveReporter({

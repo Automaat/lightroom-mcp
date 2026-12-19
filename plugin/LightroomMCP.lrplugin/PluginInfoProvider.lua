@@ -257,6 +257,7 @@ local DISPATCH = {
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_previews = HandlerPreview.getPhotoPreviews,
+    get_culling_board = HandlerPreview.getCullingBoard,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     get_photo_stats = HandlerPreview.getPhotoStats,
     set_gps = HandlerMetadata.setGps,
@@ -294,6 +295,8 @@ local DISPATCH = {
     resume_operation = HandlerDevelop.resumeOperation,
     match_photo_style = HandlerDevelop.matchPhotoStyle,
     set_develop_settings = HandlerDevelop.setDevelopSettings,
+    preview_batch = HandlerDevelop.previewBatch,
+    approve_batch = HandlerDevelop.approveBatch,
     set_crop = HandlerDevelop.setCrop,
     set_process_version = HandlerDevelop.setProcessVersion,
     set_upright_guides = HandlerUpright.setGuides,
@@ -415,6 +418,7 @@ local LONG_ACTIONS = {
     rotate_photos = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     update_ai_settings = true,
+    approve_batch = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,
     resume_operation = true,
@@ -426,6 +430,7 @@ local LONG_ACTIONS = {
 local CHUNKED_ACTIONS = {
     audit_catalog = true,
     set_develop_settings = true,
+    preview_batch = true,
     set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
     apply_metadata_preset = true,
 }
