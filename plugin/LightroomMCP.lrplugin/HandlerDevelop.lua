@@ -11,6 +11,7 @@ local CatalogWrite = require 'CatalogWrite'
 local BatchReceipt = require 'BatchReceipt'
 local PhotoLookup = require 'PhotoLookup'
 local DevelopSession = require 'DevelopSession'
+local Revision = require 'DevelopRevision'
 local RuntimeSupport = require 'RuntimeSupport'
 local GuardedMaskWrite = require 'GuardedMaskWrite'
 local ImageFrame = require 'ImageFrame'
@@ -868,6 +869,7 @@ local function readAIComponents(catalog, photo)
 end
 
 local function updateAI(photo)
+    Revision.invalidate(photo)
     if photo:updateAISettings() == false then
         error("AI update did not complete. Inspect the photo before retrying.")
     end
@@ -1279,12 +1281,15 @@ local function presetPlan(args)
     return {
         selector = { preset_uuid = selected.uuid, preset_scope = selected.scope },
         settings = settings,
-        apply = function(photo)
+        apply = function(photo, expected)
+            local applied
             if selected.scope == "plugin" then
-                return photo:applyDevelopPreset(selected.preset, _PLUGIN)
+                applied = photo:applyDevelopPreset(selected.preset, _PLUGIN)
             else
-                return photo:applyDevelopPreset(selected.preset)
+                applied = photo:applyDevelopPreset(selected.preset)
             end
+            if applied ~= false then Revision.wrote(photo, expected, ALLOWED_DEVELOP_SETTING_LOOKUP) end
+            return applied
         end,
         preset = selected,
     }
@@ -1310,8 +1315,10 @@ function DevelopHandler.applyDevelopPreset(args, context)
         return previewDevelopSettings(catalog, resolved, normalizedPresetSettings(selectedPreset.preset), true)
     end
 
-    local expectedAI = AIMaskData.scan(callPresetMethod(selectedPreset.preset, "getSetting")).count
-    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context, plan.apply)
+    local values = callPresetMethod(selectedPreset.preset, "getSetting")
+    local expectedAI = AIMaskData.scan(values).count
+    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context,
+        function(photo) return plan.apply(photo, values) end)
     local message = batch.message
     if expectedAI > 0 and #batch.applied > 0 and message then
         message = message .. " Reapplying the preset to changed photos stacks their masks."
@@ -1382,7 +1389,11 @@ local function copyPlan(catalog, args)
         selector = { source_id = tostring(source.localIdentifier), settings = args.settings },
         settings = function() return copyValues(source:getDevelopSettings(), args.settings) end,
         values = toApply,
-        apply = function(photo) return photo:applyDevelopSettings(toApply, "Copy Develop Settings") end,
+        apply = function(photo)
+            local applied = photo:applyDevelopSettings(toApply, "Copy Develop Settings")
+            if applied ~= false then Revision.wrote(photo, toApply, ALLOWED_DEVELOP_SETTING_LOOKUP) end
+            return applied
+        end,
     }
 end
 
@@ -1502,6 +1513,7 @@ function DevelopHandler.matchPhotoStyle(args)
                 end)
                 catalog:withWriteAccessDo('Match Photo Style', function()
                     entry.photo:applyDevelopSettings(settings)
+                    Revision.wrote(entry.photo, settings)
                 end)
                 results[#results + 1] = {
                     photo_id = tostring(entry.id), snapshot = snapshot, settings_changed = changed,
@@ -1572,7 +1584,7 @@ local function setDevelopSettingsBatch(args, context)
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do
                 target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
-                checked.wrote(target.photo)
+                Revision.wrote(target.photo, target.settings)
             end
         end)
     end
@@ -1607,8 +1619,9 @@ function DevelopHandler.setDevelopSettings(args, context)
     end
 
     catalog:withWriteAccessDo("Set Develop Settings", function()
-        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
-        checked.wrote(photo)
+        local values = withIncrementalWhiteBalance(args.settings)
+        photo:applyDevelopSettings(values, "Set Develop Settings")
+        Revision.wrote(photo, values)
         applied = true
     end)
 
@@ -1679,6 +1692,7 @@ local function restoreCrop(catalog, photo, before)
     local wrote = LrTasks.pcall(function()
         catalog:withWriteAccessDo("Set Crop (restore)", function()
             photo:applyDevelopSettings(before, "Set Crop (restore)")
+            Revision.wrote(photo, before)
         end)
     end)
     return wrote and DevelopSession.waitFor(function()
@@ -1718,6 +1732,7 @@ local function setCropOn(catalog, photo, photoId, left, top, right, bottom, rela
     catalog:withWriteAccessDo("Set Crop", function()
         frame.requireCurrent(photo)
         photo:applyDevelopSettings(crop, "Set Crop")
+        Revision.wrote(photo, crop)
     end)
 
     local after, kept
@@ -1867,6 +1882,7 @@ local function denoisePhoto(catalog, photo, amount)
     end
 
     local change = hasDenoise and panel.denoiseState and true or false
+    Revision.controller(photo)
     local ok, err = LrTasks.pcall(function()
         if change then
             LrDevelopController.changeDenoiseAmount(amount)
@@ -2050,6 +2066,7 @@ local function changeProcessVersion(catalog, photo, version, state)
             ok, err = LrTasks.pcall(function()
                 catalog:withWriteAccessDo("Change Process Version", function()
                     photo:applyDevelopSettings({ ProcessVersion = rawVersions[version] })
+                    Revision.invalidate(photo)
                 end)
             end)
             confirmed = ok and DevelopSession.waitFor(function()

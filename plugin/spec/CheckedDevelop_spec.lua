@@ -31,7 +31,15 @@ local function fixture(count)
     end
     local hashes, serial = {}, 0
     helper.installImport({
-        LrApplication = { activeCatalog = function() return f.catalog end },
+        LrApplication = {
+            activeCatalog = function() return f.catalog end,
+            developPresetFolders = function()
+                return { { getName = function() return "Folder" end, getDevelopPresets = function()
+                    return { { getName = function() return "Test" end,
+                        getSetting = function() return { Exposure2012 = 2 } end } }
+                end } }
+            end,
+        },
         LrDigest = { SHA256 = { digest = function(text)
             if not hashes[text] then
                 serial = serial + 1
@@ -50,9 +58,14 @@ local function fixture(count)
         LrApplicationView = {}, LrSelection = {},
     })
     for _, name in ipairs({ "BatchReceipt", "HandlerDevelop", "PhotoSummary", "CatalogWrite",
-        "CheckedDevelop", "OperationStatus" }) do package.loaded[name] = nil end
+        "CheckedDevelop", "DevelopRevision", "HandlerSnapshots", "OperationStatus" }) do package.loaded[name] = nil end
     package.loaded.GuardedMaskWrite = { preflight = function() end }
-    f.run = (require 'HandlerDevelop').setDevelopSettings
+    f.handler = require 'HandlerDevelop'
+    local session = package.loaded.DevelopSession
+    package.loaded.DevelopSession = { withPhoto = function(_, _, _, fn) return fn() end }
+    f.snapshotHandler = require 'HandlerSnapshots'
+    package.loaded.DevelopSession = session
+    f.run = f.handler.setDevelopSettings
     f.settings = f.photos[1]:getDevelopSettings()
     return f
 end
@@ -195,6 +208,85 @@ describe("Checked Develop settings", function()
             assert.equals("conflict", f.run(item(1, token)).results[1].state)
             assert.equals(1, f.writes)
         end
+    end)
+
+    it("rejects stale scoped restores across copy and preset writes even within one editCount", function()
+        for _, writer in ipairs({ "copy", "preset" }) do
+            local f = fixture()
+            local first = f.run({ photo_id = 1, verify = true, settings = { Exposure2012 = 1 } }).results[1]
+            local pending
+            f.apply = function(_, values) pending = values end
+            if writer == "copy" then
+                f.photos[2]:getDevelopSettings().Exposure2012 = 2
+                f.handler.copyDevelopSettings({ source_id = 2, target_ids = { 1 }, settings = { "Exposure2012" } })
+            else
+                f.photos[1].applyDevelopPreset = function(_, preset) pending = preset:getSetting() end
+                f.handler.applyDevelopPreset({ photo_ids = { 1 }, preset_name = "Test" })
+            end
+            f.apply = nil
+            assert.equals(2, pending.Exposure2012)
+            local restore = { photo_id = 1, expected_revision = first.revision, settings = { Exposure2012 = 0 } }
+            local writes = f.writes
+            assert.equals("conflict", f.run(restore).results[1].state)
+            assert.equals("conflict", f.run({ verify = true, items = { item(1) } }).results[1].state)
+            assert.equals(writes, f.writes)
+            f.settings.Exposure2012 = pending.Exposure2012
+            assert.equals("conflict", f.run(restore).results[1].state)
+            assert.equals(2, f.settings.Exposure2012)
+            local fresh = f.run({ dry_run = true, items = { item(1) } }).results[1]
+            assert.equals("preview", fresh.state)
+            f.settings.Exposure2012 = 1
+            assert.equals("conflict", f.run(restore).results[1].state)
+            assert.equals(writes, f.writes)
+        end
+    end)
+
+    it("refuses false unchanged reverts and snapshot restores until all outstanding fields settle", function()
+        for _, verify in ipairs({ false, true }) do
+            local f = fixture()
+            f.apply = function() end
+            local first = f.run({ photo_id = 1, verify = verify, settings = { Exposure2012 = 1 } })
+            if verify then
+                assert.equals("unverified", first.results[1].state)
+                assert.is_nil(first.results[1].revision)
+            end
+            f.run({ items = { { photo_id = 1, settings = { Contrast2012 = 10 } } } })
+            f.settings.Contrast2012 = 10
+            f.apply = nil
+            local revert = { photo_id = 1, verify = true, settings = { Exposure2012 = 0 } }
+            local stale = f.run(revert)
+            assert.is_false(stale.success)
+            assert.equals("conflict", stale.results[1].state)
+            assert.is_nil(stale.results[1].revision)
+            assert.equals(2, f.writes)
+            local applied = 0
+            f.snapshots[1] = { { name = "Restore", snapshotID = 1 } }
+            f.photos[1].applyDevelopSnapshot = function() applied = applied + 1 end
+            local function restore() f.snapshotHandler.apply({ photo_id = 1, snapshot_id = "1" }) end
+            assert.has_error(restore)
+            assert.equals(0, applied)
+            f.settings.Exposure2012 = 1
+            assert.equals("verified", f.run(revert).results[1].state)
+            assert.equals(3, f.writes)
+            assert.equals(0, f.settings.Exposure2012)
+            restore()
+            assert.equals(1, applied)
+            assert.equals("conflict", f.run(revert).results[1].state)
+            f.settings.Exposure2012 = 1
+            assert.equals("verified", f.run(revert).results[1].state)
+        end
+    end)
+
+    it("refuses a snapshot restore when a user edit lands while opening Develop", function()
+        local f = fixture()
+        f.snapshots[1] = { { name = "Restore", snapshotID = 1 } }
+        local applied = false
+        f.photos[1].applyDevelopSnapshot = function() applied = true end
+        f.before = function() f.settings.Contrast2012 = 42 end
+        assert.has_error(function() f.snapshotHandler.apply({ photo_id = 1, snapshot_id = "1" }) end,
+            "Develop settings changed before restore")
+        assert.is_false(applied)
+        assert.equals(42, f.settings.Contrast2012)
     end)
 
     it("releases the photo guard after an SDK failure", function()

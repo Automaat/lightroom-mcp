@@ -2,17 +2,10 @@ local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 local BatchReceipt = require 'BatchReceipt'
 local CatalogWrite = require 'CatalogWrite'
+local Revision = require 'DevelopRevision'
 local PhotoSummary = require 'PhotoSummary'
 
 local CheckedDevelop = {}
-local inFlight, generations = {}, {}
-
--- A write can outlive the read-back budget. Invalidate earlier tokens
--- immediately, even while Lightroom is still serving the old values.
-function CheckedDevelop.wrote(photo)
-    local id = photo.localIdentifier
-    generations[id] = (generations[id] or 0) + 1
-end
 
 function CheckedDevelop.validate(args, items)
     for _, key in ipairs({ "dry_run", "verify", "pre_edit_snapshot" }) do
@@ -32,21 +25,14 @@ function CheckedDevelop.validate(args, items)
     return checked
 end
 
-local function equal(a, b)
-    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
-    if #a ~= #b then return false end
-    for i, value in ipairs(a) do if b[i] ~= value then return false end end
-    return true
-end
-
 local function preview(target, before)
     local fields, changed = {}, false
     for key, requested in pairs(target.settings) do
         local value = before[key]
-        local same = equal(value, requested)
+        local same = Revision.equal(value, requested)
         fields[key] = {
             before = value, requested = requested,
-            tolerance = type(requested) == "number" and (key == "Exposure2012" and 0.005 or 1e-6) or 0,
+            tolerance = Revision.tolerance(key, requested),
             status = same and "unchanged" or (value == nil and "unavailable" or "would_change"),
         }
         if not same then changed = true end
@@ -62,10 +48,9 @@ local function compare(fields, saved)
         if value == nil then
             field.status = "unavailable"
             verified = false
-        elseif equal(value, field.requested) then
-            field.status = equal(field.before, value) and "unchanged" or "applied"
-        elseif type(value) == "number" and type(field.requested) == "number"
-            and math.abs(value - field.requested) <= field.tolerance then
+        elseif Revision.equal(value, field.requested) then
+            field.status = Revision.equal(field.before, value) and "unchanged" or "applied"
+        elseif Revision.matches(key, field.requested, value) then
             field.status = "normalized"
         else
             field.status = "mismatched"
@@ -86,7 +71,8 @@ local function current(catalogId, photo, row)
     row.uuid = uuid
     local settings = photo:getDevelopSettings()
     if type(settings) ~= "table" then error("Develop settings unavailable", 0) end
-    return settings, BatchReceipt.fingerprint({ catalogId, uuid, settings, generations[photo.localIdentifier] or 0 })
+    if not Revision.confirmed(photo, settings) then return settings, nil end
+    return settings, BatchReceipt.fingerprint({ catalogId, uuid, settings, Revision.generation(photo) })
 end
 
 local function snapshotId(photo, name)
@@ -111,6 +97,11 @@ local function process(catalog, target, row, args, result, stopped, budget)
         return settings, revision
     end
     local before, revision = read()
+    if not revision then
+        row.state = "conflict"
+        row.reason = "Develop edit still pending. Wait for Lightroom to confirm it, then preview again."
+        return false
+    end
     row.revision = revision
     local changed
     row.settings, changed = preview(target, before)
@@ -141,6 +132,7 @@ local function process(catalog, target, row, args, result, stopped, budget)
         row.snapshot_name = name
         row.snapshot_id = snapshotId(photo, name)
     end
+    local generation
     if not write("Set Develop Settings", function()
         if row.snapshot_id and snapshotId(photo, row.snapshot_name) ~= row.snapshot_id then
             error("Pre-edit snapshot changed", 0)
@@ -148,7 +140,8 @@ local function process(catalog, target, row, args, result, stopped, budget)
         if photo:applyDevelopSettings(target.settings, "Set Develop Settings") == false then
             error("Develop write rejected", 0)
         end
-        CheckedDevelop.wrote(photo)
+        Revision.wrote(photo, target.settings)
+        generation = Revision.generation(photo)
     end) then return false end
     row.applied = true
     result.applied = result.applied + 1
@@ -158,8 +151,10 @@ local function process(catalog, target, row, args, result, stopped, budget)
     -- retries both per photo and across the call. Never roll back on a race.
     for attempt = 1, 6 do
         local saved, after = read()
-        row.revision = after
-        if compare(row.settings, saved) then
+        local matched = compare(row.settings, saved)
+        if Revision.generation(photo) ~= generation then break end
+        if after and matched then
+            row.revision = after
             row.state = "verified"
             return true
         end
@@ -184,14 +179,13 @@ function CheckedDevelop.run(catalog, targets, missing, args, context)
         result.results[i] = row
         if stopped() then
             row.state = "cancelled"
-        elseif inFlight[id] then
+        elseif not Revision.beginCheck(target.photo) then
             row.state = "conflict"
             row.reason = "Another checked Develop edit is in progress"
             result.failed = result.failed + 1
         else
-            inFlight[id] = true
             local ok, success = LrTasks.pcall(process, catalog, target, row, args, result, stopped, budget)
-            inFlight[id] = nil
+            Revision.endCheck(target.photo)
             if not ok then
                 row.state = row.applied and "unverified" or "failed"
                 row.reason = tostring(success)

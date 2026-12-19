@@ -1,6 +1,7 @@
 local LrApplication = import 'LrApplication'
 local PhotoLookup = require 'PhotoLookup'
 local DevelopSession = require 'DevelopSession'
+local Revision = require 'DevelopRevision'
 
 local Handler = {}
 
@@ -65,10 +66,12 @@ function Handler.apply(args)
     nonempty(args.snapshot_id, 'snapshot_id')
     local catalog, photo = resolve(args, PhotoLookup.resolveOneForWrite)
     find(photo, args.snapshot_id)
+    local before, generation
+    catalog:withReadAccessDo(function() before, generation = Revision.beforeRestore(photo) end)
     DevelopSession.withPhoto('apply_develop_snapshot', catalog, photo, function()
         catalog:withWriteAccessDo('Apply Develop Snapshot', function()
             local snapshot = find(photo, args.snapshot_id)
-            photo:applyDevelopSnapshot(snapshot.snapshotID)
+            Revision.restore(photo, snapshot.snapshotID, before, generation)
         end)
     end)
     return { success = true, photo_id = args.photo_id, snapshot_id = args.snapshot_id }

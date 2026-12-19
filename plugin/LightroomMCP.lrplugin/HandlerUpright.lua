@@ -7,6 +7,7 @@ local DevelopSession = require 'DevelopSession'
 local ImageFrame = require 'ImageFrame'
 local Log = require 'Log'
 local PhotoLookup = require 'PhotoLookup'
+local Revision = require 'DevelopRevision'
 local UprightGuides = require 'UprightGuides'
 
 local UprightHandler = {}
@@ -66,6 +67,7 @@ local function restore(catalog, photo, saved, previousTransform)
         local wrote, writeError = LrTasks.pcall(function()
             catalog:withWriteAccessDo(RESTORE_HISTORY_NAME, function()
                 photo:applyDevelopSettings(settings, RESTORE_HISTORY_NAME)
+                Revision.invalidate(photo)
             end)
         end)
         if not wrote then
@@ -124,6 +126,7 @@ local function writeSettings(catalog, photo, settings, historyName, frame)
     catalog:withWriteAccessDo(historyName, function()
         if frame then frame.requireCurrent(photo) end
         photo:applyDevelopSettings(settings, historyName)
+        Revision.invalidate(photo)
     end)
 end
 

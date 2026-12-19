@@ -664,9 +664,12 @@ Inspect `results[0].settings` and copy `results[0].revision` into
 ```
 
 - A revision covers the catalog, photo UUID, full Develop settings and
-  the plug-in's count of setting writes to the photo in this session.
-  Refresh previews after a plug-in restart. An overlapping checked call
-  reports a conflict until the first call finishes reading back that photo.
+  edits made through other Develop tools in the same plug-in session.
+  Refresh previews after a plug-in restart. A checked call reports
+  `conflict` while a previous edit is pending, even for an apparently
+  unchanged value. Wait for Lightroom to show the change and preview
+  again. Snapshot restores also refuse pending edits. If Lightroom ignores
+  a requested value, inspect it in Develop before making further changes.
   Rapid edits can share an `editCount`. A stale token produces `conflict`
   and skips that photo. An item without a token has no preview precondition.
 - `verify: true`, a revision check or `pre_edit_snapshot: true` enables
