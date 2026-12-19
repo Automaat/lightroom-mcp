@@ -207,7 +207,7 @@ a connection to Lightroom Classic.
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status and matches client favorites. The `analysis` group checks catalog issues. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status and matches client favorites. The `analysis` group checks catalog issues and offers optional local visual search. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
@@ -278,6 +278,8 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `rename_collection` | Rename a regular or smart collection with `collection_name` (listed path or unique name) and `new_name` (one name). Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `move_collection` | Move a regular or smart collection by `collection_name` to an existing `parent` set path such as `Trips / 2026`, or pass `to_root: true` for the top level. Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
+| `update_visual_index` | Refresh or delete local embeddings for up to 16 approved UUIDs. Requires [local visual search](#local-visual-search) and write access. |
+| `search_visual_index` | Rank a filtered page by text or a reference photo and report indexing coverage. Requires [local visual search](#local-visual-search). |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `preview_favorites` | [Match Pic-Time and Pixieset favorites](#matching-client-favorites) to photos and preview a collection. Read-only. Requires `delivery`. |
 | `create_favorites_collection` | Create the previewed collection with only the approved photo IDs. Requires `delivery` and write access. |
@@ -973,15 +975,17 @@ Env vars:
 | `LIGHTROOM_MCP_RECEIPT_SECRET` | unset | Private 64-digit lowercase hex value per client for [resumable Develop batches](#resuming-a-preset-or-copy-batch). Keep it across restarts. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`, `apply_metadata_preset`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
-| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference) only. |
+| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). |
+| `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
 
 ### Optional local image inference
 
 `infer-image` runs one trusted ONNX graph on one approved JPEG and prints a JSON
-tensor. It works without Lightroom. MCP startup and tool calls never launch the
-worker, even with `--toolsets all`. No Python dependencies or models ship with
+tensor. It works without Lightroom. MCP startup never launches the worker.
+Only explicitly enabled visual search tools can invoke it from MCP.
+No Python dependencies or models ship with
 the server. There is no installer, model lookup, remote fallback or index in
 this command.
 
@@ -1056,6 +1060,74 @@ Append the absolute path to the provisioned interpreter to also exercise
 real inference on generated red and blue JPEGs. The repository-authored
 99-byte GlobalAveragePool graph in that script is MIT licensed, has no
 trained weights and uses no downloaded images.
+
+### Local visual search
+
+Enable the `analysis` toolset and set both inference variables in the server
+environment. Restart the server. No photos are indexed on startup. Approve
+local processing for each call and approve the exact UUIDs before any write.
+Use a private local directory. Photo embeddings and queries are sensitive.
+The MCP host sees the query and results. The server sends no data to a model
+service and never downloads models or dependencies.
+
+Use the [local inference](#optional-local-image-inference) Python environment.
+For text, provision `tokenizers==0.23.3` from trusted wheels. Supply a vetted,
+licensed pair of **projected CLIP** ONNX encoders from the same checkpoint
+and its matching Hugging Face tokenizer. Each graph must be self-contained,
+at most 256 MiB (use quantized weights if needed), CPU compatible and exported
+with fixed shapes. Use a single float32 output `[1,D]` per graph, D ≤ 4096.
+
+| File in the configured directory | Input |
+| --- | --- |
+| `vision.onnx` | float32 `[1,3,224,224]`. RGB, bicubic short-edge resize, center crop and OpenAI CLIP mean/std. |
+| `text.onnx` | int64 `input_ids` and optional `attention_mask`, both `[1,77]`. |
+| `tokenizer.json` | Up to 8 MiB. Include CLIP preprocessing and start/end tokens 49406/49407. Truncate at 77 tokens and pad with 49407. |
+
+Set `LIGHTROOM_MCP_CLIP` to a JSON string like the following, replacing the
+placeholders with independently verified lowercase SHA-256 digests.
+
+```json
+{"directory":"/private/local/clip","vision":"VISION_HASH","text":"TEXT_HASH","tokenizer":"TOKENIZER_HASH"}
+```
+
+1. Get `catalog_id` and exact UUIDs with `search_photos` or
+   `get_selected_photos` and `include_revision:true`. With consent, call
+   `update_visual_index` with
+   `{"catalog_id":"…","allow_processing":true,"action":"refresh","uuids":["…","…"]}`.
+   Only changed or missing entries need a preview. Each photo runs separately
+   with a 30-second worker deadline. Supply an MCP progress token for counts.
+   Cancelling stops the worker and leaves completed entries available.
+   Repeat the request to resume and inspect each row's status. An invalid JPEG,
+   failed inference or timeout is reported for that UUID. Other photos continue.
+   Runtime and integrity errors stop the batch.
+2. Call `search_visual_index` with
+   `{"catalog_id":"…","allow_processing":true,"text":"a sailboat at sunset","filters":{"rating":4},"top_k":10}`.
+   Replace `text` with `reference_uuid` for a current indexed photo to find
+   neighbors, excluding itself. The optional filters match `search_photos`.
+   Each response ranks up to 500 Library matches by cosine similarity, reports
+   current, missing, stale and other-model coverage, and returns current IDs.
+   Pass `next_offset` as `offset` until null. For overall top K, merge the
+   pages by descending score and keep K. Library membership can change between calls.
+3. Use `action:"delete"` on the same update tool for specified UUIDs, including
+   photos removed from the catalog. Search and read-only mode never write
+   entries. Changing any pin excludes previous vectors until you refresh.
+   Each refresh replaces the previous entry for that catalog and UUID.
+
+The index stores vectors and revision information under
+`visual-index-<catalog_id>` beside the models. It stores no JPEGs or filenames.
+The catalog ID follows the catalog path. Moving the catalog creates a new
+scope. MCP deletes entries only for the matching open catalog. To retire a
+previous scope after a move, stop all writers, verify the old catalog ID and
+remove only its `visual-index-<old catalog_id>` directory manually.
+Lightroom's `lastEditTime` and `editCount` are change hints. A photo
+without either is skipped. Cached previews can lag behind edits. After previews
+settle, use `force:true` on refresh to replace an unchanged entry. After a
+crash, stop all writers before removing a leftover empty `.writing` lock.
+
+After building, run `node server/scripts/test-visual-index.mjs /absolute/path/to/python`
+for a fully offline test. The repository-authored tiny ONNX graphs and six
+generated JPEGs test labeled color retrieval through both query paths.
+Evaluate scene relevance separately with your chosen model.
 
 ## Security
 

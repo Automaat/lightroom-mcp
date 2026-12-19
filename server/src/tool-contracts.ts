@@ -713,7 +713,51 @@ const batchReceipt = {
   pre_edit_snapshot: { type: "boolean", description: "Create a Develop snapshot per target before editing. Requires idempotency_key. Receipt options cannot be used with dry_run." },
 } as const;
 
+const visualUuid = { type: "string", pattern: "^[a-zA-Z0-9-]+$", maxLength: 128 };
+const visualConsent = { type: "boolean", const: true, description: "Require explicit permission for local indexing or search." };
+
 export const TOOL_CONTRACTS: ToolContract[] = [
+  {
+    name: "update_visual_index",
+    toolset: "analysis",
+    title: "Update local CLIP index",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.indexPreview",
+    description: "Refresh or delete approved UUIDs in the local CLIP index.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        action: { type: "string", enum: ["refresh", "delete"] },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        force: { type: "boolean", description: "Refresh even unchanged revisions after Lightroom rebuilds cached previews." },
+      },
+      required: ["catalog_id", "allow_processing", "action", "uuids"],
+    },
+  },
+  {
+    name: "search_visual_index",
+    toolset: "analysis",
+    title: "Search local CLIP index",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.searchPhotos",
+    description: "Rank each 500-photo page by text or indexed reference_uuid.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        text: { type: "string", pattern: "\\S", maxLength: 512 },
+        reference_uuid: visualUuid,
+        filters: { type: "object", additionalProperties: false, properties: searchFilterProperties },
+        offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Use next_offset until null. Merge page results by descending score." },
+        top_k: { type: "integer", minimum: 1, maximum: 100, default: 10 },
+      },
+      required: ["catalog_id", "allow_processing"],
+      oneOf: [{ required: ["text"] }, { required: ["reference_uuid"] }],
+    },
+  },
   {
     name: "search_photos",
     toolset: "core",
@@ -755,7 +799,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerStyleSummary.summarize",
     description:
-      "Summarize numeric Develop settings of photos rated at least min_rating, grouped by camera model and ISO band (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count and per-key median/min/max (SDK names) per group, plus scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint and nonfinite, nonnumeric or all-zero settings. Keys fill up to 6000 characters per group alphabetically; settings_omitted counts the rest. Read-only.",
+      "Develop stats for rating >= min_rating by camera and ISO (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count, SDK key median/min/max and scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint, nonfinite, nonnumeric and all-zero settings. Alphabetical keys up to 6000 characters per group; settings_omitted counts the rest.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

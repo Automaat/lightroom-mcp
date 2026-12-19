@@ -3,7 +3,7 @@ import { dirname, isAbsolute } from "node:path";
 
 // Keep the worker in the executable as well as npm and desktop packages.
 // Only the fixed program goes on the command line. Paths travel over stdin.
-const WORKER = String.raw`
+const SETUP = String.raw`
 import hashlib, io, json, math, os, signal, stat, sys
 
 # Keep a deadline even if the CLI crashes or is killed during inference.
@@ -37,7 +37,7 @@ def shape_of(node, limit):
 
 error = "model_unavailable"
 try:
-    model, digest, image = json.load(sys.stdin.buffer)
+    model, digest, image, *extra = json.load(sys.stdin.buffer)
     data = read_local(model, 256 << 20)
     if hashlib.sha256(data).hexdigest() != digest:
         error = "integrity_mismatch"
@@ -55,6 +55,9 @@ try:
     options.enable_cpu_mem_arena = False
     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
     del data
+`;
+
+const IMAGE = String.raw`
     source, = session.get_inputs()
     target, = session.get_outputs()
     n, c, h, w = shape_of(source, 3 * 1024 * 1024)
@@ -69,8 +72,60 @@ try:
         rgb = photo.convert("RGB").resize((w, h), Image.Resampling.BILINEAR)
         pixels = np.asarray(rgb, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
 
+    feeds = {source.name: pixels}
+`;
+
+const CLIP = String.raw`
+    import base64
+    target, = session.get_outputs()
+    shape = shape_of(target, 4096)
+    if len(shape) != 2 or shape[0] != 1:
+        raise ValueError()
+    if image is not None:
+        source, = session.get_inputs()
+        if shape_of(source, 3 * 224 * 224) != [1, 3, 224, 224]:
+            raise ValueError()
+        error = "invalid_image"
+        with Image.open(io.BytesIO(base64.b64decode(image, validate=True)), formats=["JPEG"]) as photo:
+            w, h = photo.size
+            if w * h > 16000000 or max(w, h) > 16 * min(w, h):
+                raise ValueError()
+            size = (w * 224 // min(w, h), h * 224 // min(w, h))
+            resized = photo.convert("RGB").resize(size, Image.Resampling.BICUBIC)
+            x, y = ((edge - 224) // 2 for edge in size)
+            rgb = np.asarray(resized.crop((x, y, x + 224, y + 224)), dtype=np.float32) / 255.0
+            rgb -= [0.48145466, 0.4578275, 0.40821073]
+            rgb /= [0.26862954, 0.26130258, 0.27577711]
+            feeds = {source.name: rgb.transpose(2, 0, 1)[None]}
+    else:
+        text, path, pin = extra
+        error = "model_unavailable"
+        raw = read_local(path, 8 << 20)
+        if hashlib.sha256(raw).hexdigest() != pin:
+            error = "integrity_mismatch"
+            raise ValueError()
+        error = "runtime_unavailable"
+        from tokenizers import Tokenizer
+        error = "invalid_model"
+        tokenizer = Tokenizer.from_str(raw.decode("utf8"))
+        tokenizer.enable_truncation(max_length=77)
+        tokenizer.enable_padding(length=77, pad_id=49407, pad_token="<|endoftext|>")
+        encoded = tokenizer.encode(text)
+        if len(encoded.ids) != 77 or encoded.ids[0] != 49406 or encoded.ids[-1] != 49407:
+            raise ValueError()
+        feeds = {}
+        for node in session.get_inputs():
+            if node.type != "tensor(int64)" or node.shape != [1, 77]:
+                raise ValueError()
+            values = {"input_ids": encoded.ids, "attention_mask": encoded.attention_mask}[node.name]
+            feeds[node.name] = np.asarray([values], dtype=np.int64)
+        if "input_ids" not in feeds:
+            raise ValueError()
+`;
+
+const RUN = String.raw`
     error = "inference_failed"
-    result, = session.run([target.name], {source.name: pixels})
+    result, = session.run([target.name], feeds)
     if list(result.shape) != shape or not np.isfinite(result).all():
         raise ValueError()
     print(json.dumps(dict(shape=shape, values=result.flatten().tolist()), allow_nan=False))
@@ -90,7 +145,7 @@ type Report =
   | { ok: true; sha256: string; shape: number[]; values: number[] }
   | { ok: false; error: string };
 
-function localPath(path: string) {
+export function localPath(path: string) {
   return isAbsolute(path) && !path.includes("\0") && !/^[\\/]{2}/.test(path) &&
     (process.platform !== "win32" || /^[a-z]:[\\/]/i.test(path));
 }
@@ -123,8 +178,22 @@ export async function inferImage(request: Request, signal: AbortSignal): Promise
   }
 
   const digest = sha256.toLowerCase();
+  return run(python, IMAGE, [model, digest, image], signal);
+}
+
+export function inferClip(python: string, model: string, digest: string,
+  input: { jpeg: string } | { text: string; tokenizer: string; pin: string }, signal: AbortSignal) {
+  const args: WorkerArgs = "jpeg" in input ? [model, digest, input.jpeg]
+    : [model, digest, null, input.text, input.tokenizer, input.pin];
+  return run(python, CLIP, args, signal);
+}
+
+type WorkerArgs = [string, string, ...(string | null)[]];
+
+function run(python: string, program: string, args: WorkerArgs, signal: AbortSignal): Promise<Report> {
+  if (signal.aborted) return Promise.resolve({ ok: false, error: "cancelled" });
   return new Promise<Report>((resolve) => {
-    const child = execFile(python, ["-I", "-B", "-c", WORKER], {
+    const child = execFile(python, ["-I", "-B", "-c", SETUP + program + RUN], {
       cwd: dirname(python), windowsHide: true, encoding: "utf8", maxBuffer: 2 << 20,
       env: {
         SystemRoot: process.env.SystemRoot, ORT_DISABLE_TELEMETRY: "1",
@@ -139,7 +208,7 @@ export async function inferImage(request: Request, signal: AbortSignal): Promise
       }
       if (err) return resolve({ ok: false, error: "runtime_unavailable" });
       try {
-        resolve(parseOutput(stdout, digest));
+        resolve(parseOutput(stdout, args[1]));
       } catch {
         resolve({ ok: false, error: "inference_failed" });
       }
@@ -150,6 +219,6 @@ export async function inferImage(request: Request, signal: AbortSignal): Promise
     signal.addEventListener("abort", cancel, { once: true });
     // The interpreter may fail before reading stdin.
     child.stdin?.on("error", () => child.kill("SIGKILL"));
-    child.stdin?.end(JSON.stringify([model, digest, image]));
+    child.stdin?.end(JSON.stringify(args));
   }).catch(() => ({ ok: false, error: "runtime_unavailable" }));
 }
