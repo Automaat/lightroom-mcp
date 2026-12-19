@@ -92,12 +92,18 @@ local function sourceComponent(entries, copy, label)
     error(string.format("copy_sample_from: tool %s is not in mask %s on photo %s", copy.toolId, copy.maskId, label), 0)
 end
 
-local function resolveCopiedSample(catalog, photo, photoId, request)
+-- The same catalog photo, under any id or path selector, reuses the destination frame: a turn
+-- between two reads would otherwise move the pin, and the write gate refuses the stale frame.
+local function resolveCopiedSample(catalog, photo, photoId, frame, request)
     local copy = request.copy
     local sourcePhotoId = copy.photoId or photoId
-    local sourcePhoto = photo
+    local sourcePhoto, sourceFrame = photo, frame
     if copy.photoId ~= nil and copy.photoId ~= photoId then
-        sourcePhoto = resolvePhoto(catalog, copy.photoId)
+        local resolved = resolvePhoto(catalog, copy.photoId)
+        if resolved.localIdentifier ~= photo.localIdentifier then
+            sourcePhoto = resolved
+            sourceFrame = ImageFrame.forPhoto(catalog, sourcePhoto)
+        end
     end
     local component = sourceComponent(GuardedMaskWrite.readEntries(catalog, sourcePhoto), copy, sourcePhotoId)
     local range, problem = RangeMaskGeometry.copiableColorRange(component)
@@ -105,7 +111,7 @@ local function resolveCopiedSample(catalog, photo, photoId, request)
         error(string.format("copy_sample_from: tool %s %s", copy.toolId, problem), 0)
     end
     local sample = range.sample
-    local x, y = ImageFrame.forPhoto(catalog, sourcePhoto).toDisplayed(sample.x, sample.y)
+    local x, y = sourceFrame.toDisplayed(sample.x, sample.y)
     request.range.sample = { x = x, y = y, l = sample.l, a = sample.a, b = sample.b }
     if request.range.amount == nil then request.range.amount = range.amount end
     return sourcePhotoId
@@ -140,11 +146,11 @@ function RangeMaskHandler.createRangeMask(args)
 
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
+    local frame = ImageFrame.forPhoto(catalog, photo)
     local copiedFrom
     if displayedRequest.copy ~= nil then
-        copiedFrom = resolveCopiedSample(catalog, photo, photoId, displayedRequest)
+        copiedFrom = resolveCopiedSample(catalog, photo, photoId, frame, displayedRequest)
     end
-    local frame = ImageFrame.forPhoto(catalog, photo)
     local request = RangeMaskGeometry.toStoredFrame(displayedRequest, frame)
     request.adjustments = adjustments
     local existing = GuardedMaskWrite.preflight(catalog, photo)
