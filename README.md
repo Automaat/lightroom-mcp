@@ -180,7 +180,7 @@ If you'd rather drop the plugin in by hand:
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status. The `analysis` group starts empty. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status. The `analysis` group checks catalog issues. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
@@ -249,6 +249,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `set_smart_collection_rules` | Replace **all** rules using `collection_name` and a nonempty `filters` object. Start with the filters returned by the reader to keep existing criteria. Nested groups and unsupported rules are read-only. Check membership with `get_collection_photos`. Requires `workflow`. |
 | `rename_collection` | Rename a regular or smart collection with `collection_name` (listed path or unique name) and `new_name` (one name). Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `move_collection` | Move a regular or smart collection by `collection_name` to an existing `parent` set path such as `Trips / 2026`, or pass `to_root: true` for the top level. Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
+| `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `create_collection` | New collection, optionally inside a collection set path (`Trips / 2026`); missing sets are created. |
 | `add_to_collection` | Add photos to a collection, by name or by its `list_collections` path. |
@@ -485,6 +486,42 @@ The extra field costs 21 bytes plus the UTF-8 size of the compact JSON
 object. In the partial batch test with 400,000 bytes of base64, the serialized
 tool result grows from 400,250 to 400,413 bytes. The bridge adds this field
 after forwarding, so the broker message stays the same size.
+
+### Auditing the catalog
+
+Enable `analysis` and call `audit_catalog` with `{"limit":50}`. It works in read-only
+mode. Each call checks up to `limit` photos (1–100, default 50) and returns
+`findings` with a local `photo_id` and evidence for each match. `affected_ids`
+contains each matching photo once. No paths, filenames, GPS values or provider
+details are returned.
+
+- Offline originals and missing Smart Previews are independent. Videos and
+  failed reads appear under `unsupported` for the checks that could not run.
+- AI evidence uses the stored mask summary (`pending` or `failed`). It does
+  not cover every warning in Lightroom's AI Edit Status.
+- Filename matches ignore case and include the extension and virtual copies.
+  The first ID and count identify a group. Content can differ.
+- Missing rights means both the copyright notice and usage terms are blank.
+  Accessibility checks the alt text. GPS reports presence only.
+- Unpublished edits use the local edited flag after at least one publication.
+  The audit never publishes or contacts a provider.
+
+While `has_more` is true, pass the returned `scan_id` and `next_offset` as
+`offset`, even after a page with no findings. `scanned` counts photos.
+The latest scan keeps catalog order and the filename and publication indexes
+for ten idle minutes. Other checks read current metadata. Restart after
+catalog changes, a new scan, or cancellation without a scan ID.
+
+Check `coverage` before drawing conclusions. Each index gets six seconds,
+up to 100,000 filenames and 100,000 published memberships across 1,000 tree
+nodes. Partial counts are lower bounds. Each page gets ten seconds after
+indexing. Cancellation stops between batches or photos.
+
+Only when the user requests a review collection, call `create_collection`
+once with a new name. In the same catalog, call `add_to_collection` for
+each nonempty page with the returned collection path as `collection_name`
+and the page's `affected_ids` as `photo_ids`. Check the reported missing IDs.
+Both writes enforce read-only mode and the catalog allowlist.
 
 ### Checking publish status
 

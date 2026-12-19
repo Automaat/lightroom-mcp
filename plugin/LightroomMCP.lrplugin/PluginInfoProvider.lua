@@ -13,6 +13,7 @@ local JSON = require 'JSON'
 local HandlerSearch = require 'HandlerSearch'
 local HandlerCollections = require 'HandlerCollections'
 local HandlerPublish = require 'HandlerPublish'
+local HandlerAudit = require 'HandlerAudit'
 local HandlerFolders = require 'HandlerFolders'
 local HandlerCatalog = require 'HandlerCatalog'
 local OperationStatus = require 'OperationStatus'
@@ -222,6 +223,7 @@ local DISPATCH = {
     search_photos = HandlerSearch.searchPhotos,
     resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,
     get_catalog_info = HandlerCatalog.getCatalogInfo,
+    audit_catalog = HandlerAudit.auditCatalog,
     get_operation_status = OperationStatus.get,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
@@ -416,6 +418,7 @@ local LONG_ACTIONS = {
 -- holding the catalog for the rest of the batch, but no progress dialog: most
 -- of these calls touch a handful of photos.
 local CHUNKED_ACTIONS = {
+    audit_catalog = true,
     set_develop_settings = true,
     set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
     apply_metadata_preset = true,

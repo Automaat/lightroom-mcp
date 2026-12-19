@@ -34,6 +34,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_ai_metadata',
   'get_ai_metadata',
   'get_catalog_info',
+  'audit_catalog',
   'get_operation_status',
   'list_folders',
   'get_folder_photos',
@@ -130,8 +131,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 97 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(97);
+  it('contains exactly 98 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(98);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -260,7 +261,7 @@ describe('listToolsHandler', () => {
   });
 
   it('returns { tools: TOOL_DEFINITIONS }', () => {
-    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'workflow', 'delivery']));
+    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
   });
 
@@ -412,8 +413,18 @@ describe('tool required fields', () => {
     expect(toolRequired(name)).toEqual(required);
   });
 
+  it('bounds audit pages and rejects attempts to write through the audit', () => {
+    const validate = (args: object) => validateToolArgs('audit_catalog', args);
+    expect(validate({})).toBeNull();
+    expect(validate({ limit: 100, offset: 100, scan_id: 'scan' })).toBeNull();
+    for (const args of [{ limit: 0 }, { limit: 101 }, { offset: -1 }, { scan_id: '' }, { create_collection: true }]) {
+      expect(validate(args)).toBeTruthy();
+    }
+  });
+
   it.each([
     'search_photos',
+    'audit_catalog',
     'get_selected_photos',
     'list_collections',
     'get_publish_status',

@@ -113,6 +113,10 @@
       "description": "Set title, caption, headline, creator and copyright fields of photos."
     },
     {
+      "name": "audit_catalog",
+      "description": "Check catalog issues in pages and return photo IDs for review."
+    },
+    {
       "name": "get_catalog_info",
       "description": "Path and name of the open catalog and the Lightroom version."
     },

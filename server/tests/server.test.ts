@@ -35,6 +35,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   resolve_photo_ids: 'read-only',
   list_collections: 'read-only',
   get_publish_status: 'read-only',
+  audit_catalog: 'read-only',
   create_collection: 'additive',
   create_smart_collection: 'additive',
   get_smart_collection_rules: 'read-only',
@@ -411,7 +412,7 @@ describe('createMcpServer', () => {
       ['develop', 70, ['core', 'develop']],
       ['masks', 54, ['core', 'masks']],
       ['develop,masks', 86, ['core', 'develop', 'masks']],
-      ['all', 97, ['core', 'develop', 'masks', 'workflow', 'delivery']],
+      ['all', 98, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -643,10 +644,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 97 tools', async () => {
+    it('returns all 98 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(97);
+      expect(tools).toHaveLength(98);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -920,6 +921,16 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
   }
 
   const rating = { name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } };
+
+  it('audits outside allowed catalogs but guards both review collection writes', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Other/catalog.lrcat'));
+    expect((await client.callTool({ name: 'audit_catalog' })).isError).toBeFalsy();
+    expect((await client.callTool({ name: 'create_collection', arguments: { name: 'Review' } })).isError).toBe(true);
+    expect((await client.callTool({
+      name: 'add_to_collection', arguments: { collection_name: 'Review', photo_ids: [1] },
+    })).isError).toBe(true);
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['audit_catalog', 'get_catalog_info', 'get_catalog_info']);
+  });
 
   it('checks the caller catalog rules before forwarding a status lookup', async () => {
     const { client, callTool } = await follower(async () => infoReply('/Other/catalog.lrcat'));

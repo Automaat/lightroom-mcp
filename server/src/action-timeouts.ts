@@ -14,6 +14,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
   const longRunning = Math.max(LONG_RUNNING_FLOOR_MS, requestTimeoutMs);
   const bulkWrite = Math.max(BULK_WRITE_FLOOR_MS, requestTimeoutMs);
   return {
+    audit_catalog: Math.max(30_000, requestTimeoutMs),
     get_photo_previews: 30_000,
     build_smart_previews: longRunning,
     remove_smart_previews: longRunning,

@@ -1151,6 +1151,24 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "audit_catalog",
+    toolset: "analysis",
+    title: "Audit catalog",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerAudit.auditCatalog",
+    description:
+      "Check originals, Smart Previews, AI masks, duplicate filenames, rights, alt text, GPS presence and unpublished edits. Check coverage and unsupported reads. Page by scan_id and next_offset. Only on explicit request, use create_collection then add_to_collection with affected_ids in the same catalog.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        scan_id: { type: "string", minLength: 1, description: "Reuse the latest scan for 10 minutes between calls" },
+        offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Photos skipped, default 0" },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Photos checked, default 50" },
+      },
+    },
+  },
+  {
     name: "get_catalog_info",
     toolset: "core",
     title: "Get catalog info",
