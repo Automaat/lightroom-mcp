@@ -16,6 +16,7 @@ import {
 const EXPECTED_TOOL_NAMES = [
   'suggest_corrections',
   'update_visual_index',
+  'search_immich',
   'search_visual_index',
   'search_photos',
   'get_selected_photos',
@@ -139,8 +140,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 106 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(106);
+  it('contains exactly 107 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(107);
   });
 
   it('replaces the separate rating and flag tools', () => {

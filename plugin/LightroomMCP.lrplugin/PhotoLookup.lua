@@ -25,15 +25,20 @@ end
 
 -- A path query can itself return a copy, even if the master's copy list
 -- has not caught up. Include that match once in the error too.
-function PhotoLookup.requireUniquePath(path, photo, master, copies)
-    if photo == master and #copies == 0 then return end
-    local ids = { tostring(master.localIdentifier) }
+function PhotoLookup.pathCandidates(photo, master, copies)
+    local ids = { master.localIdentifier }
     local matched = photo == master
     for _, copy in ipairs(copies) do
-        ids[#ids + 1] = tostring(copy.localIdentifier)
+        ids[#ids + 1] = copy.localIdentifier
         if copy.localIdentifier == photo.localIdentifier then matched = true end
     end
-    if not matched then ids[#ids + 1] = tostring(photo.localIdentifier) end
+    if not matched then ids[#ids + 1] = photo.localIdentifier end
+    return ids
+end
+
+function PhotoLookup.requireUniquePath(path, photo, master, copies)
+    if photo == master and #copies == 0 then return end
+    local ids = PhotoLookup.pathCandidates(photo, master, copies)
     error("Ambiguous photo path " .. path .. " names a master and its virtual copies. "
         .. "Pass a numeric id instead. Candidate IDs (master first): " .. table.concat(ids, ", "), 0)
 end

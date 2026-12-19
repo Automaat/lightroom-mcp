@@ -27,6 +27,7 @@ OPTIONS (override the matching env var)
 ENV
   LIGHTROOM_MCP_INFERENCE_PYTHON  absolute Python path for local inference
   LIGHTROOM_MCP_CLIP              optional local CLIP directory and SHA-256 pins (JSON)
+  LIGHTROOM_MCP_IMMICH            optional private Immich connection and path mapping (JSON)
   LIGHTROOM_MCP_FOCUS             optional local focus detector path and SHA-256 pin (JSON)
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)

@@ -12,7 +12,7 @@ export interface ToolContract {
   annotations: {
     readOnlyHint: boolean;
     destructiveHint?: boolean;
-    openWorldHint: false;
+    openWorldHint: boolean;
   };
   description: string;
   luaHandler: string;
@@ -757,12 +757,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "search_immich",
+    toolset: "analysis",
+    title: "Search a configured Immich library",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    luaHandler: "HandlerFolders.matchOriginals",
+    description: "Match Immich hits locally.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        query: { type: "string", pattern: "\\S", maxLength: 512 },
+        allow_remote: { type: "boolean", const: true, description: "User approved sending this query to the configured Immich server. Show ambiguities and get separate explicit approval before any catalog changes." },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
+      },
+      required: ["catalog_id", "query", "allow_remote"],
+    },
+  },
+  {
     name: "search_visual_index",
     toolset: "analysis",
     title: "Search local CLIP index",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSearch.searchPhotos",
-    description: "Rank each 500-photo page by text or indexed reference_uuid.",
+    description: "Rank pages of 500 by text or indexed UUID.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {

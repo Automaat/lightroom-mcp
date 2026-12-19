@@ -1,6 +1,7 @@
 local LrApplication = import 'LrApplication'
 local PathForms = require 'PathForms'
 local PhotoSummary = require 'PhotoSummary'
+local PhotoLookup = require 'PhotoLookup'
 
 local FoldersHandler = {}
 
@@ -161,6 +162,32 @@ end
 function FoldersHandler.resolvePhotoIds(args)
     local result = FoldersHandler.resolveNames(args)
     return result
+end
+
+-- An empty lookup checks the active catalog before the client sends a query.
+function FoldersHandler.matchOriginals(args)
+    local catalog = LrApplication.activeCatalog()
+    local catalogId = PhotoSummary.catalogId(catalog)
+    if args.catalog_id ~= catalogId then error("Catalog changed", 0) end
+    local rows = {}
+    for i, path in ipairs(args.paths) do
+        local photo = PhotoLookup.findByPath(catalog, path)
+        local row = { status = "missing" }
+        if photo and PathForms.same(photo:getRawMetadata("path"), path) then
+            local master = photo:getRawMetadata("masterPhoto") or photo
+            local ids = PhotoLookup.pathCandidates(photo, master, master:getRawMetadata("virtualCopies") or {})
+            row.original = require('HandlerSmartPreviews').originalState(photo:getRawMetadata("path"))
+            if #ids > 1 then
+                row.status = "ambiguous"
+                row.candidate_ids = ids
+            else
+                row.status = "matched"
+                row.photo_id = master.localIdentifier
+            end
+        end
+        rows[i] = row
+    end
+    return { catalog_id = catalogId, rows = rows }
 end
 
 return FoldersHandler

@@ -281,6 +281,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
 | `update_visual_index` | Refresh or delete local embeddings for up to 16 approved UUIDs. Requires [local visual search](#local-visual-search) and write access. |
 | `search_visual_index` | Rank a filtered page by text or a reference photo and report indexing coverage. Requires [local visual search](#local-visual-search). |
+| `search_immich` | Send an approved text query to [your Immich server](#optional-immich-search) and match original paths locally. |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `preview_favorites` | [Match Pic-Time and Pixieset favorites](#matching-client-favorites) to photos and preview a collection. Read-only. Requires `delivery`. |
 | `create_favorites_collection` | Create the previewed collection with only the approved photo IDs. Requires `delivery` and write access. |
@@ -1092,6 +1093,7 @@ Env vars:
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
 | `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). |
 | `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). |
+| `LIGHTROOM_MCP_IMMICH` | unset | Private JSON configuration for [optional Immich search](#optional-immich-search). |
 | `LIGHTROOM_MCP_FOCUS` | unset | Local ONNX detector and pin for [burst focus](#optional-eye-and-subject-focus). |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
@@ -1176,6 +1178,50 @@ Append the absolute path to the provisioned interpreter to also exercise
 real inference on generated red and blue JPEGs. The repository-authored
 99-byte GlobalAveragePool graph in that script is MIT licensed, has no
 trained weights and uses no downloaded images.
+
+### Optional Immich search
+
+Enable `analysis` and use a trusted Immich library with
+[Smart Search](https://docs.immich.app/features/searching/) enabled. This
+read-only tool works independently of the local CLIP index. No search runs
+on startup and local tools never fall back to Immich.
+
+1. Get `catalog_id` from `get_selected_photos` with `include_revision:true`.
+   Choose one folder of originals that Lightroom and Immich share.
+2. Set `LIGHTROOM_MCP_IMMICH` in the server's private environment to a JSON
+   string like the following. Replace both placeholders. Give the API key
+   only `asset.read` permission. Keep it out of prompts and tool arguments.
+
+   ```json
+   {"origin":"https://photos.example.org","api_key":"YOUR_PRIVATE_KEY","catalog_id":"YOUR_CATALOG_ID","immich_root":"/external/trips","local_root":"/Volumes/Photos/Trips"}
+   ```
+
+   Use the HTTPS origin without a trailing slash or path. HTTP is allowed
+   only on `127.0.0.1`. Both roots must be absolute folders without a trailing
+   separator. Use the local system's path syntax for `local_root`. For example,
+   `/external/trips/2026/a.jpg` maps to `/Volumes/Photos/Trips/2026/a.jpg`.
+3. Restart the server. With approval for the specific query, call
+   `search_immich` with
+   `{"catalog_id":"YOUR_CATALOG_ID","query":"birds in flight","allow_remote":true,"limit":25}`.
+   Immich receives the query, paging parameters and key at
+   [POST /api/search/smart](https://api.immich.app/endpoints/search/searchSmart).
+   No Lightroom images, metadata or local paths are uploaded. Redirects fail.
+
+Immich searches its library. Local matching treats NFC and NFD spellings
+as equivalent and preserves case. Results stay in Immich rank order.
+`no_original_path` means Immich supplied no path. `out_of_scope` covers
+other folders and unsupported paths, including names with colons or
+backslashes. `missing` means Lightroom has no matching path. A `matched`
+row carries a catalog-local `photo_id`. A path shared with virtual copies
+returns `ambiguous` and all `candidate_ids`. Check `immich_offline` and the
+local `original` state (`online`, `offline` or `unknown`) separately.
+Review the rows and get explicit user approval for the exact IDs and action
+before making any catalog changes.
+
+The limit counts remote hits (1–100, default 25). The tool reads up to ten
+pages within ten seconds. `truncated` indicates more results. A timeout
+returns an error and discards incomplete pages. Narrow the query or
+adjust the limit to retry.
 
 ### Local visual search
 
