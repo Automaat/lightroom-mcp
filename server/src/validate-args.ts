@@ -136,6 +136,9 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "preview_favorites" && !params.manifest && !params.folder_path) {
+      return "Invalid arguments for preview_favorites: supply a manifest or folder_path";
+    }
     if (name === "export_photos" && params.include_manifest === true
       && Array.isArray(params.photo_ids) && params.photo_ids.length > 100) {
       return "Invalid arguments for export_photos: include_manifest accepts at most 100 photo_ids";

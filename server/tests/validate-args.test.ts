@@ -954,6 +954,22 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('export_photo_metadata', { destination: '/u/zdjęcia 東京.json' })).toBeNull();
   });
 
+  it('requires scoped favorites and an explicit, unique approved selection', () => {
+    const target = { name: 'Proofs', catalog_id: 'a'.repeat(64) };
+    const preview = { ...target, filenames: '"A, B.jpg",C.jpg' };
+    const manifest = [{ status: 'exported', id: '1', uuid: 'photo-1', path: '/proofs/A, B.jpg', bytes: 42 }];
+    expect(validateToolArgs('preview_favorites', preview)).toContain('folder_path');
+    expect(validateToolArgs('preview_favorites', { ...preview, manifest })).toBeNull();
+    expect(validateToolArgs('preview_favorites', { ...preview, folder_path: '/shoot' })).toBeNull();
+    expect(validateToolArgs('preview_favorites', { ...preview, manifest, approved_photo_ids: [1] })).toBeTruthy();
+    const create = { ...target, preview_id: 'selection' };
+    expect(validateToolArgs('create_favorites_collection', { ...create, approved_photo_ids: [1] })).toBeNull();
+    for (const approved_photo_ids of [undefined, [], [1, 1], ['/path'], [0], [1.5]]) {
+      expect(validateToolArgs('create_favorites_collection', { ...create, approved_photo_ids })).toBeTruthy();
+    }
+    expect(validateToolArgs('create_favorites_collection', { ...target, approved_photo_ids: [1] })).toBeTruthy();
+  });
+
   it('bounds resolve_photo_ids file names', () => {
     const names = (n: number) => Array.from({ length: n }, (_, i) => `IMG_${i}.JPG`);
 

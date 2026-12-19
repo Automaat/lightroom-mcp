@@ -79,12 +79,13 @@ local function nameKey(name)
     if not PathForms.isAscii(name) then name = PathForms.toNfd(name) end
     return (name:gsub("[A-Z]", function(letter) return string.char(letter:byte() + 32) end))
 end
+FoldersHandler.nameKey = nameKey
 
 -- Maps file names to photo ids in one pass over the catalog or a folder,
 -- instead of one search_photos call per name. Matching ignores ASCII case
 -- and Unicode normalization. Virtual copies share their master's file name,
 -- so they are left out unless asked for.
-function FoldersHandler.resolvePhotoIds(args)
+function FoldersHandler.resolveNames(args)
     args = args or {}
     local names = args.file_names
     if type(names) ~= "table" or #names == 0 or #names > MAX_RESOLVE_NAMES then
@@ -124,17 +125,22 @@ function FoldersHandler.resolvePhotoIds(args)
         virtual = catalog:batchGetRawMetadata(matched, { 'isVirtualCopy' }) or {}
     end
 
-    local resolved, ambiguous, missing, done = {}, {}, {}, {}
+    local resolved, ambiguous, missing, done, unique = {}, {}, {}, {}, {}
     local anyResolved, anyAmbiguous = false, false
     for _, name in ipairs(names) do
         if not done[name] then
             done[name] = true
             local ids = {}
+            local candidate
             for _, photo in ipairs(wanted[nameKey(name)]) do
-                if (virtual[photo] or {}).isVirtualCopy ~= true then ids[#ids + 1] = photo.localIdentifier end
+                if (virtual[photo] or {}).isVirtualCopy ~= true then
+                    ids[#ids + 1] = photo.localIdentifier
+                    candidate = photo
+                end
             end
             if #ids == 1 then
                 resolved[name] = ids[1]
+                unique[name] = candidate
                 anyResolved = true
             elseif #ids > 1 then
                 ambiguous[name] = ids
@@ -149,7 +155,12 @@ function FoldersHandler.resolvePhotoIds(args)
         resolved = anyResolved and resolved or nil,
         ambiguous = anyAmbiguous and ambiguous or nil,
         missing = missing,
-    }
+    }, unique
+end
+
+function FoldersHandler.resolvePhotoIds(args)
+    local result = FoldersHandler.resolveNames(args)
+    return result
 end
 
 return FoldersHandler
