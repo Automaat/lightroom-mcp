@@ -95,9 +95,11 @@ async function search(settings: Config, query: string, limit: number, signal: Ab
 }
 
 function localPath(settings: Config, asset: Asset) {
-  const prefix = settings.immich_root + "/";
-  if (typeof asset.originalPath !== "string" || !asset.originalPath.startsWith(prefix)) return;
-  const relative = asset.originalPath.slice(prefix.length);
+  if (typeof asset.originalPath !== "string") return;
+  const prefix = settings.immich_root.normalize("NFC") + "/";
+  const original = asset.originalPath.normalize("NFC");
+  if (!original.startsWith(prefix)) return;
+  const relative = original.slice(prefix.length);
   if (!safeParts(relative) || relative.includes(settings.api_key)) return;
   const path = settings.local_root + sep + relative.split("/").join(sep);
   if (path.length <= 4096) return path;
@@ -129,9 +131,11 @@ export function immichSearch(call: ToolCaller, raw = process.env.LIGHTROOM_MCP_I
       let index = 0;
       const rows = assets.map((asset, i) => ({
         asset_id: asset.id, immich_offline: asset.isOffline === true,
-        ...(paths[i] ? matches[index++] : { status: asset.originalPath ? "out_of_scope" : "missing" }),
+        ...(paths[i] ? matches[index++] : {
+          status: typeof asset.originalPath === "string" && asset.originalPath ? "out_of_scope" : "no_original_path",
+        }),
       }));
-      const result = { catalog_id, rows, truncated, approval_required_for_changes: true };
+      const result = { catalog_id, rows, truncated, approval_required: true };
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error) {
       const text = options?.signal?.aborted ? "Immich search cancelled."

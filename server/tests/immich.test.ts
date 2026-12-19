@@ -73,8 +73,8 @@ it('keeps queries and credentials out of the bridge and catalog data off the net
     await Promise.all([client.connect(a), server.connect(b)]);
     const result = await client.callTool({ name: 'search_immich', arguments: request });
     expect(result.structuredContent).toEqual({
-      catalog_id, truncated: false, approval_required_for_changes: true,
-      rows: [rows[0], { status: 'out_of_scope' }, { status: 'out_of_scope' }, rows[1], { status: 'missing' },
+      catalog_id, truncated: false, approval_required: true,
+      rows: [rows[0], { status: 'out_of_scope' }, { status: 'out_of_scope' }, rows[1], { status: 'no_original_path' },
         rows[2], { status: 'out_of_scope' }, { status: 'out_of_scope' }]
         .map((row, i) => ({ asset_id: asset(i + 1).id, immich_offline: i === 3, ...row })),
     });
@@ -93,6 +93,22 @@ it('keeps queries and credentials out of the bridge and catalog data off the net
 });
 
 const empty: ToolCaller = async () => ({ content: [{ type: 'text', text: JSON.stringify({ catalog_id, rows: [] }) }] });
+
+it.each(['NFC', 'NFD'] as const)('matches a %s folder across Unicode forms without matching a sibling', async form => {
+  const root = '/external/Zdjęcia';
+  const remote = root.normalize(form === 'NFC' ? 'NFD' : 'NFC');
+  respond = res => res.end(JSON.stringify({ assets: {
+    items: [asset(1, remote + '/a.jpg'), asset(2, remote + '-other/a.jpg')],
+  } }));
+  const call = jest.fn<ToolCaller>().mockImplementationOnce(empty).mockResolvedValue({
+    content: [{ type: 'text', text: JSON.stringify({ catalog_id, rows: [{ status: 'matched', photo_id: 7 }] }) }],
+  });
+  const result = await immichSearch(call, configuration({ immich_root: root.normalize(form) }))('search_immich', request);
+  expect(call.mock.calls[1][1]).toEqual({ catalog_id, paths: [join(local_root, 'a.jpg')] });
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    rows: [{ status: 'matched', photo_id: 7 }, { status: 'out_of_scope' }],
+  });
+});
 
 it('rejects a catalog switch during remote search', async () => {
   const call = jest.fn<ToolCaller>().mockImplementationOnce(empty).mockResolvedValue({

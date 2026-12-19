@@ -1207,8 +1207,11 @@ on startup and local tools never fall back to Immich.
    [POST /api/search/smart](https://api.immich.app/endpoints/search/searchSmart).
    No Lightroom images, metadata or local paths are uploaded. Redirects fail.
 
-The mapping limits local matching, not the remote search. Results stay in
-Immich rank order, including `out_of_scope` and `missing` rows. A `matched`
+Immich searches its library. Local matching treats NFC and NFD spellings
+as equivalent and preserves case. Results stay in Immich rank order.
+`no_original_path` means Immich supplied no path. `out_of_scope` covers
+other folders and unsupported paths, including names with colons or
+backslashes. `missing` means Lightroom has no matching path. A `matched`
 row carries a catalog-local `photo_id`. A path shared with virtual copies
 returns `ambiguous` and all `candidate_ids`. Check `immich_offline` and the
 local `original` state (`online`, `offline` or `unknown`) separately.
@@ -1216,8 +1219,9 @@ Review the rows and get explicit user approval for the exact IDs and action
 before making any catalog changes.
 
 The limit counts remote hits (1–100, default 25). The tool reads up to ten
-pages within ten seconds. `truncated` indicates more results. Narrow the
-query or increase the limit to see more.
+pages within ten seconds. `truncated` indicates more results. A timeout
+returns an error and discards incomplete pages. Narrow the query or
+adjust the limit to retry.
 
 ### Local visual search
 
