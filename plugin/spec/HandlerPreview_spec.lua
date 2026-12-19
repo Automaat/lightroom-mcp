@@ -46,7 +46,7 @@ end
 
 describe("HandlerPreview.getPhotoPreview", function()
     it("maps the stored crop to the displayed frame once, including rotated and mirrored orientations", function()
-        local meta = { id = 42, lastEditTime = 3, developSettings = {
+        local meta = { id = 42, lastEditTime = 3, croppedDimensions = { width = 3000, height = 2000 }, developSettings = {
             CropLeft = 0.125, CropTop = 0.25, CropRight = 0.75, CropBottom = 0.625,
             PerspectiveScale = 100, LensProfileEnable = 0,
         } }
@@ -73,6 +73,7 @@ describe("HandlerPreview.getPhotoPreview", function()
             assert.are.same({ args.uuid, args.catalog_id, 3, "cache" },
                 { result.uuid, result.catalog_id, result.lastEditTime, result.rendered_by })
             local crop = result.displayed_crop
+            assert.are.same({ 3000, 2000 }, { result.cropped_width, result.cropped_height })
             assert.are.same(bounds, { crop.left, crop.top, crop.right, crop.bottom })
         end
         assert.is_false(catalog:getQueriedInsideReadAccess())

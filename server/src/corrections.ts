@@ -6,6 +6,7 @@ type Crop = { left: number; top: number; right: number; bottom: number };
 type Preview = {
   catalog_id: string; uuid: string; photo_id: number; orientation?: string; lastEditTime?: number;
   displayed_crop?: Crop; mapping_error?: string; rendered_by: string;
+  cropped_width?: number; cropped_height?: number;
   image?: { data: string; mime_type: string };
 };
 
@@ -31,6 +32,15 @@ function sample(encoded: string) {
     }
   }
   return { width, height, data, luma, source_width: source.width, source_height: source.height };
+}
+
+function mappingError(preview: Preview, width: number, height: number) {
+  if (preview.mapping_error) return preview.mapping_error;
+  const { cropped_width: w, cropped_height: h } = preview;
+  if (!w || !h || w <= 0 || h <= 0) return "Current cropped dimensions unavailable";
+  // Compare decoded pixels, allowing for rounding in Lightroom's thumbnail.
+  if (Math.abs(width * h / (height * w) - 1) > 0.02) return "Preview does not match current crop";
+  return undefined;
 }
 
 function fullFrameGuides(lines: Segment[], crop?: Crop) {
@@ -80,7 +90,8 @@ export function suggestCorrections(result: unknown, request: CorrectionRequest) 
   const { width, height, source_width, source_height } = frame;
   const dust = dustSpots(frame);
   const edges = alignment(frame);
-  const guides = fullFrameGuides(edges.verticals, preview.mapping_error ? undefined : preview.displayed_crop);
+  const unavailable = mappingError(preview, source_width, source_height);
+  const guides = fullFrameGuides(edges.verticals, unavailable ? undefined : preview.displayed_crop);
   return {
     photo_id: preview.photo_id, uuid: preview.uuid, catalog_id: preview.catalog_id, lastEditTime: preview.lastEditTime,
     orientation: preview.orientation, rendered_by: "cache", freshness: "unknown",
@@ -92,10 +103,10 @@ export function suggestCorrections(result: unknown, request: CorrectionRequest) 
     upright: {
       edges: edges.verticals, confidence: edges.confidence, displayed_crop: preview.displayed_crop,
       full_frame_guides: guides,
-      ...(guides.length === 0 && { unavailable: preview.mapping_error ?? (edges.verticals.length ? "No reliable crop mapping" : "No clear vertical pair") }),
+      ...(guides.length === 0 && { unavailable: unavailable ?? (edges.verticals.length ? "No reliable crop mapping" : "No clear vertical pair") }),
     },
     approval_required: true,
-    review: "No edits. Check the current photo, crop, lens and orientation against this possibly stale preview. Obtain separate explicit approval. Use only checked set_upright_guides with verified full_frame_guides. Horizon is a visual rotation, never a raw setting. Review numeric edits via preview_batch then approve_batch. Inspect dust manually.",
+    review: "No edits. Check the current photo, crop, lens and orientation against this possibly stale preview. A moved crop with the same aspect ratio is undetectable. Obtain separate explicit approval. Use only checked set_upright_guides with verified full_frame_guides. Horizon is a visual rotation, never a raw setting. Review numeric edits via preview_batch then approve_batch. Inspect dust manually.",
     image: overlay(frame, dust, edges),
   };
 }

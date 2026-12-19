@@ -670,6 +670,9 @@ JPEG. Only `upright.full_frame_guides` uses the full displayed frame.
 The plug-in accounts for rotation and mirroring when mapping a straight
 crop. Do not rotate those points again. A turned crop, active Transform,
 lens distortion correction or unknown orientation prevents this mapping.
+Guides are also withheld if current cropped dimensions are unavailable or
+the JPEG aspect ratio differs from them by more than 2%. A moved crop with
+the same aspect ratio can still produce misplaced guides on a stale preview.
 Never substitute the overlay edges when the guide list is empty.
 
 **Processing consent authorizes no edits.** Compare the overlay with the

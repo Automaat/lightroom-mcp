@@ -281,6 +281,10 @@ function PreviewHandler.correctionPreview(args)
             error("Photo changed during preview. Inspect again.", 0)
         end
         result.displayed_crop, result.mapping_error = guideFrame(photo, orientation)
+        local dimensions = photo:getRawMetadata("croppedDimensions")
+        if type(dimensions) == "table" then
+            result.cropped_width, result.cropped_height = dimensions.width, dimensions.height
+        end
     end)
     result.catalog_id, result.uuid, result.orientation = args.catalog_id, args.uuid, orientation
     result.lastEditTime = before

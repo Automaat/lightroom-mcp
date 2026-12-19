@@ -7,7 +7,8 @@ import { validateToolArgs } from "../src/validate-args.js";
 
 const request = { catalog_id: "a".repeat(64), uuid: "uuid-42", allow_processing: true } as const;
 const preview = { ...request, rendered_by: "cache", photo_id: 42, orientation: "AB",
-  displayed_crop: { left: 0.1, right: 0.9, top: 0.2, bottom: 0.8 } };
+  cropped_width: 3200, cropped_height: 2400,
+  displayed_crop: { left: 0.1, right: 0.9, top: 0.1, bottom: 0.9 } };
 function scene(value: (x: number, y: number) => number, width = 400, height = 300) {
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
@@ -43,8 +44,8 @@ it("proposes two spots, a signed visual turn and a checked-tool-compatible pair 
   expect(validateToolArgs("set_upright_guides", { photo_id: 42, guides })).toBeNull();
   expect(guides[0].start.x).toBeCloseTo(0.22, 1);
   expect(guides[1].end.x).toBeCloseTo(0.66, 1);
-  expect(guides[0].start.y).toBeCloseTo(0.2, 2);
-  expect(guides[1].end.y).toBeCloseTo(0.8, 1);
+  expect(guides[0].start.y).toBeCloseTo(0.1, 2);
+  expect(guides[1].end.y).toBeCloseTo(0.9, 1);
   const overlay = jpeg.decode(Buffer.from(result.image.data, "base64"));
   expect([overlay.width, overlay.height]).toEqual([400, 300]);
   const pixel = (x: number, y: number) => [...overlay.data.subarray(4 * (y * 400 + x), 4 * (y * 400 + x) + 3)];
@@ -58,16 +59,28 @@ it("proposes two spots, a signed visual turn and a checked-tool-compatible pair 
 
 it("keeps the overlay in a mirrored portrait JPEG and withholds unsafe mappings", () => {
   const image = scene((x, y) => y < 150 - 0.1 * x ? 230 : 100, 240, 400);
-  const mirror = inspect(image, { orientation: "AD" });
+  const mirror = inspect(image, { orientation: "AD", cropped_width: 2400, cropped_height: 4000 });
   expect(mirror.horizon).toMatchObject({ counterclockwise_degrees: expect.closeTo(-5.71, 1) });
   expect(mirror.horizon.edge?.start.y).toBeCloseTo(0.375, 2);
   for (const extra of [{ mapping_error: "Lens distortion cannot be inverted" }, { mapping_error: "Rotated crop" },
-    { displayed_crop: undefined }, { displayed_crop: { ...preview.displayed_crop, right: 0.11, bottom: 0.21 } }]) {
+    { displayed_crop: undefined }, { displayed_crop: { ...preview.displayed_crop, right: 0.11, bottom: 0.11 } }]) {
     const { upright } = inspect(sample, extra);
     expect(upright.edges).toHaveLength(2);
     expect(upright.full_frame_guides).toEqual([]);
     expect(upright.unavailable).toBeTruthy();
   }
+});
+
+it("withholds full guides when the actual cached JPEG disagrees with the current crop", () => {
+  const image = scene((x, y) => x < 90 + y / 12 || x > 465 - y / 10 ? 50 : 210, 600, 400);
+  const current = { displayed_crop: { left: 0.25, top: 0, right: 0.75, bottom: 1 },
+    cropped_width: 3000, cropped_height: 4000 };
+  const { upright } = inspect(image, current);
+  expect(upright.edges).toHaveLength(2);
+  expect(upright.full_frame_guides).toEqual([]);
+  expect(upright.unavailable).toMatch(/does not match current crop/);
+  expect(inspect(image, { cropped_width: undefined }).upright.full_frame_guides).toEqual([]);
+  expect(inspect(image, { cropped_width: 3599 }).upright.full_frame_guides).toHaveLength(2);
 });
 
 it("abstains on flat, ambiguous and real textured scenes", () => {
