@@ -18,6 +18,13 @@ describe('parseCli', () => {
     expect(p('install-plugin').command).toBe('install-plugin');
   });
 
+  it('accepts one saved manifest for offline verification', () => {
+    expect(p('verify-export', 'Ślub 1.json')).toMatchObject({ command: 'verify-export', manifest: 'Ślub 1.json' });
+    expect(() => p('verify-export')).toThrow(/one manifest/);
+    expect(() => p('verify-export', 'one', 'two')).toThrow(/one manifest/);
+    expect(helpText()).toContain('verify-export FILE');
+  });
+
   it('parses help', () => {
     expect(p('--help').command).toBe('help');
     expect(p('-h').command).toBe('help');

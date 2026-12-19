@@ -16,6 +16,7 @@ import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } f
 import { Bridge, type Leader } from "./bridge.js";
 import { brokerPath } from "./broker.js";
 import { parseCli, helpText } from "./cli.js";
+import { verifyExport } from "./verify-export.js";
 import { VERSION } from "./version.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { ConnectionLossDeadline } from "./connection-loss.js";
@@ -85,6 +86,17 @@ async function main() {
   }
   if (cli.command === "install-plugin") {
     runInstallPlugin();
+    return;
+  }
+  if (cli.command === "verify-export") {
+    try {
+      const report = verifyExport(cli.manifest);
+      process.stdout.write(JSON.stringify(report) + "\n");
+      process.exitCode = report.ok ? 0 : 1;
+    } catch {
+      console.error("Cannot read export manifest. Check the file, rows and expectations.");
+      process.exitCode = 2;
+    }
     return;
   }
 

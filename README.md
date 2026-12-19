@@ -764,6 +764,28 @@ Pass `include_manifest: true` to `export_photos` with up to 100 inputs. The resu
 - `unmatched_renditions` counts outcomes that cannot be assigned to an input. An unmatched success still counts as exported. An unmatched failure has a reason but no retry ID. Uncertain rows do not imply a skip or failure, so totals can fall short of the number attempted.
 - Other statuses are `missing`, `skipped`, `failed` and `not_attempted` after cancellation. Check `remaining_ids` before retrying. The existing destination, preset and `on_existing` rules apply.
 
+#### Verify a delivery offline
+
+Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool (`exiftool.exe` on Windows) in a trusted, absolute directory on PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
+
+The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. Unknown dimensions, common for raw files, appear as `null` and fail only if a size was expected. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
+
+```json
+{
+  "width": 1800,
+  "height": 1200,
+  "profile": "sRGB IEC61966-2.1",
+  "rights": true,
+  "gps": false
+}
+```
+
+These are the contents of `expect`. Omit dimensions that vary. For `profile` and `rights`, a boolean requires presence or absence, and a string must match every reported ICC description or EXIF, IPTC and XMP copyright value respectively. `gps` defaults to false. This checks GPS tags only. Captions, place names and other metadata can still disclose a location.
+
+The JSON report uses one-based row numbers. It lists mismatched field names and measured sizes without paths, photo IDs, profile names, rights text, coordinates or raw errors. Only `exported` rows with a UUID and a regular file are inspected. Other export statuses, including `uncertain`, remain `not_checked` with the original reason. A missing output is `missing_file`. Missing ExifTool, timeouts and unreadable metadata are reported separately. Exit code 0 means every row checked cleanly, 1 means mismatches or incomplete checks, and 2 means invalid input.
+
+Limits are 1 MiB per manifest, 100 rows, 4096 bytes per output path, 256 KiB of ExifTool output per file, 5 seconds per process and a 30-second budget for the scan. Each process receives a read-only file descriptor and fixed arguments. No shell, sidecars or metadata writes are involved.
+
 ## Scope, write safety and limits
 
 ### Your local Classic catalog
