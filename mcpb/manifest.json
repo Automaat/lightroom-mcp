@@ -293,6 +293,14 @@
       "description": "Match a reference photo's global style after a confirmed snapshot, preserving framing, white balance, lens corrections and masks."
     },
     {
+      "name": "preview_batch",
+      "description": "Review per-photo Develop settings or AI updates without writing."
+    },
+    {
+      "name": "approve_batch",
+      "description": "Apply the exact reviewed batch once after user approval, or discard it."
+    },
+    {
       "name": "set_develop_settings",
       "description": "Set Develop settings on one photo, or per-photo settings on up to 100 photos."
     },

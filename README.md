@@ -284,6 +284,8 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `resume_operation` | [Resume a keyed preset or copy batch](#resuming-a-preset-or-copy-batch) after interruption or restart. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
 | `set_develop_settings` | Write SDK settings on one photo or up to 100 distinct `items`. Optionally [preview and verify](#preview-and-verify-develop-edits) each edit. |
+| `preview_batch` | [Review Develop edits or AI updates](#review-a-batch-before-writing) without writing. Available in read-only mode. |
+| `approve_batch` | Apply the exact reviewed proposal once, or discard it. Requires write access. |
 | `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
 | `edit_point_colors` | Add a swatch with `SrcHue`, `SrcSat`, `SrcLum`, update fields or delete by index, or clear global swatches. Up to 8 unique sources. Leaves local masks unchanged. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
@@ -692,6 +694,42 @@ Use a representative photo or virtual copy rather than a master edit:
 To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
 
 `create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
+
+### Review a batch before writing
+
+Enable `develop`. Call `preview_batch` with 1–100 distinct numeric photo IDs.
+For example, to review different adjustments on two photos, send
+
+```json
+{"items":[{"photo_id":42,"settings":{"Exposure2012":0.35}},{"photo_id":43,"settings":{"Contrast2012":8}}]}
+```
+
+For AI updates, send `{"ai_photo_ids":[42,43]}` instead. Lightroom can open
+a dialog during an update. Verification covers saved AI mask markers only.
+
+- Apps hosts show the same `proposal` returned in text and structured data.
+  Review each photo ID, effective settings or AI component count, warnings,
+  exclusions and snapshot policy. Previewing creates no snapshots or edits.
+  A change in Lightroom selection never changes the targets.
+- **Wait for explicit user approval.** In a text client, pass the entire
+  preview result (`proposal_id` and unchanged `proposal`) to `approve_batch`
+  with `decision` set to `approve` or `cancel`. The app buttons do this for
+  you. Read-only and empty previews have no approval ID. Only the last
+  eight actionable previews in the same client session are available.
+  Either decision consumes the ID. Preview again after any change or restart.
+- The plug-in checks the catalog, photo identities and Develop revisions
+  before the first write. Each edit also checks its revision and requires
+  a confirmed pre-edit snapshot. A late conflict skips that photo.
+  Hosts that support progress receive per-photo updates. Stopping a running
+  batch leaves committed edits in place.
+- Check `results` for states and snapshot IDs. After interruption, use
+  `get_operation_status` with the `proposal_id` as `operation_id` unless
+  you supplied a separate operation ID. Inspect History and list snapshots
+  if the outcome is uncertain. For a new preview, include only photos whose
+  edit never started (`remaining_ids` or `pending_ai_ids`). A skipped edit can still
+  leave a pre-edit snapshot. Check AI Edit Status for
+  `ai_failed_ids`. Restoring a snapshot replaces all Develop edits on
+  that photo, including subsequent changes.
 
 ### Preview and verify Develop edits
 

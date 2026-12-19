@@ -4,17 +4,17 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #605 adds 811 characters for the board and flag revisions (620 read-only).
-// Full listing before Apps metadata: 127,867 characters (30,774 read-only).
+// #607 adds 1,033 characters for batch review (675 read-only).
+// Full listing before Apps metadata: 128,900 characters (31,449 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
-  { toolsets: ['develop'], write: 38_044, readOnly: 7_200 },
-  { toolsets: ['core', 'develop'], write: 79_521, readOnly: 24_911 },
+  { toolsets: ['develop'], write: 39_077, readOnly: 7_875 },
+  { toolsets: ['core', 'develop'], write: 80_554, readOnly: 25_586 },
   { toolsets: ['masks'], write: 38_680, readOnly: 4_000 },
   { toolsets: ['core', 'masks'], write: 79_717, readOnly: 20_057 },
-  { toolsets: ['develop', 'masks'], write: 74_824, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 116_527, readOnly: 26_657 },
+  { toolsets: ['develop', 'masks'], write: 75_857, readOnly: 10_675 },
+  { toolsets: ['core', 'develop', 'masks'], write: 117_560, readOnly: 27_332 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>

@@ -35,16 +35,16 @@ const validators = new Map<string, ValidateFunction>(
           : null;
     const properties: Record<string, object> = { ...contract.inputSchema.properties, ...(settings ? { settings } : {}) };
     if (contract.name === "create_develop_preset") properties.values = developSettingsValidationSchema;
-    if (contract.name === "set_develop_settings") {
+    if (contract.name === "set_develop_settings" || contract.name === "preview_batch") {
       const items = properties.items as { items: { properties: object } };
       properties.items = {
         ...items,
-        items: { ...items.items, properties: { ...items.items.properties, settings } },
+        items: { ...items.items, properties: { ...items.items.properties, settings: developSettingsValidationSchema } },
       };
     }
     const schema = contract.name === "delete_masks"
       ? { ...contract.inputSchema, ...deleteMasksValidationSchema }
-      : settings
+      : settings || contract.name === "preview_batch"
         ? { ...contract.inputSchema, properties }
         : contract.inputSchema;
     return [contract.name, ajv.compile(schema)];
