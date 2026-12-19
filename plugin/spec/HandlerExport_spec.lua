@@ -56,6 +56,12 @@ end
 
 describe("HandlerExport.exportPhotos", function()
     describe("opt-in manifest", function()
+        local function writeFixture(path, bytes)
+            local file = assert(io.open(path, "wb"))
+            assert(file:write(bytes))
+            assert(file:close())
+        end
+
         local function render(id, path, message)
             return {
                 photo = id and { localIdentifier = id },
@@ -88,8 +94,8 @@ describe("HandlerExport.exportPhotos", function()
             local first, second = base .. "-proof.jpg", base .. "-proof-2.png"
             local jpeg = "\255\216\255\225\0\4ab\255\192\0\11\8\0\200\1\44\1\1\17\0"
             local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\1\0\0\0\0\128"
-            assert(io.open(first, "wb")):write(jpeg):close()
-            assert(io.open(second, "wb")):write(png):close()
+            writeFixture(first, jpeg)
+            writeFixture(second, png)
             local handler, args, calls = batch({ render(2, second), render(1, first) },
                 { [first] = "file", [second] = "file" })
             args.settings = { renamingTokensOn = true, tokens = "proof" }
@@ -130,6 +136,31 @@ describe("HandlerExport.exportPhotos", function()
             assert.are.same({ "3" }, r.remaining_ids)
         end)
 
+        it("recovers a retry id only for one anonymous failure and one unmatched photo", function()
+            local renders = { render(nil, nil, "disk full") }
+            local handler, args = batch(renders)
+            args.photo_ids = { "1" }
+            local single = handler.exportPhotos(args)
+            assert.are.same({ { id = "1", reason = "disk full" } }, single.failed)
+            assert.are.equal("failed", single.manifest[1].status)
+            assert.is_nil(single.unmatched_renditions)
+
+            args.photo_ids = { "1", "2" }
+            args.on_existing = "skip"
+            local ambiguous = handler.exportPhotos(args)
+            assert.is_nil(ambiguous.failed[1].id)
+            assert.are.equal(1, ambiguous.unmatched_renditions)
+            assert.are.equal("uncertain", ambiguous.manifest[1].status)
+            assert.are.equal("uncertain", ambiguous.manifest[2].status)
+
+            renders[2] = render(2, nil, "offline")
+            local grouped = handler.exportPhotos(args)
+            assert.are.same({ { id = "1", reason = "disk full" }, { id = "2", reason = "offline" } }, grouped.failed)
+            assert.are.equal("failed", grouped.manifest[1].status)
+            assert.is_nil(grouped.manifest[1].path)
+            assert.is_nil(grouped.unmatched_renditions)
+        end)
+
         it("does not guess missing, foreign, or duplicate rendition identities", function()
             local path = "/out/ambiguous.jpg"
             for _, renders in ipairs({
@@ -165,8 +196,8 @@ describe("HandlerExport.exportPhotos", function()
             local header = "II\42\0\8\0\0\0\2\0"
                 .. "\0\1\3\0\1\0\0\0\0\4\0\0"
                 .. "\1\1\4\0\1\0\0\0\0\3\0\0"
-            assert(io.open(tif, "wb")):write(header):close()
-            assert(io.open(dng, "wb")):write(header):close()
+            writeFixture(tif, header)
+            writeFixture(dng, header)
             local handler, args = batch({ render(1, tif), render(2, dng) }, { [tif] = "file", [dng] = "file" })
             local r = handler.exportPhotos(args)
             os.remove(tif)

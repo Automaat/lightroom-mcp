@@ -761,6 +761,7 @@ Pass `include_manifest: true` to `export_photos` with up to 100 inputs. The resu
 
 - Use only `status: "exported"` rows for proofs. Each has the photo's local `id`, `uuid`, final `path` after renaming, and output `format` from the extension. `bytes` is the file size. Pixel `width` and `height` come from JPEG, PNG, TIFF or Photoshop headers. Missing measurements (including raw formats and headers beyond 256 KiB) set `metadata_incomplete: true`.
 - `uncertain` withholds the path when rendition identity is ambiguous, two outputs share a path, the UUID is unavailable or the path exceeds 4096 bytes. Never reconstruct a pairing from filenames. Use numeric IDs for virtual copies.
+- `unmatched_renditions` counts outcomes that cannot be assigned to an input. An unmatched success still counts as exported. An unmatched failure has a reason but no retry ID. Uncertain rows do not imply a skip or failure, so totals can fall short of the number attempted.
 - Other statuses are `missing`, `skipped`, `failed` and `not_attempted` after cancellation. Check `remaining_ids` before retrying. The existing destination, preset and `on_existing` rules apply.
 
 ## Scope, write safety and limits

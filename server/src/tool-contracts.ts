@@ -1768,7 +1768,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         photo_ids: photoIdArray("Photo IDs or file paths to export"),
         include_manifest: {
           type: "boolean",
-          description: "Max 100 photos. Add catalog_id and ordered manifest rows with id, uuid, status, final path, format, width, height and bytes when known.",
+          description: "Max 100. Add catalog_id, unmatched_renditions count and ordered manifest rows with id, uuid, status, path, format, width, height and bytes when known.",
         },
         destination: {
           type: "string",

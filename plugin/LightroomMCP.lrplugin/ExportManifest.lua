@@ -60,15 +60,13 @@ function ExportManifest.finishGroup(manifest, first, count, outcomes, skip, fail
     for _, outcome in ipairs(outcomes) do
         if outcome.id then seen[outcome.id] = (seen[outcome.id] or 0) + 1 end
     end
-    local unmatched = false
+    local unmatched, anonymousFailure = 0, nil
     for _, outcome in ipairs(outcomes) do
         local row = seen[outcome.id] == 1 and targets[outcome.id] or nil
-        if not row then
-            unmatched = true
-            manifest.unmatched = (manifest.unmatched or 0) + 1
-        end
+        if not row then unmatched = unmatched + 1 end
         if outcome.reason then
             failed[#failed + 1] = { id = row and row.id, reason = outcome.reason }
+            if not outcome.id then anonymousFailure = failed[#failed] end
             if row then row.status = "failed" end
         else
             attach(manifest, row, outcome.path, fileUtils)
@@ -78,7 +76,13 @@ function ExportManifest.finishGroup(manifest, first, count, outcomes, skip, fail
     for i = first, first + count - 1 do
         local row = manifest.targets[i]
         if row.status == "not_attempted" then
-            if unmatched then
+            -- One outcome per target and all other ids matched uniquely.
+            -- Elimination can recover a retry id, never a proof path.
+            if unmatched == 1 and anonymousFailure and #outcomes == count then
+                anonymousFailure.id = row.id
+                row.status = "failed"
+                unmatched = 0
+            elseif unmatched > 0 then
                 uncertain(row)
             elseif skip then
                 row.status = "skipped"
@@ -89,6 +93,7 @@ function ExportManifest.finishGroup(manifest, first, count, outcomes, skip, fail
             end
         end
     end
+    if unmatched > 0 then manifest.unmatched = (manifest.unmatched or 0) + unmatched end
     return skipped
 end
 
