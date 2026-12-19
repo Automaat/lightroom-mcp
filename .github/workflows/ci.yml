@@ -49,6 +49,9 @@ jobs:
       - name: Test
         run: npm run test:coverage -- --ci --reporters=default
 
+      - name: Test offline inference without optional packages
+        run: node scripts/test-packaged-inference.mjs dist/index.js
+
       - name: Test culling board in Chrome
         if: matrix.os == 'ubuntu-latest'
         run: npm run test:board

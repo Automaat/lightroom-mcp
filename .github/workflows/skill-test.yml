@@ -50,6 +50,7 @@ jobs:
           unzip -q build/lightroom-mcp.mcpb -d build/desktop
           cmp mcpb/manifest.json build/desktop/manifest.json
           node server/scripts/test-packaged-skills.mjs build/desktop/server/dist/index.js
+          node server/scripts/test-packaged-inference.mjs build/desktop/server/dist/index.js
 
       - name: Test the npm tarball
         working-directory: server
@@ -61,8 +62,10 @@ jobs:
           cp package-lock.json ../build/npm/package/
           npm ci --prefix ../build/npm/package --omit=dev --ignore-scripts
           node scripts/test-packaged-skills.mjs ../build/npm/package/dist/index.js
+          node scripts/test-packaged-inference.mjs ../build/npm/package/dist/index.js
 
       - name: Test the standalone binary
         run: |
           node scripts/build-binary.mjs --targets=bun-linux-x64
           node server/scripts/test-packaged-skills.mjs build/bin/lightroom-mcp-linux-x64
+          node server/scripts/test-packaged-inference.mjs build/bin/lightroom-mcp-linux-x64
