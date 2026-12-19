@@ -5,12 +5,7 @@ on:
     branches: [main]
     paths:
       - 'skills/**'
-      - 'server/scripts/generate-skill.mjs'
-      - 'server/scripts/test-packaged-skills.mjs'
-      - 'server/src/skill-*.ts'
-      - 'server/src/create-server.ts'
-      - 'server/src/mcp-apps.ts'
-      - 'server/package.json'
+      - 'server/**'
       - 'mcpb/manifest.json'
       - 'scripts/build-mcpb.mjs'
       - 'scripts/build-binary.mjs'
@@ -20,12 +15,7 @@ on:
     branches: [main]
     paths:
       - 'skills/**'
-      - 'server/scripts/generate-skill.mjs'
-      - 'server/scripts/test-packaged-skills.mjs'
-      - 'server/src/skill-*.ts'
-      - 'server/src/create-server.ts'
-      - 'server/src/mcp-apps.ts'
-      - 'server/package.json'
+      - 'server/**'
       - 'mcpb/manifest.json'
       - 'scripts/build-mcpb.mjs'
       - 'scripts/build-binary.mjs'
@@ -64,10 +54,13 @@ jobs:
       - name: Test the npm tarball
         working-directory: server
         run: |
-          mkdir -p build
-          npm pack --pack-destination build
-          tar -xzf build/*.tgz -C build
-          node scripts/test-packaged-skills.mjs build/package/dist/index.js
+          npm run build
+          mkdir -p ../build/npm
+          npm pack --pack-destination ../build/npm
+          tar -xzf ../build/npm/*.tgz -C ../build/npm
+          cp package-lock.json ../build/npm/package/
+          npm ci --prefix ../build/npm/package --omit=dev --ignore-scripts
+          node scripts/test-packaged-skills.mjs ../build/npm/package/dist/index.js
 
       - name: Test the standalone binary
         run: |
