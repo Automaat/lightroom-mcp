@@ -651,8 +651,10 @@ user; thumbnails do not reliably distinguish a four-star photo from a five.
    without tool calls allow comparison only. The board loads no remote content.
    In other clients, review the JPEG against `tiles` and ask before flagging.
    Use each approved tile's `photo_id` and matching `flag_revision` in parallel
-   `photo_ids` and `flag_revisions` arrays. A changed catalog, UUID or flag
-   invalidates the batch. Refresh after a write. Request `remaining_ids` separately.
+   `photo_ids` and `flag_revisions` arrays. The board skips checked photos
+   already showing the target flag. A changed catalog, UUID or flag for any
+   photo in the write cancels the whole batch. Refresh after a write.
+   Request `remaining_ids` separately.
 3. For individual images, call `get_photo_previews` with at most 20 IDs at a time. The default target
    edge is 256 pixels; returned JPEGs have no edge over 2000 pixels and share an
    8 MiB byte budget. Text maps each `requested_id` to its 1-based `image_index`.

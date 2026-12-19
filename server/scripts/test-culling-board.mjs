@@ -43,7 +43,15 @@ test("sandboxed host uses only checked, visible changes from the current board",
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  page.on("request", r => errors.push(r.url()));
+  // Full Chrome needs a site for the sandboxed srcdoc. Fulfill the host offline.
+  const host = "https://host.test/";
+  await page.route(host, route => route.fulfill({
+    contentType: "text/html",
+    body: '<iframe sandbox="allow-scripts" width="490" height="730"></iframe>',
+  }));
+  page.on("request", r => {
+    if (r.url() !== host || r.frame() !== page.mainFrame()) errors.push(r.url());
+  });
   const app = page.frameLocator("iframe");
   const boxes = app.getByRole("checkbox");
   const approve = app.locator("#approve");
@@ -56,7 +64,7 @@ test("sandboxed host uses only checked, visible changes from the current board",
     assert.equal(await boxes.count(), 3);
   };
   for (const canCall of [false, true]) {
-    await page.setContent('<iframe sandbox="allow-scripts" width="490" height="730"></iframe>');
+    await page.goto(host);
     await page.evaluate(({ text, canCall }) => {
       const frame = document.querySelector("iframe");
       window.calls = [];
