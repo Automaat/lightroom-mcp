@@ -90,7 +90,7 @@ try {
   const refresh = { action: 'refresh', uuids: photos.map(p => p.uuid) };
   // Simulate the stdio host exiting inside inference. The next writer must
   // acquire the very same catalog lock without any manual cleanup.
-  const interrupted = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const interruptWriter = signal => spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { visualIndex } from "${new URL('../dist/visual-index.js', import.meta.url).href}";
     const catalog_id = '${catalog_id}';
     const photos = [${JSON.stringify(photos[0])}];
@@ -100,10 +100,19 @@ try {
       return { content: [{ type: 'text', text: JSON.stringify(payload) },
         { type: 'image', data: 'AA==', mimeType: 'image/jpeg' }] };
     };
-    const run = visualIndex(call, process.env, () => process.exit(42));
+    const run = visualIndex(call, process.env, () => new Promise(() => {
+      if (!process.argv[1]) process.exit(42);
+      setTimeout(() => process.exit(43), 3000);
+      process.kill(process.pid, process.argv[1]);
+    }));
     await run('update_visual_index', { catalog_id, allow_processing: true, action: 'refresh', uuids: [photos[0].uuid] });
-  `], { timeout: 10000 });
-  assert.equal(interrupted.status, 42, String(interrupted.stderr));
+  `, signal], { timeout: 10000 });
+  const exits = [['', 42]];
+  if (process.platform !== 'win32') exits.push(['SIGTERM', 143], ['SIGINT', 130]);
+  for (const [signal, code] of exits) {
+    const interrupted = interruptWriter(signal);
+    assert.equal(interrupted.status, code, String(interrupted.stderr));
+  }
   assert.ok((await run('update_visual_index', refresh)).rows.every(r => r.status === 'indexed'));
   for (const [i, label] of labels.slice(0, 3).entries()) {
     for (const query of [{ text: label }, { reference_uuid: photos[i].uuid }]) {

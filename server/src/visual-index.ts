@@ -44,16 +44,29 @@ class PhotoError extends IndexError {}
 
 function lockWriter(directory: string) {
   const lock = join(directory, ".writing");
-  // Stdin EOF can trigger process.exit during any await. The exit event
-  // runs only synchronous cleanup, including while inference is in flight.
+  // Followers have no instance-lock signal handlers. Node's default signal
+  // termination skips "exit", so install handlers before creating the lock.
+  const terminate = () => process.exit(143);
+  const interrupt = () => process.exit(130);
+  const detach = () => {
+    process.off("SIGTERM", terminate);
+    process.off("SIGINT", interrupt);
+  };
+  process.once("SIGTERM", terminate);
+  process.once("SIGINT", interrupt);
   try {
     mkdirSync(lock);
   } catch {
+    detach();
     throw new IndexError("Cannot lock visual index. Check for an active writer.");
   }
   const release = () => {
     process.off("exit", release);
-    rmdirSync(lock);
+    try {
+      rmdirSync(lock);
+    } finally {
+      detach();
+    }
   };
   process.once("exit", release);
   return release;

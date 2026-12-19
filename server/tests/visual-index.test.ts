@@ -168,13 +168,14 @@ it.each(['invalid_image', 'inference_failed', 'timeout'])('continues past one ph
 
 it('stops the batch for model integrity failures and releases its exit handler', async () => {
   const { infer, refresh } = fixture();
-  const before = process.listenerCount('exit');
+  const listeners = () => ['exit', 'SIGTERM', 'SIGINT'].map(event => process.listenerCount(event));
+  const before = listeners();
   infer.mockImplementationOnce(async () => {
-    expect(process.listenerCount('exit')).toBe(before + 1);
+    expect(listeners()).toEqual(before.map(count => count + 1));
     return { ok: false, error: 'integrity_mismatch' };
   });
   expect((await refresh()).content[0].text).toContain('integrity_mismatch');
   expect(infer).toHaveBeenCalledTimes(1);
-  expect(process.listenerCount('exit')).toBe(before);
+  expect(listeners()).toEqual(before);
   expect((await refresh()).isError).toBeUndefined();
 });
