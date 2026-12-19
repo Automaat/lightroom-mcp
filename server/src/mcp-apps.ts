@@ -1,7 +1,13 @@
 import type { Server, Tool } from "@modelcontextprotocol/server";
 import { cullingBoard } from "./culling-board.js";
 import { batchApp } from "./batch-app.js";
+import { LIBRARY_WRITES } from "./skill-content.js";
 
+const checklist = {
+  name: "Library write checklist",
+  uri: "lightroom://skills/library-writes",
+  mimeType: "text/markdown",
+};
 const mimeType = "text/html;profile=mcp-app";
 const ui = { csp: { connectDomains: [], resourceDomains: [] } };
 const apps = [
@@ -24,9 +30,15 @@ export function registerApps(server: Server, tools: Tool[]) {
     }) : tools,
   }));
   server.setRequestHandler("resources/list", async () => ({
-    resources: supported() ? available.map(({ name, uri }) => ({ name, uri, mimeType, _meta: { ui } })) : [],
+    resources: [
+      checklist,
+      ...(supported() ? available.map(({ name, uri }) => ({ name, uri, mimeType, _meta: { ui } })) : []),
+    ],
   }));
   server.setRequestHandler("resources/read", async ({ params }) => {
+    if (params.uri === checklist.uri) {
+      return { contents: [{ uri: checklist.uri, mimeType: checklist.mimeType, text: LIBRARY_WRITES }] };
+    }
     const app = available.find(item => item.uri === params.uri);
     if (!supported() || !app) throw new Error("Unknown UI resource");
     return { contents: [{ uri: app.uri, mimeType, text: app.text, _meta: { ui } }] };

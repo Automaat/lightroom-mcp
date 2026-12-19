@@ -5,12 +5,30 @@ on:
     branches: [main]
     paths:
       - 'skills/**'
+      - 'server/scripts/generate-skill.mjs'
+      - 'server/scripts/test-packaged-skills.mjs'
+      - 'server/src/skill-*.ts'
+      - 'server/src/create-server.ts'
+      - 'server/src/mcp-apps.ts'
+      - 'server/package.json'
+      - 'mcpb/manifest.json'
+      - 'scripts/build-mcpb.mjs'
+      - 'scripts/build-binary.mjs'
       - '.github/workflows/skill-test.yml'
       - '.mise.toml'
   pull_request:
     branches: [main]
     paths:
       - 'skills/**'
+      - 'server/scripts/generate-skill.mjs'
+      - 'server/scripts/test-packaged-skills.mjs'
+      - 'server/src/skill-*.ts'
+      - 'server/src/create-server.ts'
+      - 'server/src/mcp-apps.ts'
+      - 'server/package.json'
+      - 'mcpb/manifest.json'
+      - 'scripts/build-mcpb.mjs'
+      - 'scripts/build-binary.mjs'
       - '.github/workflows/skill-test.yml'
       - '.mise.toml'
 
@@ -22,8 +40,8 @@ permissions:
   contents: read
 
 jobs:
-  python:
-    name: Test bundled skill scripts (Python)
+  skills:
+    name: Test skills and packaged prompts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,3 +53,23 @@ jobs:
 
       - name: Run skill tests
         run: mise run skill:test
+
+      - name: Test the desktop bundle
+        run: |
+          mise run mcpb
+          unzip -q build/lightroom-mcp.mcpb -d build/desktop
+          cmp mcpb/manifest.json build/desktop/manifest.json
+          node server/scripts/test-packaged-skills.mjs build/desktop/server/dist/index.js
+
+      - name: Test the npm tarball
+        working-directory: server
+        run: |
+          mkdir -p build
+          npm pack --pack-destination build
+          tar -xzf build/*.tgz -C build
+          node scripts/test-packaged-skills.mjs build/package/dist/index.js
+
+      - name: Test the standalone binary
+        run: |
+          node scripts/build-binary.mjs --targets=bun-linux-x64
+          node server/scripts/test-packaged-skills.mjs build/bin/lightroom-mcp-linux-x64

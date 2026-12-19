@@ -784,7 +784,9 @@ describe('createMcpServer', () => {
     pair = await connect({ ready: false });
     expect(pair.client.getServerCapabilities()).toMatchObject({ prompts: {}, tools: {} });
     const { prompts } = await pair.client.listPrompts();
-    expect(prompts).toHaveLength(1);
+    expect(prompts.map(prompt => prompt.name)).toEqual([
+      'raw-photo-lightroom-preset', 'photo-culling', 'catalog-cleanup', 'photo-keywording',
+    ]);
     expect(prompts[0].name).toBe('raw-photo-lightroom-preset');
     const result = await pair.client.getPrompt({ name: prompts[0].name });
     expect(result.messages).toEqual([{
