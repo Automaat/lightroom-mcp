@@ -4,9 +4,8 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #607 adds 1,033 characters for batch review (675 read-only).
+// #618 adds 947 characters for preview and 1,256 for approval, including separators.
 // #603 adds 1,586 characters only to writable Develop listings.
-// Full listing before Apps metadata: 130,486 characters (31,449 read-only).
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
@@ -65,8 +64,10 @@ describe('tools/list size', () => {
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
-        const analysis = enabled.has('analysis') ? 804 : 0;
-        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis);
+        const analysis = enabled.has('analysis') ? (readOnly ? 5_706 : 7_874) : 0;
+        // The opt-in local_focus argument extends only the core burst tool.
+        const focus = enabled.has('analysis') && enabled.has('core') ? 673 : 0;
+        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis + focus);
       }
     }
     expect(covered.size).toBe(2 ** TOOLSET_NAMES.length * 2);

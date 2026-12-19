@@ -12,6 +12,12 @@ import { parseAllowedCatalogs } from '../src/catalog-guard.js';
 import path from 'node:path';
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
+  update_visual_index: 'destructive',
+  suggest_photo_metadata: 'read-only',
+  apply_photo_suggestions: 'destructive',
+  search_immich: 'read-only',
+  search_visual_index: 'read-only',
+  suggest_corrections: 'read-only',
   search_photos: 'read-only',
   get_selected_photos: 'read-only',
   resolve_photo_uuids: 'read-only',
@@ -418,7 +424,7 @@ describe('createMcpServer', () => {
       ['develop', 74, ['core', 'develop']],
       ['masks', 55, ['core', 'masks']],
       ['develop,masks', 90, ['core', 'develop', 'masks']],
-      ['all', 104, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
+      ['all', 110, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -428,11 +434,22 @@ describe('createMcpServer', () => {
       expect(first.tools.map((tool) => tool.name)).toEqual(contracts.map((tool) => tool.name));
       first.tools.forEach((tool, index) => {
         expect(tool.description).toBe(contracts[index].description);
-        expect(tool.inputSchema).toEqual(publishedInputSchema(contracts[index].inputSchema));
+        const schema = structuredClone(publishedInputSchema(contracts[index].inputSchema));
+        if (tool.name === 'find_duplicate_groups' && toolsets !== 'all') delete schema.properties?.local_focus;
+        expect(tool.inputSchema).toEqual(schema);
       });
       expect(TOOL_CONTRACTS).toEqual(privateContracts);
       expect(JSON.stringify(await pair.client.listTools())).toBe(JSON.stringify(first));
       expect(pair.client.getServerCapabilities()?.tools).not.toHaveProperty('listChanged');
+    });
+
+    it('requires analysis for local burst focus even on direct calls', async () => {
+      pair = await connect({});
+      const result = await pair.client.callTool({ name: 'find_duplicate_groups', arguments: {
+        photo_ids: [1, 2], rank_keepers: true, local_focus: { mode: 'eyes', catalog_id: 'a'.repeat(64), allow_processing: true },
+      } });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('analysis') }]);
     });
 
     it.each([
@@ -644,16 +661,16 @@ describe('createMcpServer', () => {
         expect({ name: tool.name, annotations: tool.annotations }).toEqual({
           name: tool.name,
           annotations: classification === 'read-only'
-            ? { readOnlyHint: true, openWorldHint: false }
+            ? { readOnlyHint: true, openWorldHint: tool.name === 'search_immich' }
             : { readOnlyHint: false, destructiveHint: classification === 'destructive', openWorldHint: false },
         });
       }
     });
 
-    it('returns all 104 tools', async () => {
+    it('returns all 110 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(104);
+      expect(tools).toHaveLength(110);
     });
 
     it('includes search_photos and set_develop_settings', async () => {

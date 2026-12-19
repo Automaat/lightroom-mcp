@@ -23,6 +23,18 @@ import { PREVIEW_SIZE_ERROR } from "./preview-sizes.js";
 // every number field, so no schema needs a Number.MAX_VALUE maximum for it.
 const ajv = new Ajv({ strict: false, strictNumbers: true, allErrors: true });
 
+const lookup = ajv.compile({
+  type: "object", additionalProperties: false, required: ["catalog_id", "paths"],
+  properties: {
+    catalog_id: { type: "string", pattern: "^[0-9a-f]{64}$" },
+    paths: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 4096 } },
+  },
+});
+
+export function validateImmichLookup(args: unknown): string | null {
+  return lookup(args) ? null : "Invalid local Immich lookup";
+}
+
 const validators = new Map<string, ValidateFunction>(
   TOOL_CONTRACTS.map((contract) => {
     // Published schemas share values; dispatch still enforces each key's type.

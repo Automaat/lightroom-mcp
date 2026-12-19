@@ -207,7 +207,7 @@ a connection to Lightroom Classic.
 
 ## Tools
 
-By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status and matches client favorites. The `analysis` group checks catalog issues. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
+By default, the server exposes only core catalog and metadata tools. Set `LIGHTROOM_MCP_TOOLSETS` in your MCP client’s server environment, or pass `--toolsets` in the server's arguments, to a comma-separated list such as `develop,masks` or `analysis,workflow,delivery`. Use `all` to opt in to every group, including future additions. The `workflow` group resolves saved photo UUIDs and manages Smart Previews, metadata presets, collection names and locations, and saved smart collection rules. The `delivery` group reads local publish status and matches client favorites. The `analysis` group checks catalog issues and offers optional local visual search. Existing tools stay in their original groups. Unknown names stop startup. Use the flag when your client does not pass `env` to the server. Core stays enabled. Restart the server after changing the setting; its tool list stays fixed for the session, and disabled tools cannot be called. In the desktop bundle, use **Enabled toolsets**.
 
 Set `LIGHTROOM_MCP_READ_ONLY` to `true` or `1`, or pass `--read-only`, to hide write tools and refuse calls to them before they reach Lightroom, including when this server forwards through another bridge. The switch applies within the enabled toolsets. Exports (`export_photos`, `export_photo_metadata`, `export_develop_preset`, `export_develop_settings`) write files and are blocked. Read tools for masks and other Develop settings can briefly switch the module, photo or selected mask, then restore the previous view; they do not change photo data. Previews return image data in memory using Lightroom's preview cache. In the desktop bundle, enable **Read-only mode**. Restart the server after changing this setting.
 
@@ -258,6 +258,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `get_photo_previews` | Up to 20 ordered JPEG thumbnails or one numbered grid with `contact_sheet: true`. Includes per-photo errors and partial timeout results. Use `save_to` to write the JPEGs into a folder. |
 | `get_culling_board` | Compare up to 20 cached thumbnails. Optional `suggested_keeper_ids` marks resolved photo IDs from duplicate ranking. MCP Apps hosts can show an interactive board. Other clients get the same numbered JPEG and JSON tile map. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
+| `suggest_corrections` | [Inspect dust and alignment](#inspect-dust-and-alignment) on one approved preview. Read-only, requires `analysis`. |
 | `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
 | `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |
@@ -278,6 +279,11 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `rename_collection` | Rename a regular or smart collection with `collection_name` (listed path or unique name) and `new_name` (one name). Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `move_collection` | Move a regular or smart collection by `collection_name` to an existing `parent` set path such as `Trips / 2026`, or pass `to_root: true` for the top level. Returns `original_path` and `path` after checking members and rules. Requires `workflow`. |
 | `audit_catalog` | [Audit the catalog](#auditing-the-catalog) before editing or delivery. Requires `analysis`. |
+| `update_visual_index` | Refresh or delete local embeddings for up to 16 approved UUIDs. Requires [local visual search](#local-visual-search) and write access. |
+| `search_visual_index` | Rank a filtered page by text or a reference photo and report indexing coverage. Requires [local visual search](#local-visual-search). |
+| `suggest_photo_metadata` | [Preview species keywords and aesthetic rankings](#local-photo-suggestions) for up to 16 indexed photos. Requires `analysis`. |
+| `apply_photo_suggestions` | Apply an approved subset of one preview to existing keyword paths or empty private AI fields. Requires `analysis` and write access. |
+| `search_immich` | Send an approved text query to [your Immich server](#optional-immich-search) and match original paths locally. |
 | `get_publish_status` | [Check for photos awaiting publication](#checking-publish-status) in the catalog. Requires `delivery`. |
 | `preview_favorites` | [Match Pic-Time and Pixieset favorites](#matching-client-favorites) to photos and preview a collection. Read-only. Requires `delivery`. |
 | `create_favorites_collection` | Create the previewed collection with only the approved photo IDs. Requires `delivery` and write access. |
@@ -630,6 +636,59 @@ reports the actual sampled rectangle in JPEG pixels (`left`, `top`, `width`,
   top-level score resamples to a 512-pixel long edge. Neither score
   establishes full-resolution focus.
 
+### Inspect dust and alignment
+
+Enable `analysis` and use the matching plug-in. Get `catalog_id` and `uuid`
+from a photo list with `include_revision: true`. Ask permission to process
+that photo locally, then call `suggest_corrections` with
+
+```json
+{
+  "catalog_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "uuid": "8B01870A-228A-43AF-90A8-BA3961F4D6FA",
+  "allow_processing": true
+}
+```
+
+The server requests a 1024-pixel cached JPEG and analyzes it in memory.
+It needs no model, downloads or index. The MCP client receives JSON and
+one marked JPEG, even when nothing matches. Check `source_width` and
+`source_height` against the sampled overlay (`width`, `height`, up to 768
+pixels on the long edge). The cache can be stale. Small or faint marks
+can disappear at preview resolution.
+
+- **Pink rings** mark up to 12 isolated dark spots on smooth backgrounds.
+  Confidence measures contrast against surrounding tiles. Compare the same
+  sensor location across frames by eye. A bird or a distant object can look
+  like dust. Inspect at full resolution and use Remove manually. The tool
+  cannot create healing spots.
+- **Gold** marks a long near-horizontal edge. Positive
+  `counterclockwise_degrees` means turn the displayed picture counterclockwise
+  to level it. This is a visual delta. Never paste it into `CropAngle`.
+- **Cyan** marks two separated, near-vertical edges. Line confidence measures
+  the fraction of scans supporting the edge. All scores are heuristics from
+  0 to 1. Zero and empty candidates or a null edge mean no suggestion.
+
+Overlay coordinates run from 0 to 1 from the top left of the displayed
+JPEG. Only `upright.full_frame_guides` uses the full displayed frame.
+The plug-in accounts for rotation and mirroring when mapping a straight
+crop. Do not rotate those points again. A turned crop, active Transform,
+lens distortion correction or unknown orientation prevents this mapping.
+Guides are also withheld if current cropped dimensions are unavailable or
+the JPEG aspect ratio differs from them by more than 2%. A moved crop with
+the same aspect ratio can still produce misplaced guides on a stale preview.
+Never substitute the overlay edges when the guide list is empty.
+
+**Processing consent authorizes no edits.** Compare the overlay with the
+current photo and confirm the catalog, UUID, crop, orientation and Develop
+settings again. Discard stale suggestions. Show the proposed change and
+wait for separate explicit approval. For confirmed verticals, pass only the
+verified full-frame pair as `guides` with the current photo ID to
+`set_upright_guides`. It replaces existing guides, checks the saved lines
+and correction, and attempts restoration on failure. For numeric adjustments
+use [batch review and approval](#review-a-batch-before-writing). Check the
+result before any further correction.
+
 ### Review bursts across pages
 
 `find_duplicate_groups` accepts 1–100 IDs or paths per call. Every pair in
@@ -663,6 +722,67 @@ The first page sets both thresholds for the whole read.
   order (up to 20 frames per sheet). Check expression and focus visually.
   Suggestions never change flags or ratings. Preserve existing decisions
   and ask for approval before any changes.
+
+#### Optional eye and subject focus
+
+For a burst where background detail dominates, ask permission to analyze
+the selected photos locally. Enable the `analysis` toolset.
+Set up [local inference](#optional-local-image-inference)
+and a trusted, licensed detector as described below. Restart the server and
+use the matching plug-in. Obtain `catalog_id` with `include_revision: true`.
+For example, call `find_duplicate_groups` with the following arguments.
+
+```json
+{
+  "photo_ids": [21, 22],
+  "rank_keepers": true,
+  "local_focus": {
+    "mode": "eyes",
+    "catalog_id": "<64 lowercase hex digits>",
+    "allow_processing": true
+  }
+}
+```
+
+- Repeat the same `local_focus` object on every page. The requesting client
+  holds the token for five minutes, even across a bridge election. Restart
+  the read after edits. Each approved frame uses one cached 1024-pixel
+  request for grouping and analysis. The actual size can differ.
+  If the first attempted frame consumes all 25 seconds, it moves to
+  `unprocessed` with reason `timeout`. Finish `remaining_ids` before
+  retrying it separately with the latest token.
+- Use `subject` to rank a single subject by native JPEG luma Laplacian
+  variance. Use `eyes` for one face with two distinct eyes. Open pairs
+  outrank closed pairs. The weaker eye sets the pair's focus score.
+  Inspect each candidate's `focus.regions[].region` with `get_photo_preview`
+  using the same photo ID. Coordinates follow the displayed JPEG after
+  crop and rotation, with the origin at top left.
+- Detector confidence measures support for a box and class. It is
+  model-specific. Below 0.8, or with missing, multiple or ambiguous targets,
+  the whole group gets no suggestion. Each face or subject needs at least
+  96 × 96 pixels, each eye 24 × 12 and every scored crop variance ≥1.
+  Mixed eye states, all eyes closed across a burst, incomplete reads,
+  differing sizes, greater clipping and focus leads ≤10% between eligible
+  frames also require manual review. There is no whole-frame fallback.
+- These independent estimates have medium confidence at best. Lightroom
+  Assisted Culling is separate. Noise, stale previews and false detections
+  can mislead. Verify at full size and ask before any catalog changes.
+  No identity matching, embeddings, index, image uploads or file writes
+  are involved. The MCP host receives the measurements and regions.
+
+Set `LIGHTROOM_MCP_FOCUS` to a JSON string such as
+`{"model":"/models/detector.onnx","sha256":"<trusted lowercase SHA-256>"}`.
+Use the same fixed RGB input and bilinear stretch as `infer-image`. Supply a
+graph with postprocessing and duplicate suppression included, one float32
+output `[1,N,6]` (1–64 rows), and normalized rows
+`[left, top, right, bottom, confidence, class]`. Coordinates and confidence
+range from 0 to 1. Zero confidence pads unused rows. Classes are 0 subject,
+1 face, 2 open eye and 3 closed eye. Subject-only models need only class 0.
+For eyes the graph must return both face and eye boxes. Do not use a raw
+detector head, an identity model or a model with a different class map.
+No weights ship with the server. The synthetic graph in
+`server/scripts/test-visual-index.mjs` exercises the format and confidence
+cutoff without trained weights or real photographs.
 
 ### First-pass cull workflow
 
@@ -987,6 +1107,7 @@ Plugin binds two `LrSocket` servers on localhost (`58763` request, `58764` respo
 ```
 lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
 lightroom-mcp install-plugin     Copy bundled plugin into Lightroom Modules folder
+lightroom-mcp infer-image --allow-processing MODEL SHA256 JPEG
 lightroom-mcp --help | --version
 ```
 
@@ -1011,8 +1132,260 @@ Env vars:
 | `LIGHTROOM_MCP_RECEIPT_SECRET` | unset | Private 64-digit lowercase hex value per client for [resumable Develop batches](#resuming-a-preset-or-copy-batch). Keep it across restarts. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`, `apply_metadata_preset`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
+| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). |
+| `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). |
+| `LIGHTROOM_MCP_IMMICH` | unset | Private JSON configuration for [optional Immich search](#optional-immich-search). |
+| `LIGHTROOM_MCP_FOCUS` | unset | Local ONNX detector and pin for [burst focus](#optional-eye-and-subject-focus). |
 
 If you change ports on the server side, change them in **Plug-in Manager → Lightroom MCP** to match.
+
+### Optional local image inference
+
+`infer-image` runs one trusted ONNX graph on one approved JPEG and prints a JSON
+tensor. It works without Lightroom. MCP startup never launches the worker.
+MCP can invoke it for explicitly approved visual search, photo suggestions and burst focus.
+No Python dependencies or models ship with
+the server. There is no installer, model lookup, remote fallback or index in
+this command.
+
+1. Choose a trusted local Python installation. Only if you approve downloading
+   the CPU runtime and its dependencies, create a private environment and run
+   the following commands. For an offline install, use a verified wheelhouse
+   with `pip install --no-index --find-links /path/to/wheels`. If your platform
+   lacks compatible wheels, leave inference disabled. The server still works.
+
+   ```sh
+   python3 -m venv .inference
+   .inference/bin/python -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0
+   export LIGHTROOM_MCP_INFERENCE_PYTHON="$PWD/.inference/bin/python"
+   ```
+
+   On Windows use `py -m venv .inference`, run pip with
+   `.inference\Scripts\python.exe` and set
+   `$env:LIGHTROOM_MCP_INFERENCE_PYTHON = (Resolve-Path .inference\Scripts\python.exe).Path`
+   in PowerShell. The tested versions use ONNX Runtime (MIT), NumPy (BSD-3-Clause
+   plus bundled notices) and Pillow (MIT-CMU). Review their wheel notices and
+   those of transitive dependencies before redistribution.
+2. Obtain a self-contained model separately, with explicit permission for any
+   download. Record its publisher, source URL, revision, license, permitted uses,
+   expected preprocessing and SHA-256 from a trusted source. A matching digest
+   establishes identity only. Use vetted models and a trusted interpreter on a
+   local disk. Avoid network mounts. The child process isolates native failures
+   but has your account's permissions and no hard RAM quota.
+3. Replace the three placeholders below with absolute local paths and the
+   trusted 64-digit hex digest. Approve only the intended image. You can also
+   replace `lightroom-mcp` with the standalone binary, `node /path/to/package/dist/index.js`
+   or `node /path/to/bundle/server/dist/index.js`. Paths can appear in shell history.
+
+   ```sh
+   lightroom-mcp infer-image --allow-processing /path/model.onnx SHA256 /path/frame.jpg
+   ```
+
+The worker checks the exact model bytes (up to 256 MiB) before opening the
+JPEG (up to 8 MiB and 16 million pixels). Use an upright sRGB render.
+It ignores EXIF orientation and ICC profiles, stretches to the model size
+with bilinear interpolation and supplies RGB float32 in [0, 1] with fixed
+shape `[1,3,height,width]` (each edge up to 1024). Supply one input and one
+static float32 output of rank 1–6 with up to 65,536 finite values.
+The response contains `ok`, `sha256`, `shape` and row-major `values`. Keep the
+output private. The worker uses one CPU inference thread, caps each output
+stream at 2 MiB and stops after 30 seconds. Ctrl+C cancels it. Run one
+command at a time to bound total resources.
+
+Exit 2 indicates incorrect usage. Exit 1 returns `ok: false` and an error
+code. Check the environment for `runtime_unavailable`, the file and publisher
+for `model_unavailable` or `integrity_mismatch`, and the graph or JPEG for
+`invalid_model` or `invalid_image`. Never resolve a mismatch by trusting a
+newly calculated digest.
+
+#### Backend choice and offline test
+
+- [ONNX Runtime](https://onnxruntime.ai/docs/api/python/api_summary.html) accepts
+  model bytes directly. Its [thread settings](https://onnxruntime.ai/docs/performance/tune-performance/threading.html)
+  let us limit CPU parallelism. We [disable telemetry](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md#disabling-telemetry)
+  before import and via the runtime API. A disposable process keeps native
+  libraries outside Node and the Bun executable and allows hard cancellation.
+- [Transformers.js](https://huggingface.co/docs/transformers.js/custom_usage)
+  supports local-only loading. Its pipelines also manage processors and model
+  assets, adding configuration for a single already-prepared graph.
+- [OpenCV DNN](https://docs.opencv.org/4.x/d6/d0f/group__dnn.html) reads ONNX
+  buffers and offers image preprocessing. The direct runtime avoids another
+  graph importer and uses the model's declared tensor shapes.
+
+After building from source, run
+`node server/scripts/test-packaged-inference.mjs server/dist/index.js` for the
+missing-dependency and integrity checks (Python standard library only).
+Append the absolute path to the provisioned interpreter to also exercise
+real inference on generated red and blue JPEGs. The repository-authored
+99-byte GlobalAveragePool graph in that script is MIT licensed, has no
+trained weights and uses no downloaded images.
+
+### Optional Immich search
+
+Enable `analysis` and use a trusted Immich library with
+[Smart Search](https://docs.immich.app/features/searching/) enabled. This
+read-only tool works independently of the local CLIP index. No search runs
+on startup and local tools never fall back to Immich.
+
+1. Get `catalog_id` from `get_selected_photos` with `include_revision:true`.
+   Choose one folder of originals that Lightroom and Immich share.
+2. Set `LIGHTROOM_MCP_IMMICH` in the server's private environment to a JSON
+   string like the following. Replace both placeholders. Give the API key
+   only `asset.read` permission. Keep it out of prompts and tool arguments.
+
+   ```json
+   {"origin":"https://photos.example.org","api_key":"YOUR_PRIVATE_KEY","catalog_id":"YOUR_CATALOG_ID","immich_root":"/external/trips","local_root":"/Volumes/Photos/Trips"}
+   ```
+
+   Use the HTTPS origin without a trailing slash or path. HTTP is allowed
+   only on `127.0.0.1`. Both roots must be absolute folders without a trailing
+   separator. Use the local system's path syntax for `local_root`. For example,
+   `/external/trips/2026/a.jpg` maps to `/Volumes/Photos/Trips/2026/a.jpg`.
+3. Restart the server. With approval for the specific query, call
+   `search_immich` with
+   `{"catalog_id":"YOUR_CATALOG_ID","query":"birds in flight","allow_remote":true,"limit":25}`.
+   Immich receives the query, paging parameters and key at
+   [POST /api/search/smart](https://api.immich.app/endpoints/search/searchSmart).
+   No Lightroom images, metadata or local paths are uploaded. Redirects fail.
+
+Immich searches its library. Local matching treats NFC and NFD spellings
+as equivalent and preserves case. Results stay in Immich rank order.
+`no_original_path` means Immich supplied no path. `out_of_scope` covers
+other folders and unsupported paths, including names with colons or
+backslashes. `missing` means Lightroom has no matching path. A `matched`
+row carries a catalog-local `photo_id`. A path shared with virtual copies
+returns `ambiguous` and all `candidate_ids`. Check `immich_offline` and the
+local `original` state (`online`, `offline` or `unknown`) separately.
+Review the rows and get explicit user approval for the exact IDs and action
+before making any catalog changes.
+
+The limit counts remote hits (1–100, default 25). The tool reads up to ten
+pages within ten seconds. `truncated` indicates more results. A timeout
+returns an error and discards incomplete pages. Narrow the query or
+adjust the limit to retry.
+
+### Local visual search
+
+Enable the `analysis` toolset and set both inference variables in the server
+environment. Restart the server. No photos are indexed on startup. Approve
+local processing for each call and approve the exact UUIDs before any write.
+Use a private local directory. Photo embeddings and queries are sensitive.
+The MCP host sees the query and results. The server sends no data to a model
+service and never downloads models or dependencies.
+
+Use the [local inference](#optional-local-image-inference) Python environment.
+For text, provision `tokenizers==0.23.3` from trusted wheels. Supply a vetted,
+licensed pair of **projected CLIP** ONNX encoders from the same checkpoint
+and its matching Hugging Face tokenizer. Each graph must be self-contained,
+at most 256 MiB (use quantized weights if needed), CPU compatible and exported
+with fixed shapes. Use a single float32 output `[1,D]` per graph, D ≤ 4096.
+
+| File in the configured directory | Input |
+| --- | --- |
+| `vision.onnx` | float32 `[1,3,224,224]`. RGB, bicubic short-edge resize, center crop and OpenAI CLIP mean/std. |
+| `text.onnx` | int64 `input_ids` and optional `attention_mask`, both `[1,77]`. |
+| `tokenizer.json` | Up to 8 MiB. Include CLIP preprocessing and start/end tokens 49406/49407. Truncate at 77 tokens and pad with 49407. |
+
+Set `LIGHTROOM_MCP_CLIP` to a JSON string like the following, replacing the
+placeholders with independently verified lowercase SHA-256 digests.
+
+```json
+{"directory":"/private/local/clip","vision":"VISION_HASH","text":"TEXT_HASH","tokenizer":"TOKENIZER_HASH"}
+```
+
+1. Get `catalog_id` and exact UUIDs with `search_photos` or
+   `get_selected_photos` and `include_revision:true`. With consent, call
+   `update_visual_index` with
+   `{"catalog_id":"…","allow_processing":true,"action":"refresh","uuids":["…","…"]}`.
+   Only changed or missing entries need a preview. Each photo runs separately
+   with a 30-second worker deadline. Supply an MCP progress token for counts.
+   Cancelling stops the worker and leaves completed entries available.
+   Repeat the request to resume and inspect each row's status. An invalid JPEG,
+   failed inference or timeout is reported for that UUID. Other photos continue.
+   Runtime and integrity errors stop the batch.
+2. Call `search_visual_index` with
+   `{"catalog_id":"…","allow_processing":true,"text":"a sailboat at sunset","filters":{"rating":4},"top_k":10}`.
+   Replace `text` with `reference_uuid` for a current indexed photo to find
+   neighbors, excluding itself. The optional filters match `search_photos`.
+   Each response ranks up to 500 Library matches by cosine similarity, reports
+   current, missing, stale and other-model coverage, and returns current IDs.
+   Pass `next_offset` as `offset` until null. For overall top K, merge the
+   pages by descending score and keep K. Library membership can change between calls.
+3. Use `action:"delete"` on the same update tool for specified UUIDs, including
+   photos removed from the catalog. Search and read-only mode never write
+   entries. Changing any pin excludes previous vectors until you refresh.
+   Each refresh replaces the previous entry for that catalog and UUID.
+
+The index stores vectors and revision information under
+`visual-index-<catalog_id>` beside the models. It stores no JPEGs or filenames.
+The catalog ID follows the catalog path. Moving the catalog creates a new
+scope. MCP deletes entries only for the matching open catalog. To retire a
+previous scope after a move, stop all writers, verify the old catalog ID and
+remove only its `visual-index-<old catalog_id>` directory manually.
+Lightroom's `lastEditTime` and `editCount` are change hints. A photo
+without either is skipped. Cached previews can lag behind edits. After previews
+settle, use `force:true` on refresh to replace an unchanged entry. After a
+crash, stop all writers before removing a leftover empty `.writing` lock.
+
+After building, run `node server/scripts/test-visual-index.mjs /absolute/path/to/python`
+for a fully offline test. The repository-authored tiny ONNX graphs and six
+generated JPEGs test labeled color retrieval through both query paths.
+Evaluate scene relevance separately with your chosen model.
+
+### Local photo suggestions
+
+Use the matching plug-in and [local visual search](#local-visual-search).
+Choose a projected CLIP pair trained on image and English caption pairs.
+Confirm the checkpoint, conversion and tokenizer licenses permit your use.
+No weights ship with this project. The project MIT license covers the
+synthetic fixture graphs and scoring code, and grants no rights to external
+weights. Add these fields to the existing `LIGHTROOM_MCP_CLIP` JSON and restart.
+
+```json
+{"publisher":"MODEL_AUTHOR","source":"MODEL_CARD_URL","revision":"EXACT_RELEASE_OR_COMMIT","license":"LICENSE_ID_OR_TERMS_URL"}
+```
+
+Replace the placeholders with verified values. The server reports your
+declaration and the model version derived from all three SHA-256 pins.
+It never fetches the source URL or checks license terms. Keep credentials
+and private paths out of these fields. Your MCP host sees the preview.
+
+1. With permission, index the intended UUIDs. Check existing keyword paths
+   with `list_keywords`. Ask for permission to process these photos locally
+   and call `suggest_photo_metadata` with
+   `{"catalog_id":"…","uuids":["…","…"],"allow_processing":true,"species":["Birds|Mallard","Birds|Gadwall"]}`.
+   Omit `species` for aesthetics alone. Use up to eight distinct English leaf
+   names. Preview checks each path, including case, before inference. Missing,
+   stale or incompatible index entries appear in `skipped`. Preview
+   never refreshes entries or writes metadata. Cancelling inference stops
+   the worker and returns no proposal.
+2. Show the model, UUIDs, proposed changes and confidence margins. Verify the
+   subject visually. A center crop can omit wildlife, and an unlisted species
+   can resemble a candidate. These margins are **uncalibrated cosine differences**.
+   The keyword needs similarity ≥0.20 and a lead ≥0.02 over the nearest other
+   species or background prompt (landscape, object, other animal). Otherwise
+   the tool marks it uncertain or out of scope and omits the keyword.
+3. The aesthetic ranking compares a beautifully composed professional
+   photograph with a poorly composed amateur snapshot. It measures subjective
+   prompt preference, independent of [burst focus](#optional-eye-and-subject-focus). Higher
+   contrast ranks first, with ties broken by local ID. Absolute contrast
+   below 0.005 leaves the score unset. Otherwise the private score is
+   `round(50 + 500 × contrast)`, clamped to 0–100. The thresholds are
+   heuristics. The offline test uses synthetic colors and prompts only.
+4. Stop unless the user explicitly approves the exact photos and fields.
+   For `apply_photo_suggestions`, copy just the approved `change` objects
+   into `selections`, omitting any unapproved `keyword` or `score`. For example,
+   a keyword-only approval looks like
+   `{"catalog_id":"…","proposal_id":"…","approve":true,"selections":[{"id":42,"uuid":"…","editCount":3,"keyword":"Birds|Mallard"}]}`.
+   Echo both revision fields when present. The same client can use each
+   proposal once. It keeps the last eight pending proposals in memory and
+   offers none in read-only mode.
+
+The plug-in checks the catalog, identities, revisions and exact paths before
+writing. It refuses a score if a private score or reason already exists.
+Tags follow the existing hierarchy and export settings. Ratings, labels and
+flags stay unchanged. Verify with `get_photo_metadata` and `get_ai_metadata`
+after a write or an interrupted approval. Preview again before retrying.
 
 ## Security
 

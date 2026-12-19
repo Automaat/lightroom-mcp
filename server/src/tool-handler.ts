@@ -2,13 +2,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { UnknownOutcomeError, type CallOptions, type Dispatcher } from "./dispatcher.js";
-import { validateToolArgs } from "./validate-args.js";
+import { validateToolArgs, validateImmichLookup } from "./validate-args.js";
 import { createDuplicateFinder, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
 import { checkedDevelopWrite } from "./tool-contracts.js";
 import { contactSheet } from "./contact-sheet.js";
+import { suggestCorrections, type CorrectionRequest } from "./corrections.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -134,9 +135,14 @@ export const NOT_CONNECTED_DETAILS =
   "in Plug-in Manager.";
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
-  const findDuplicateGroups = createDuplicateFinder(deps.dispatcher, deps.connectionGeneration);
+  const findDuplicateGroups = createDuplicateFinder(async (id, remaining, options) => {
+    const response = await deps.dispatcher.call("find_duplicate_groups", { photo_ids: [id] }, remaining, options);
+    if (response.error) throw new Error(response.error);
+    return response.result;
+  }, deps.connectionGeneration);
   return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
-    const invalid = validateToolArgs(name, args);
+    // The stdio client owns remote search. Only mapped paths cross the broker.
+    const invalid = name === "search_immich" ? validateImmichLookup(args) : validateToolArgs(name, args);
     if (invalid) {
       return {
         content: [{ type: "text", text: invalid }],
@@ -155,6 +161,10 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
 
     try {
       let saveTo: string | undefined;
+      if (name === "search_visual_index") {
+        const { filters, offset } = args as { filters?: object; offset?: number };
+        args = { ...filters, offset, limit: 500, include_revision: true };
+      }
       if (SAVE_TO_TOOLS.has(name) && typeof args === "object" && args !== null && "save_to" in args) {
         const { save_to: folder, ...rest } = args as Record<string, unknown>;
         saveTo = saveFolder(String(folder));
@@ -175,7 +185,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           args = { ...previewArgs, size: PREVIEW_SIZES[previewArgs.size] };
         }
       }
-      if (name === "find_duplicate_groups") {
+      if (name === "find_duplicate_groups" && !(args as DuplicateGroupArgs).local_focus) {
         return { content: successContent(await findDuplicateGroups(args as DuplicateGroupArgs, options)) };
       }
       if (name === "get_photo_stats") {
@@ -216,7 +226,10 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           isError: true,
         };
       }
-      if ((region || sheetIds) && options?.signal?.aborted) throw new Error("Request cancelled");
+      if ((region || sheetIds || name === "suggest_corrections") && options?.signal?.aborted) throw new Error("Request cancelled");
+      if (name === "suggest_corrections") {
+        return { content: successContent(suggestCorrections(resp.result, args as CorrectionRequest)) };
+      }
       const rendered = sheetIds ? contactSheet(resp.result, sheetIds)
         : region ? cropPreview(resp.result, region) : resp.result;
       return { content: successContent(saveTo ? await savePreviews(rendered, saveTo) : rendered) };

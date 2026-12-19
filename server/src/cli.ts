@@ -7,6 +7,7 @@ export interface StdioFlags {
 
 export type ParsedCli =
   | { command: "stdio" | "install-plugin" | "help" | "version"; flags: StdioFlags }
+  | { command: "infer-image"; model: string; sha256: string; image: string; flags: StdioFlags }
   | { command: "verify-export"; manifest: string; flags: StdioFlags };
 
 const HELP = `lightroom-mcp — MCP bridge to Adobe Lightroom Classic
@@ -15,6 +16,8 @@ USAGE
   lightroom-mcp [stdio] [options]  Run MCP over stdio (default)
   lightroom-mcp install-plugin     Install bundled .lrplugin into Lightroom Modules folder
   lightroom-mcp verify-export FILE Check a saved export manifest locally with ExifTool
+  lightroom-mcp infer-image --allow-processing MODEL SHA256 JPEG
+                                  Run a trusted local ONNX model once (absolute paths)
   lightroom-mcp --help | --version
 
 OPTIONS (override the matching env var)
@@ -22,6 +25,10 @@ OPTIONS (override the matching env var)
   --read-only[=<value>]        hide and refuse writes; value true/1 or false/0 (default true)
 
 ENV
+  LIGHTROOM_MCP_INFERENCE_PYTHON  absolute Python path for local inference
+  LIGHTROOM_MCP_CLIP              optional local CLIP directory and SHA-256 pins (JSON)
+  LIGHTROOM_MCP_IMMICH            optional private Immich connection and path mapping (JSON)
+  LIGHTROOM_MCP_FOCUS             optional local focus detector path and SHA-256 pin (JSON)
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)
   LIGHTROOM_MCP_TOOLSETS       same as --toolsets (default core, always included)
@@ -39,6 +46,12 @@ The server logs the toolsets, read-only state and ports it uses to stderr at sta
 export function parseCli(argv: string[]): ParsedCli {
   const args = argv.slice(2);
   const first = args[0];
+  if (first === "infer-image") {
+    if (args.length !== 5 || args[1] !== "--allow-processing") {
+      throw usageError("infer-image requires --allow-processing MODEL SHA256 JPEG.");
+    }
+    return { command: first, model: args[2], sha256: args[3], image: args[4], flags: {} };
+  }
   if (first === "verify-export") {
     if (args.length !== 2 || !args[1]) throw usageError("verify-export needs one manifest file.");
     return { command: first, manifest: args[1], flags: {} };

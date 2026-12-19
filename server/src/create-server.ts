@@ -11,6 +11,9 @@ import { BatchReviews } from "./batch-review.js";
 import { getSkillPrompt, SKILL_PROMPTS } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
+import { visualIndex } from "./visual-index.js";
+import { immichSearch } from "./immich.js";
+import { focusFinder } from "./duplicate-groups.js";
 import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 
 export type ServerDeps = ToolHandlerDeps | { callTool: ToolCaller };
@@ -48,6 +51,10 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
+  // Keep the index, runtime and processing consent local to this stdio client.
+  const visual = visualIndex(callTool, process.env, undefined, allowedTools.has("apply_photo_suggestions"));
+  const immich = immichSearch(callTool);
+  const focus = focusFinder(callTool);
   // The key stays with this stdio caller across broker elections. Even a
   // public ID copied from another caller maps to a different plug-in entry.
   const operationSecret = randomBytes(32);
@@ -77,6 +84,9 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     }
     const progressToken = request.params._meta?.progressToken;
     let params = args ?? {};
+    if (name === "find_duplicate_groups" && "local_focus" in params && !enabledToolsets.has("analysis")) {
+      return { isError: true, content: [{ type: "text", text: "Enable the analysis toolset for local_focus." }] };
+    }
     if (name === "approve_batch") {
       try {
         const approval = batches.consume(params);
@@ -124,7 +134,10 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
         }
       }
     }
-    const { outcomeUnknown, ...result } = await callTool(name, params, {
+    const invoke = name === "search_immich" ? immich
+      : ["search_visual_index", "update_visual_index", "suggest_photo_metadata", "apply_photo_suggestions"].includes(name) ? visual
+      : name === "find_duplicate_groups" && "local_focus" in params ? focus : callTool;
+    const { outcomeUnknown, ...result } = await invoke(name, params, {
       signal: ctx.mcpReq.signal,
       onProgress: progressToken === undefined ? undefined : (progress) => {
         if (operationId && progress.progress <= 0) return;

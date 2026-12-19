@@ -12,7 +12,7 @@ export interface ToolContract {
   annotations: {
     readOnlyHint: boolean;
     destructiveHint?: boolean;
-    openWorldHint: false;
+    openWorldHint: boolean;
   };
   description: string;
   luaHandler: string;
@@ -726,7 +726,139 @@ const namedRegions = {
   },
 };
 
+const visualUuid = { type: "string", pattern: "^[a-zA-Z0-9-]+$", maxLength: 128 };
+const visualConsent = { type: "boolean", const: true, description: "Require explicit permission for local indexing or search." };
+
 export const TOOL_CONTRACTS: ToolContract[] = [
+  {
+    name: "suggest_photo_metadata",
+    toolset: "analysis",
+    title: "Preview local photo suggestions",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerAiMetadata.previewSuggestions",
+    description: "With permission, preview CLIP species and aesthetic rank for indexed photos. Show confidence. Aesthetics do not measure focus.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "allow_processing", "uuids"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: { type: "boolean", const: true },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        species: {
+          type: "array", minItems: 1, maxItems: 8, uniqueItems: true,
+          items: { type: "string", minLength: 1, maxLength: 256 },
+          description: "Existing parent-first keyword paths (Birds|Mallard). Leaf names are the candidate species.",
+        },
+      },
+    },
+  },
+  {
+    name: "apply_photo_suggestions",
+    toolset: "analysis",
+    title: "Apply selected photo suggestions",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerAiMetadata.applySuggestions",
+    description: "Apply existing keywords and private scores once. Require explicit user approval for each field.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "proposal_id", "approve", "selections"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        proposal_id: { type: "string", pattern: "^[0-9a-f]{32}$" },
+        approve: { type: "boolean", const: true },
+        selections: {
+          description: "Echo selected changes from suggest_photo_metadata. Omit unapproved keyword or score. Scores require empty private AI fields.",
+          type: "array", minItems: 1, maxItems: 16, items: {
+            type: "object", additionalProperties: false, required: ["uuid", "id"],
+            properties: {
+              uuid: visualUuid, id: { type: "integer", minimum: 1 },
+              lastEditTime: { type: "number" }, editCount: { type: "number" },
+              keyword: { type: "string", minLength: 1, maxLength: 256 },
+              score: { type: "integer", minimum: 0, maximum: 100 },
+            },
+            anyOf: [{ required: ["keyword"] }, { required: ["score"] }],
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "suggest_corrections",
+    toolset: "analysis",
+    title: "Inspect dust and alignment",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.correctionPreview",
+    description: "Overlay dust and alignment.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        uuid: visualUuid,
+        allow_processing: {
+          type: "boolean", const: true,
+          description: "Require permission for one cached JPEG. Dust is advisory only. Verify the current frame and get separate approval before any correction.",
+        },
+      },
+      required: ["catalog_id", "uuid", "allow_processing"],
+    },
+  },
+  {
+    name: "update_visual_index",
+    toolset: "analysis",
+    title: "Update local CLIP index",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.indexPreview",
+    description: "Refresh or delete approved UUIDs in the local CLIP index.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        action: { type: "string", enum: ["refresh", "delete"] },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        force: { type: "boolean", description: "Refresh even unchanged revisions after Lightroom rebuilds cached previews." },
+      },
+      required: ["catalog_id", "allow_processing", "action", "uuids"],
+    },
+  },
+  {
+    name: "search_immich",
+    toolset: "analysis",
+    title: "Search a configured Immich library",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    luaHandler: "HandlerFolders.matchOriginals",
+    description: "Match Immich hits locally.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        query: { type: "string", pattern: "\\S", maxLength: 512 },
+        allow_remote: { type: "boolean", const: true, description: "User approved sending this query to the configured Immich server. Show ambiguities and get separate explicit approval before any catalog changes." },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
+      },
+      required: ["catalog_id", "query", "allow_remote"],
+    },
+  },
+  {
+    name: "search_visual_index",
+    toolset: "analysis",
+    title: "Search local CLIP index",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.searchPhotos",
+    description: "Rank pages of 500 by text or indexed UUID.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        text: { type: "string", pattern: "\\S", maxLength: 512 },
+        reference_uuid: visualUuid,
+        filters: { type: "object", additionalProperties: false, properties: searchFilterProperties },
+        offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Use next_offset until null. Merge page results by descending score." },
+        top_k: { type: "integer", minimum: 1, maximum: 100, default: 10 },
+      },
+      required: ["catalog_id", "allow_processing"],
+      oneOf: [{ required: ["text"] }, { required: ["reference_uuid"] }],
+    },
+  },
   {
     name: "search_photos",
     toolset: "core",
@@ -768,7 +900,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerStyleSummary.summarize",
     description:
-      "Summarize numeric Develop settings of photos rated at least min_rating, grouped by camera model and ISO band (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count and per-key median/min/max (SDK names) per group, plus scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint and nonfinite, nonnumeric or all-zero settings. Keys fill up to 6000 characters per group alphabetically; settings_omitted counts the rest. Read-only.",
+      "Develop stats for rating >= min_rating by camera and ISO (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count, SDK key median/min/max and scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint, nonfinite, nonnumeric and all-zero settings. Alphabetical keys up to 6000 characters per group; settings_omitted counts the rest.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -981,6 +1113,16 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Default 5" },
         max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Default 10 bits" },
         rank_keepers: { type: "boolean", description: "Suggest keepers by preview sharpness and clipping. Incomplete groups and ties need review." },
+        local_focus: {
+          type: "object", additionalProperties: false,
+          description: "With rank_keepers, repeat on each page. Independent offline estimates on cached JPEGs, separate from Lightroom Assisted Culling. Inspect candidate focus regions with get_photo_preview. Never identify people or act on uncertain results.",
+          properties: {
+            catalog_id: receiptIdentity.catalog_id,
+            mode: { type: "string", enum: ["subject", "eyes"] },
+            allow_processing: { type: "boolean", const: true, description: "Require explicit permission to process these photos locally." },
+          },
+          required: ["catalog_id", "mode", "allow_processing"],
+        },
         more_pages: { type: "boolean" },
         continuation: { type: "string", minLength: 1, description: "Ranked token, 5 min, 500 inputs, fixed thresholds" },
       },
@@ -1141,7 +1283,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.setAiMetadata",
     description:
-      "Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from 0 to 100; reason is at most 1024 characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata.",
+      "Set private catalog AI score, reason or both. Omit to keep, send empty string to clear. Leaves IPTC, XMP, keywords and exports unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1161,7 +1303,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.getAiMetadata",
     description:
-      "Read private per-photo AI scores and reasons in one batch (up to 1000 IDs or paths). Returns photos with photo_id, numeric score and reason; unset fields are omitted. Missing IDs are reported separately.",
+      "Read private AI score and reason by photo_id. Omits unset fields and lists missing IDs separately.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
