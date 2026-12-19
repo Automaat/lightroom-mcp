@@ -694,6 +694,9 @@ Inspect `results[0].settings` and copy `results[0].revision` into
   `revision` as `expected_revision`. For a full restore, inspect subsequent
   edits first. Applying the returned `snapshot_id` with
   `apply_develop_snapshot` replaces **all** Develop edits on that photo.
+  Once Lightroom shows the restored settings, repeating the same restore
+  with those settings intact skips the second write. An unconfirmed
+  restore still blocks further restores and checked edits.
 
 ### Point curves
 

@@ -2,6 +2,7 @@
 -- before getDevelopSettings publishes its values, even within one editCount.
 local Revision = {}
 local generations, pending, checking = {}, {}, {}
+local lastRestore = {}
 local controllerPhoto
 
 function Revision.generation(photo)
@@ -10,6 +11,7 @@ end
 
 function Revision.invalidate(photo)
     generations[photo.localIdentifier] = Revision.generation(photo) + 1
+    lastRestore[photo.localIdentifier] = nil
 end
 
 -- DevelopSession serializes controller operations. They have their own
@@ -54,7 +56,11 @@ function Revision.confirmed(photo, settings)
     local entry = pending[id]
     if not entry then return true end
     if type(settings) ~= "table" then return false end
-    if entry.previous and require('BatchReceipt').fingerprint(settings) == entry.previous then return false end
+    if entry.previous then
+        local saved = require('BatchReceipt').fingerprint(settings)
+        if saved == entry.previous then return false end
+        if lastRestore[id] then lastRestore[id].saved = saved end
+    end
     for key, value in pairs(entry.values) do
         if not Revision.matches(key, value, settings[key]) then return false end
     end
@@ -83,12 +89,19 @@ function Revision.beforeRestore(photo)
     return require('BatchReceipt').fingerprint(settings), Revision.generation(photo)
 end
 
-function Revision.restore(photo, snapshotId, before, generation)
+function Revision.restore(photo, snapshot, before, generation)
     local previous, current = Revision.beforeRestore(photo)
     if generation ~= current or before ~= previous then error("Develop settings changed before restore", 0) end
-    photo:applyDevelopSnapshot(snapshotId)
+    -- Retrying a confirmed restore cannot publish another change. Skip the
+    -- SDK call only for the same snapshot and the same complete settings.
+    local id = photo.localIdentifier
+    local last = lastRestore[id]
+    if last and last.saved == previous and last.snapshotId == snapshot.snapshotID
+        and last.globalId == snapshot.id_global and last.name == snapshot.name then return end
+    photo:applyDevelopSnapshot(snapshot.snapshotID)
     Revision.invalidate(photo)
-    pending[photo.localIdentifier] = { values = {}, previous = previous }
+    lastRestore[id] = { snapshotId = snapshot.snapshotID, globalId = snapshot.id_global, name = snapshot.name }
+    pending[id] = { values = {}, previous = previous }
 end
 
 return Revision

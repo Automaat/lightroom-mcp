@@ -277,6 +277,52 @@ describe("Checked Develop settings", function()
         end
     end)
 
+    it("skips a retry only after the same snapshot has published its settings", function()
+        local f = fixture()
+        f.snapshots[1] = { { name = "Restore", snapshotID = 1 } }
+        local applied = 0
+        f.photos[1].applyDevelopSnapshot = function() applied = applied + 1 end
+        local function restore() return f.snapshotHandler.apply({ photo_id = 1, snapshot_id = "1" }) end
+        local function preview() return f.run({ dry_run = true, items = { item(1) } }).results[1] end
+        local first = preview()
+        restore()
+        assert.has_error(restore)
+        assert.equals("conflict", preview().state)
+        assert.equals(1, applied)
+
+        f.settings.Exposure2012 = 2
+        assert.is_true(restore().success)
+        assert.equals("preview", preview().state)
+        assert.equals("conflict", f.run(item(1, first.revision)).results[1].state)
+        assert.is_true(restore().success)
+        assert.equals(1, applied)
+
+        f.settings.Contrast2012 = 42
+        restore()
+        assert.equals(2, applied)
+        assert.equals("conflict", preview().state)
+        f.settings.Contrast2012 = 5
+        assert.equals("verified", f.run(item(1, preview().revision)).results[1].state)
+    end)
+
+    it("does not reuse a confirmed restore after snapshot replacement with the same ID", function()
+        local f = fixture()
+        f.snapshots[1] = { { name = "Before", snapshotID = 1 } }
+        local applied = 0
+        f.photos[1].applyDevelopSnapshot = function()
+            applied = applied + 1
+            f.settings.Exposure2012 = applied
+        end
+        local function restore() f.snapshotHandler.apply({ photo_id = 1, snapshot_id = "1" }) end
+        restore()
+        restore()
+        assert.equals(1, applied)
+        f.photos[1].createDevelopSnapshot = function() return true end
+        f.snapshotHandler.create({ photo_id = 1, name = "Before", replace = true })
+        restore()
+        assert.equals(2, applied)
+    end)
+
     it("refuses a snapshot restore when a user edit lands while opening Develop", function()
         local f = fixture()
         f.snapshots[1] = { { name = "Restore", snapshotID = 1 } }
