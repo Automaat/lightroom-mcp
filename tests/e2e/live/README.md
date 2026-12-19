@@ -45,6 +45,48 @@ Run `node tests/e2e/live/compatibility.mjs` after bootstrap with the candidate b
 
 `get_catalog_info` reports runtime support without examining the selected photo. A false `available` gives a `reason` and, where applicable, the missing `call` or `minimum` Lightroom version. `mask_geometry` and `depth_range` report tested major/minor versions. Their `photo_requirements.process_versions` are stored ProcessVersion values. The actual write still checks the photo's process version, existing mask schema and, for depth, device depth. Lens Blur uses the Process Version label instead. Availability does not override server toolsets, read-only mode or catalog restrictions.
 
+## Guarded mask matrix
+
+Run `build-slot node tests/e2e/live/guarded-masks.mjs` after bootstrap on macOS. Omit
+`build-slot` if it is unavailable. Use a marked, disposable catalog with one
+fixture selected, no dialogs and no other edits in progress. Take a snapshot
+with `node tests/e2e/live/catalog-snapshot.mjs snapshot before-masks` first.
+The runner checks the open catalog, its marker and the MCP catalog path.
+It imports fresh files alongside the catalog, including copies of any optional
+fixtures. Discard that catalog and the copies after the run. Restore the original
+bundle and catalog as described below.
+
+Save stdout as JSON. Progress goes to stderr. A failure or inconclusive
+preview exits nonzero. A request timeout stops the run. Inspect the disposable
+catalog after Lightroom finishes the call before assuming cleanup succeeded. Check
+every row for skips even after exit zero. The report includes the detected
+host, plug-in build, capabilities, stored process versions, rendered deltas
+and restoration results. It omits paths, photo IDs, image data and raw errors.
+
+| Case | What to verify |
+|---|---|
+| Linear, EXIF 1–8 | Displayed corner colors match the orientation. The top brightens and the bottom stays unchanged. |
+| Radial on EXIF 6 | Updating rotation keeps both IDs. The rendered ellipse overlaps the expected shape by at least 0.8 IoU. |
+| Brush | The center brightens before a hard eraser removes it. Paint remains on the left. |
+| Luminance and color | Compare selected and control patches. Copy exactly one color sample and check the existing mask and stored range. |
+| Landscape and batch Sky | Check saved AI state, then lower exposure in Develop on each computed mask. Compare sky and tree patches on the CC0 raws. AI uses stable cached previews because export can block. |
+| People | Supply `LRMCP_LIVE_PEOPLE_PHOTO` at setup. Check the computed entire-person component and a localized render change. Inspect the outline separately. |
+| Depth | On a supported host, require the no-depth JPEG rejection before checking a supplied `LRMCP_LIVE_DEPTH_HEIC`. Verify near and far regions against the device map separately. A version refusal gives no evidence about depth detection. |
+
+Each case starts with no masks, compares saved IDs with the Develop listing,
+and verifies empty saved state and the selected photo IDs after cleanup.
+Pending or unknown AI state stops cleanup writes. Check the module and view
+source separately. Export renders leave History entries on disposable photos.
+Applying exposure during batch creation can leave only an oversized cached
+preview on the second raw. Adjusting it separately gave stable previews on
+16.0.1. A persistent byte-limit or thumbnail-loading error is inconclusive.
+
+**Lightroom Classic 16.1 is untested.** The current plug-in skips guarded
+writes on that host. A skipped matrix cannot certify it. Keep the 15.6 and
+16.0 allowlist and stored ProcessVersion 15.4 until independent live evidence
+covers the new build and schema. Depth remains limited to 15.6. Windows has
+no coverage from this macOS runner.
+
 ## Bootstrap
 
 ```sh

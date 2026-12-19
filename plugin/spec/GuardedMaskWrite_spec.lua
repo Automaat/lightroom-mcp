@@ -315,20 +315,37 @@ describe("GuardedMaskWrite.apply", function()
         assert.are.equal(1, #state.writes)
     end)
 
-    it("refuses an untested version before reading or writing masks", function()
-        local Guard, catalog, photo, state = setup({ version = { major = 16, minor = 1 } })
-
-        errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
-
+    it("keeps 16.1 geometry and depth unavailable even with a supported process and mask API", function()
+        local version = { major = 16, minor = 1, revision = 0 }
+        local Guard, catalog, photo, state = setup({
+            version = version, processVersion = "15.4", entries = { correction("Existing", { linearComponent() }) },
+        })
+        for _, depth in ipairs({ false, true }) do
+            local capability = Guard.capability(version, { available = true }, depth)
+            assert.is_false(capability.available)
+            assert.are.equal("untested_version", capability.reason)
+        end
+        local message = errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+        assert.is_truthy(message:find("Lightroom Classic 16.1", 1, true))
+        assert.is_truthy(errorOf(Guard.requireDepthRangeVersion):find("depth range masks", 1, true))
+        assert.are.equal("Existing", state.entries[1].CorrectionName)
         assert.are.equal(0, #state.writes)
     end)
 
-    it("writes on Lightroom Classic 16.0", function()
-        local Guard, catalog, photo, state = setup({ version = { major = 16, minor = 0 } })
+    it("allows 16.0.1 geometry without admitting depth or another process version", function()
+        local version = { major = 16, minor = 0, revision = 1 }
+        local Guard, catalog, photo, state = setup({ version = version })
 
         applyAppend(Guard, catalog, photo, linearComponent())
 
         assert.are.equal(1, #state.writes)
+        assert.is_false(Guard.capability(version, { available = true }, true).available)
+        assert.is_truthy(errorOf(Guard.requireDepthRangeVersion):find("depth range masks", 1, true))
+
+        Guard, catalog, photo, state = setup({ version = version, processVersion = "15.5" })
+        local message = errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+        assert.is_truthy(message:find("process version (15.5)", 1, true))
+        assert.are.equal(0, #state.writes)
     end)
 
     it("refuses a new component with a string where a number belongs, writing nothing", function()
