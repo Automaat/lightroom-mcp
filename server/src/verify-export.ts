@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join, parse } from "node:path";
 import { performance } from "node:perf_hooks";
 
 type Fields = Record<string, unknown>;
@@ -36,11 +36,18 @@ function expectations(value: unknown): Expected {
 }
 
 function withFile<T>(path: string, read: (fd: number, size: number) => T): T {
-  if (!lstatSync(path).isFile()) throw new Error("Expected regular file");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error("Expected regular file");
+    // Windows has no O_NOFOLLOW. Check the directory entry against the
+    // already-open file before passing that descriptor on.
+    if (!constants.O_NOFOLLOW) {
+      const entry = lstatSync(path);
+      if (!entry.isFile() || entry.dev !== stat.dev || entry.ino !== stat.ino) {
+        throw new Error("File changed");
+      }
+    }
     return read(fd, stat.size);
   } finally {
     closeSync(fd);
@@ -61,10 +68,24 @@ function readManifest(path: string) {
   return { rows: input.manifest, expected: expectations(input.expect) };
 }
 
+// A bare executable name on Windows searches the working directory first.
+function findExifTool(): string | undefined {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!isAbsolute(dir) || (process.platform === "win32" && parse(dir).root.length === 1)) continue;
+    const executable = join(dir, process.platform === "win32" ? "exiftool.exe" : "exiftool");
+    try {
+      accessSync(executable, constants.X_OK);
+      if (statSync(executable).isFile()) return executable;
+    } catch {
+      // Skip missing or inaccessible PATH entries.
+    }
+  }
+}
+
 // Only the CLI runs this synchronous scan. The child inherits one read-only
 // descriptor as stdin. Even wildcard filenames never reach ExifTool's parser.
-function inspect(fd: number, timeout: number) {
-  return spawnSync("exiftool", [
+function runExifTool(executable: string, fd: number, timeout: number) {
+  return spawnSync(executable, [
     "-config", "", "-j", "-G1:4", "-a", "-n",
     "-FileType", "-ImageWidth", "-ImageHeight", "-ProfileDescription",
     "-Copyright", "-CopyrightNotice", "-Rights*", "-*GPS*", "-GPS:all",
@@ -77,7 +98,8 @@ function inspect(fd: number, timeout: number) {
 
 function matches(values: unknown[], expected: boolean | string | undefined) {
   if (typeof expected === "boolean") return (values.length > 0) === expected;
-  return expected === undefined || (values.length > 0 && values.every(v => v === expected));
+  return expected === undefined || (values.length > 0 && values.every(v =>
+    (typeof v === "number" || typeof v === "boolean" ? String(v) : v) === expected));
 }
 
 function compare(tags: Fields, row: Fields, expected: Expected, bytes: number) {
@@ -93,6 +115,7 @@ function compare(tags: Fields, row: Fields, expected: Expected, bytes: number) {
   const width = tags[group + ":ImageWidth"];
   const height = tags[group + ":ImageHeight"];
   for (const [key, actual] of [["width", width], ["height", height]] as const) {
+    if (actual === undefined && row[key] === undefined && expected[key] === undefined) continue;
     if (!positive(actual) || (row[key] !== undefined && row[key] !== actual) ||
         (expected[key] !== undefined && expected[key] !== actual)) mismatches.push(key);
   }
@@ -120,11 +143,13 @@ function compare(tags: Fields, row: Fields, expected: Expected, bytes: number) {
 
 const UNDELIVERED = new Set(["missing", "skipped", "failed", "uncertain", "not_attempted"]);
 
-type Inspector = (fd: number, timeout: number) => Pick<ReturnType<typeof inspect>, "stdout" | "stderr" | "status" | "error">;
+type Inspector = (fd: number, timeout: number) => Pick<ReturnType<typeof runExifTool>, "stdout" | "stderr" | "status" | "error">;
 
-export function verifyExport(path: string, run: Inspector = inspect) {
+export function verifyExport(path: string, run?: Inspector) {
   const { rows, expected } = readManifest(path);
   const deadline = performance.now() + 30_000;
+  const executable = run ? undefined : findExifTool();
+  const inspect = run ?? (executable && runExifTool.bind(null, executable));
 
   function verify(row: Fields) {
     if (typeof row.status === "string" && UNDELIVERED.has(row.status)) {
@@ -137,11 +162,12 @@ export function verifyExport(path: string, run: Inspector = inspect) {
       return withFile(row.path, (fd, size) => {
         const timeout = Math.min(5000, Math.floor(deadline - performance.now()));
         if (timeout <= 0) return { status: "timeout" };
-        const result = run(fd, timeout);
+        if (!inspect) return { status: "exiftool_unavailable" };
+        const result = inspect(fd, timeout);
         const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
         if (code === "ENOENT") return { status: "exiftool_unavailable" };
         if (code === "ETIMEDOUT") return { status: "timeout" };
-        if (result.error || result.status !== 0 || result.stderr) return { status: "exiftool_error" };
+        if (result.error || result.status !== 0 || result.stderr || !result.stdout) return { status: "exiftool_error" };
         try {
           const data: unknown = JSON.parse(result.stdout);
           if (Array.isArray(data) && data.length === 1 && object(data[0])) {

@@ -766,9 +766,9 @@ Pass `include_manifest: true` to `export_photos` with up to 100 inputs. The resu
 
 #### Verify a delivery offline
 
-Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool on your PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
+Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool (`exiftool.exe` on Windows) in a trusted, absolute directory on PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
 
-The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
+The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. Unknown dimensions, common for raw files, appear as `null` and fail only if a size was expected. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
 
 ```json
 {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { verifyExport } from "../src/verify-export.js";
 
@@ -32,6 +32,57 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("verify-export", () => {
+  it("does not mistake raw preview sizes for expected or missing measurements", () => {
+    const raw = { ...row(), format: "dng", width: undefined, height: undefined, metadata_incomplete: true };
+    const read = () => result([{ "File:FileType": "DNG", "IFD0:ImageWidth": 256, "SubIFD:ImageWidth": 6000 }]);
+    save([raw]);
+    expect(verifyExport(manifest, read).results[0]).toMatchObject({ status: "checked", width: null, height: null });
+    save([raw], { width: 6000 });
+    expect(verifyExport(manifest, read).results[0]).toMatchObject({ status: "mismatch", mismatches: ["width"] });
+  });
+
+  it("matches text returned as JSON numbers or booleans", () => {
+    save([row()], { rights: "2026", profile: "false" });
+    const read = () => result([{ ...jpeg, "IFD0:Copyright": 2026, "ICC_Profile:ProfileDescription": false }]);
+    expect(verifyExport(manifest, read).ok).toBe(true);
+  });
+
+  it("ignores empty and relative PATH entries even when they contain an executable", () => {
+    const name = process.platform === "win32" ? "exiftool.exe" : "exiftool";
+    writeFileSync(join(dir, name), "invalid executable", { mode: 0o700 });
+    const previous = process.env.PATH;
+    try {
+      const local = relative(process.cwd(), dir);
+      process.env.PATH = ["", ".", isAbsolute(local) ? "relative" : local].join(delimiter);
+      expect(verifyExport(manifest).results[0].status).toBe("exiftool_unavailable");
+    } finally {
+      process.env.PATH = previous;
+    }
+  });
+
+  if (process.platform !== "win32") {
+    it("refuses symlinks and runs an absolute ExifTool with fixed arguments and the correct stdin", () => {
+      const link = join(dir, "alias");
+      symlinkSync(photo, link);
+      save([{ ...row(), path: link }, row()]);
+      writeFileSync(join(dir, "exiftool"), [
+        "#!" + process.execPath,
+        "const args = process.argv.slice(2);",
+        "if (args[0] !== '-config' || args[1] !== '' || args.at(-1) !== '-' || !args.includes('-G1:4')) process.exit(1);",
+        "if (args.some(arg => arg.includes('/') || arg.includes('='))) process.exit(2);",
+        "if (require('node:fs').readFileSync(0, 'utf8') !== 'proof') process.exit(3);",
+        "console.log(" + JSON.stringify(check().stdout) + ");",
+      ].join("\n"), { mode: 0o700 });
+      const previous = process.env.PATH;
+      try {
+        process.env.PATH = [join(dir, "missing"), dir].join(delimiter);
+        expect(verifyExport(manifest).results.map(r => r.status)).toEqual(["unreadable_file", "checked"]);
+      } finally {
+        process.env.PATH = previous;
+      }
+    });
+  }
+
   it("reads the exact unusual filename and compares primary dimensions and grouped tags privately", () => {
     save([row()], { width: 300, height: 200, profile: "Studio ICC", rights: "© Private", gps: false });
     const report = verifyExport(manifest, (fd, timeout) => {
