@@ -102,16 +102,27 @@ function matches(values: unknown[], expected: boolean | string | undefined) {
     (typeof v === "number" || typeof v === "boolean" ? String(v) : v) === expected));
 }
 
+// Original exports keep the filename extension in the manifest.
+function matchesFormat(extension: unknown, type: string) {
+  if (extension === "hif" || extension === "heif") return type === "heic" || type === "heif";
+  if (extension === "jpe") return type === "jpeg";
+  return extension === type;
+}
+
+const DIMENSION_GROUPS = new Map([
+  ["tiff", "IFD0"], ["png", "PNG"], ["psd", "Photoshop"], ["psb", "Photoshop"],
+]);
+
 function compare(tags: Fields, row: Fields, expected: Expected, bytes: number) {
   const mismatches: string[] = [];
   if (row.bytes !== undefined && bytes !== row.bytes) mismatches.push("bytes");
   const type = tags["File:FileType"];
   if (typeof type !== "string") return { status: "invalid_metadata" };
   const format = type.toLowerCase();
-  if (row.format !== undefined && format !== row.format) mismatches.push("format");
+  if (row.format !== undefined && !matchesFormat(row.format, format)) mismatches.push("format");
 
   // IFD1 and embedded previews may describe a different image.
-  const group = format === "tiff" ? "IFD0" : format === "png" ? "PNG" : "File";
+  const group = DIMENSION_GROUPS.get(format) ?? "File";
   const width = tags[group + ":ImageWidth"];
   const height = tags[group + ":ImageHeight"];
   for (const [key, actual] of [["width", width], ["height", height]] as const) {

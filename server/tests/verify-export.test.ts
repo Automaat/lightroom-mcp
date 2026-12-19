@@ -107,6 +107,21 @@ describe("verify-export", () => {
     expect(JSON.stringify(report)).not.toMatch(/secret|someone else|51\.123|proof|echo/);
   });
 
+  it.each([["hif", "HEIC"], ["heif", "HEIC"], ["jpe", "JPEG"]])("checks original .%s content types", (format, type) => {
+    save([{ ...row(), format }]);
+    expect(verifyExport(manifest, () => result([{ ...jpeg, "File:FileType": type }])).ok).toBe(true);
+    const wrong = verifyExport(manifest, () => result([{ ...jpeg, "File:FileType": "GIF" }]));
+    expect(wrong.results[0]).toMatchObject({ status: "mismatch", mismatches: ["format"] });
+  });
+
+  it.each(["PSD", "PSB"])("compares %s dimensions from the Photoshop group", type => {
+    const tags = { "File:FileType": type, "Photoshop:ImageWidth": 300, "Photoshop:ImageHeight": 200 };
+    save([{ ...row(), format: type.toLowerCase() }], { height: 200 });
+    expect(verifyExport(manifest, () => result([tags])).ok).toBe(true);
+    const wrong = verifyExport(manifest, () => result([{ ...tags, "Photoshop:ImageWidth": 301 }]));
+    expect(wrong.results[0]).toMatchObject({ status: "mismatch", mismatches: ["width"] });
+  });
+
   it.each([["TIFF", "IFD0"], ["PNG", "PNG"]])("uses primary %s measurements when headers were incomplete", (type, group) => {
     save([{ ...row(), format: type.toLowerCase(), width: undefined, height: undefined, metadata_incomplete: true }],
       { profile: false, rights: true, gps: true });
