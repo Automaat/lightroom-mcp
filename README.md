@@ -708,6 +708,8 @@ call `compare_edits` with
   copy it created, checks removal and restores the module, sources and selection.
   Cancellation waits for the current export to return. If the client disconnects,
   inspect the plug-in log and look for copies named `MCP comparison`.
+  Lightroom Undo is shared across the catalog. Whether Undo restores a removed
+  comparison copy is unverified. Check the source’s copies after using Undo.
 - Check `complete`, `view_restored` and `cleanup` before using a result. An
   unconfirmed removal lists its copy name and available IDs. A retained export
   folder is reported as `render_folder`. Inspect failures before retrying.

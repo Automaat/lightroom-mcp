@@ -239,6 +239,13 @@ selection. Repeat manually on an existing virtual copy and verify that the
 master and sibling copies survive. An AI-masked source must fail before
 creating any copy.
 
+For the shared Undo check, use a separate disposable source whose virtual
+copy IDs you have recorded. Run one variant, verify removal and record the
+two generated copy names. With no intervening edits, inspect the Edit menu.
+Only if Undo targets this comparison, undo once and check whether either name
+reappears under the master. Record the Lightroom version, menu label and copy
+IDs. Remove only verified test copies. Leave an unrelated Undo step untouched.
+
 ### Separate rendering investigation
 
 The two render paths in this repository have different guarantees.

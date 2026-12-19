@@ -6,6 +6,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { requireThrowawayCatalog } from "./lib/catalog-guard.mjs";
+import { verifyComparisonCancellation } from "./lib/comparison-log.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
 
 const { catalogPath, marker, session } = await openLiveSession();
@@ -102,27 +103,26 @@ try {
   await successful();
 
   const log = path.join(os.homedir(), "Documents", "LrClassicLogs", "LightroomMCP.log");
-  const offset = fs.statSync(log).size;
-  const controller = new AbortController();
-  await assert.rejects(compare({ signal: controller.signal, onProgress({ progress }) {
-    if (progress === 1) controller.abort();
-  } }), /Request cancelled/);
-  // Client cancellation returns before Lightroom's cleanup. A later successful
-  // comparison must first acquire the same exclusive Develop session.
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    const retry = await compare();
-    if (!retry.isError) {
-      assert.equal(retry.data.complete, true, retry.text);
-      break;
+  await verifyComparisonCancellation(log, async () => {
+    const controller = new AbortController();
+    await assert.rejects(compare({ signal: controller.signal, onProgress({ progress }) {
+      if (progress === 1) controller.abort();
+    } }), /Request cancelled/);
+    // Client cancellation returns before Lightroom's cleanup. A later successful
+    // comparison must first acquire the same exclusive Develop session.
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      const retry = await compare();
+      if (!retry.isError) {
+        assert.equal(retry.data.complete, true, retry.text);
+        break;
+      }
+      assert.match(retry.text, /compare_edits is already running/);
+      assert.ok(Date.now() < deadline, "comparison did not release its session");
+      await sleep(500);
     }
-    assert.match(retry.text, /compare_edits is already running/);
-    assert.ok(Date.now() < deadline, "comparison did not release its session");
-    await sleep(500);
-  }
-  await unchanged();
-  const events = fs.readFileSync(log).subarray(offset).toString();
-  assert.match(events, /compare_edits cancelled after [12] of 3 copies/);
+    await unchanged();
+  });
   safeToRemove = true;
   console.log("Passed comparison, stale-cache, missing-original, failed-render and cancellation checks");
 } finally {

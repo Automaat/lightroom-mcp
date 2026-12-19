@@ -180,7 +180,8 @@ function Handler.compare(args, context)
     return DevelopSession.run("compare_edits", catalog, false, function()
         local result = {
             catalog_id = PhotoSummary.catalogId(catalog), photo_id = source.localIdentifier,
-            history = "Each export and edit is recorded on its temporary virtual copy.",
+            history = "Each export and edit is recorded on its temporary virtual copy."
+                .. " Lightroom Undo is shared. Check for restored comparison copies after Undo.",
             cleanup = {}, previews = {}, complete = false,
         }
         local master = source:getRawMetadata("masterPhoto") or source
