@@ -172,6 +172,8 @@ export function createDuplicateFinder(read: ReadPreview, connectionGeneration = 
       if (options?.signal?.aborted) throw new Error("Request cancelled");
       if (rank && connectionGeneration() !== generation) throw new Error("Connection changed. Restart the ranked read.");
     };
+    let firstAttempt = true;
+    const expired = () => timeout?.aborted || performance.now() >= deadline;
     for (const id of ids) {
       checkRead();
       const key = String(id);
@@ -179,18 +181,23 @@ export function createDuplicateFinder(read: ReadPreview, connectionGeneration = 
       if ("hash" in entry) continue;
       const remaining = deadline - performance.now();
       if (remaining <= 0) break;
+      let outcome: Entry;
       try {
         const response = await read(id, remaining, focus ? { ...options, signal } : options, focus);
-        if (timeout?.aborted || performance.now() >= deadline) break;
+        if (expired()) throw new Error("timeout");
         checkRead();
-        const sample = await samplePreview(response, id, rank, analysis);
-        if (timeout?.aborted || performance.now() >= deadline) break;
-        entries.set(key, sample);
+        outcome = await samplePreview(response, id, rank, analysis);
       } catch (error) {
-        if (timeout?.aborted || performance.now() >= deadline) break;
         const reason = error instanceof Error ? error.message : String(error);
-        entries.set(key, { photo_id: id, reason: rank ? reason.slice(0, 512) : reason });
+        outcome = { photo_id: id, reason: rank ? reason.slice(0, 512) : reason };
       }
+      if (expired()) {
+        // A later frame gets a full budget on retry. A stalled first frame must yield the queue.
+        if (focus && firstAttempt) entries.set(key, { photo_id: id, reason: "timeout" });
+        break;
+      }
+      entries.set(key, outcome);
+      firstAttempt = false;
     }
     checkRead();
 

@@ -690,6 +690,9 @@ For example, call `find_duplicate_groups` with the following arguments.
   holds the token for five minutes, even across a bridge election. Restart
   the read after edits. Each approved frame uses one cached 1024-pixel
   request for grouping and analysis. The actual size can differ.
+  If the first attempted frame consumes all 25 seconds, it moves to
+  `unprocessed` with reason `timeout`. Finish `remaining_ids` before
+  retrying it separately with the latest token.
 - Use `subject` to rank a single subject by native JPEG luma Laplacian
   variance. Use `eyes` for one face with two distinct eyes. Open pairs
   outrank closed pairs. The weaker eye sets the pair's focus score.

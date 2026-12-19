@@ -157,6 +157,28 @@ it('cancels the worker and leaves the input token retryable without reading anot
   expect(await read({ continuation, photo_ids: [2] })).toMatchObject({ groups: [{ suggested_keeper: 2 }] });
 });
 
+it('gives a late frame one full page before moving a stalled detection out of remaining_ids', async () => {
+  const { read, infer } = fixture();
+  jest.useFakeTimers();
+  try {
+    const slow = async () => {
+      jest.advanceTimersByTime(25_001);
+      return report(open);
+    };
+    infer.mockResolvedValueOnce(report(open)).mockImplementationOnce(slow).mockImplementationOnce(slow);
+    const first = await read({ photo_ids: [1, 2, 3] });
+    expect(first).toMatchObject({ remaining_ids: [2, 3], unprocessed: [] });
+    const second = await read({ continuation: first.continuation, photo_ids: [2, 3] });
+    expect(second).toMatchObject({ remaining_ids: [3], unprocessed: [{ photo_id: 2, reason: 'timeout' }] });
+    const third = await read({ continuation: second.continuation, photo_ids: [3] });
+    expect(third).toMatchObject({ complete: false, remaining_ids: [], groups: [{ suggested_keeper: null }] });
+    expect(await read({ continuation: third.continuation, photo_ids: [2] }))
+      .toMatchObject({ complete: true, remaining_ids: [], unprocessed: [] });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it('refuses mismatched catalogs, invalid model boxes and runtime failure without whole-frame fallback', async () => {
   const { state, read, infer } = fixture();
   state.catalog_id = sha256;
