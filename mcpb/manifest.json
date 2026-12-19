@@ -81,6 +81,14 @@
       "description": "Review a numbered contact sheet and compare suggested keepers in MCP Apps."
     },
     {
+      "name": "update_visual_index",
+      "description": "Refresh or delete approved UUIDs in the optional offline CLIP index."
+    },
+    {
+      "name": "search_visual_index",
+      "description": "Search the local CLIP index by text or reference photo with Library filters."
+    },
+    {
       "name": "find_duplicate_groups",
       "description": "Find read-only duplicate and burst groups using preview similarity and raw capture time"
     },

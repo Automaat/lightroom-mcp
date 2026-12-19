@@ -79,7 +79,7 @@ end
 -- applied, so raw files work), base64-encoded for the JSON response. The
 -- server turns `image` into an MCP image block.
 -- offerExport: only get_photo_preview takes render, so only its errors name it.
-local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport, board)
+local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport, board, indexed)
     if not args.photo_id then
         error("photo_id is required")
     end
@@ -95,9 +95,9 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
         error('render must be "export"')
     end
 
-    local catalog = board and board.catalog or LrApplication.activeCatalog()
+    local catalog = indexed and indexed.catalog or board and board.catalog or LrApplication.activeCatalog()
     local lookup = args.render == "export" and PhotoLookup.resolveOneForWrite or PhotoLookup.resolveOne
-    local photo = lookup(catalog, args.photo_id)
+    local photo = indexed and indexed.photo or lookup(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. tostring(args.photo_id))
     end
@@ -219,6 +219,24 @@ end
 
 function PreviewHandler.getPhotoPreview(args)
     return renderPreview(args, nil, nil, nil, true)
+end
+
+-- Resolve against the same catalog used to request the cached JPEG. A local
+-- photo id from a previous call can already refer to a different catalog.
+function PreviewHandler.indexPreview(args)
+    local catalog = LrApplication.activeCatalog()
+    local id = PhotoSummary.catalogId(catalog)
+    if id ~= args.catalog_id or args.action ~= "refresh" or args.allow_processing ~= true
+        or type(args.uuids) ~= "table" or #args.uuids ~= 1 then
+        error("Expected one approved UUID in the open catalog", 0)
+    end
+    local uuid = args.uuids[1]
+    local photo = catalog:findPhotoByUuid(uuid)
+    if not photo or photo:getRawMetadata("uuid") ~= uuid then error("Missing photo", 0) end
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = 256 },
+        nil, nil, nil, false, nil, { catalog = catalog, photo = photo })
+    result.catalog_id, result.uuid = id, uuid
+    return result
 end
 
 local function batchPreviews(args, board)

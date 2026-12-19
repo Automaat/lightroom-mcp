@@ -155,6 +155,10 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
 
     try {
       let saveTo: string | undefined;
+      if (name === "search_visual_index") {
+        const { filters, offset } = args as { filters?: object; offset?: number };
+        args = { ...filters, offset, limit: 500, include_revision: true };
+      }
       if (SAVE_TO_TOOLS.has(name) && typeof args === "object" && args !== null && "save_to" in args) {
         const { save_to: folder, ...rest } = args as Record<string, unknown>;
         saveTo = saveFolder(String(folder));

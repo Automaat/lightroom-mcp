@@ -1,0 +1,109 @@
+// Run with a provisioned Python. No Lightroom, network, downloaded weights or photos.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import jpeg from 'jpeg-js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { createMcpServer } from '../dist/create-server.js';
+
+// Original tiny ONNX graphs (IR 8, opset 13). Project a color word and the
+// mean channels of a JPEG into the same three dimensions.
+const bytes = (...parts) => Buffer.concat(parts.map(p => typeof p === 'number' ? Buffer.of(p) : Buffer.from(p)));
+function int(n) {
+  return n < 128 ? bytes(n) : bytes((n & 127) | 128, int(n >> 7));
+}
+function field(key, ...parts) {
+  const b = bytes(...parts);
+  return bytes(int(8 * key + 2), int(b.length), b);
+}
+function tensor(key, name, dtype, dims) {
+  const shape = field(2, ...dims.map(n => field(1, 8, int(n))));
+  return field(key, field(1, name), field(2, field(1, 8, dtype, shape)));
+}
+function node(op, inputs, out, ...attrs) {
+  return field(1, ...inputs.map(name => field(1, name)), field(2, out), field(4, op), ...attrs);
+}
+function attribute(name, value) {
+  return field(5, field(1, name), 24, value, int(160), 2);
+}
+function constant(name, values) {
+  return field(5, 8, values.length, 16, 7, field(7, ...values), field(8, name));
+}
+function model(input, ...ops) {
+  return bytes(8, 8, field(7, ...ops, field(2, 'fixture'), input, tensor(12, 'y', 1, [1, 3])), field(8, 16, 13));
+}
+const vision = model(tensor(11, 'x', 1, [1, 3, 224, 224]),
+  node('GlobalAveragePool', ['x'], 'rgb'), node('Flatten', ['rgb'], 'y'));
+const text = model(tensor(11, 'input_ids', 7, [1, 77]),
+  node('Gather', ['input_ids', 'index'], 'word', attribute('axis', 1)),
+  node('Equal', ['word', 'colors'], 'matches'), node('Cast', ['matches'], 'y', attribute('to', 1)),
+  constant('index', [1]), constant('colors', [1, 2, 3]));
+const tokenizer = JSON.stringify({
+  version: '1.0',
+  model: { type: 'WordLevel', vocab: { unknown: 0, red: 1, green: 2, blue: 3 }, unk_token: 'unknown' },
+  post_processor: { type: 'RobertaProcessing', sep: ['end', 49407], cls: ['start', 49406],
+    trim_offsets: false, add_prefix_space: false },
+});
+
+const catalog_id = 'a'.repeat(64);
+const labels = ['red', 'green', 'blue', 'red', 'blue', 'green'];
+const photos = labels.map((_, i) => ({ id: i + 1, uuid: 'fixture-' + i, editCount: 0 }));
+const common = { catalog_id, allow_processing: true };
+const directory = mkdtempSync(join(tmpdir(), 'visual-index-'));
+function pin(name, data) {
+  writeFileSync(join(directory, name), data);
+  return createHash('sha256').update(data).digest('hex');
+}
+async function call(action, args) {
+  if (action === 'search_visual_index') {
+    assert.deepEqual(args, { rating: 4, limit: 500, offset: undefined, include_revision: true });
+    return { result: { catalog_id, photos, count: photos.length, has_more: false } };
+  }
+  const rows = args.uuids.map(uuid => photos.find(row => row.uuid === uuid));
+  if (action === 'resolve_photo_uuids') return { result: { catalog_id, photos: rows } };
+  assert.equal(action, 'update_visual_index');
+  const [{ id, uuid }] = rows;
+  const rgb = [16, 16, 16, 255];
+  rgb[labels.indexOf(labels[id - 1])] = id > 3 ? 185 : 255;
+  const data = jpeg.encode({ data: Buffer.alloc(32 * 24 * 4, Buffer.from(rgb)), width: 32, height: 24 }, 95).data;
+  return { result: { catalog_id, uuid, photo_id: id, image: { data: data.toString('base64'), mime_type: 'image/jpeg' } } };
+}
+
+const client = new Client({ name: 'visual-fixtures', version: '1' });
+let server;
+try {
+  process.env.LIGHTROOM_MCP_INFERENCE_PYTHON = resolve(process.argv[2]);
+  process.env.LIGHTROOM_MCP_CLIP = JSON.stringify({ directory, vision: pin('vision.onnx', vision),
+    text: pin('text.onnx', text), tokenizer: pin('tokenizer.json', tokenizer) });
+  server = createMcpServer({ dispatcher: { call }, isReady: () => true },
+    { toolsets: ['analysis'], allowedCatalogs: null, readOnly: false });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  async function run(name, args) {
+    const reply = await client.callTool({ name, arguments: { ...common, ...args } });
+    assert.ok(!reply.isError, reply.content[0].text);
+    return JSON.parse(reply.content[0].text);
+  }
+  const refresh = { action: 'refresh', uuids: photos.map(p => p.uuid) };
+  assert.ok((await run('update_visual_index', refresh)).rows.every(r => r.status === 'indexed'));
+  for (const [i, label] of labels.slice(0, 3).entries()) {
+    for (const query of [{ text: label }, { reference_uuid: photos[i].uuid }]) {
+      const expected = query.text ? 2 : 1;
+      const { results, coverage } = await run('search_visual_index', { ...query, filters: { rating: 4 }, top_k: expected });
+      assert.equal(coverage.indexed, 6);
+      assert.equal(results.length, expected);
+      assert.ok(results.every(r => labels[r.id - 1] === label && r.uuid !== query.reference_uuid));
+    }
+  }
+  writeFileSync(join(directory, 'tokenizer.json'), 'changed');
+  const bad = await client.callTool({ name: 'search_visual_index', arguments: { ...common, text: 'blue', filters: { rating: 4 } } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /integrity_mismatch/);
+  console.log('Six synthetic photos. Text precision@2 and image precision@1 both 1.0 across three labels.');
+} finally {
+  await client.close();
+  await server?.close();
+  rmSync(directory, { recursive: true, force: true });
+}

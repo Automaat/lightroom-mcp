@@ -4,8 +4,7 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// #607 adds 1,033 characters for batch review (675 read-only).
-// Full listing before Apps metadata: 128,900 characters (31,449 read-only).
+// #612 adds the 2,544-character visual search and 911-character writer, plus separators.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
@@ -64,7 +63,7 @@ describe('tools/list size', () => {
         covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
         const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
         const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
-        const analysis = enabled.has('analysis') ? 804 : 0;
+        const analysis = enabled.has('analysis') ? (readOnly ? 3_349 : 4_261) : 0;
         assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis);
       }
     }

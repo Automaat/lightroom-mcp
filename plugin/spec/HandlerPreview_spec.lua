@@ -45,6 +45,26 @@ local function setup(photos, onSleep)
 end
 
 describe("HandlerPreview.getPhotoPreview", function()
+    it("renders only an approved UUID in the matching catalog for indexing", function()
+        local reads = 0
+        local photo = previewPhoto({ id = 42 }, function(_, w, _, cb)
+            assert.are.equal(256, w)
+            reads = reads + 1
+            cb(fakeJpeg())
+        end)
+        local catalog, Handler = setup({ photo })
+        local args = { action = "refresh", uuids = { "uuid-42" }, catalog_id = string.rep("a", 64) }
+        assert.has_error(function() Handler.indexPreview(args) end)
+        args.allow_processing = true
+        local result = Handler.indexPreview(args)
+        assert.are.same({ args.catalog_id, "uuid-42", 42, "cache" },
+            { result.catalog_id, result.uuid, result.photo_id, result.rendered_by })
+        args.catalog_id = string.rep("b", 64)
+        assert.has_error(function() Handler.indexPreview(args) end)
+        assert.are.equal(1, reads)
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
     it("reads duplicate capture seconds raw and opens no write gate", function()
         local photo = previewPhoto({ id = "1", path = "/a.nef", dateTimeOriginal = 12345 },
             function(_, _, _, cb) cb("JPEGDATA") end)

@@ -25,7 +25,8 @@ OPTIONS (override the matching env var)
   --read-only[=<value>]        hide and refuse writes; value true/1 or false/0 (default true)
 
 ENV
-  LIGHTROOM_MCP_INFERENCE_PYTHON  absolute Python path for infer-image only
+  LIGHTROOM_MCP_INFERENCE_PYTHON  absolute Python path for local inference
+  LIGHTROOM_MCP_CLIP              optional local CLIP directory and SHA-256 pins (JSON)
   LIGHTROOM_MCP_REQUEST_PORT   plugin request port  (default 58763)
   LIGHTROOM_MCP_RESPONSE_PORT  plugin response port (default 58764)
   LIGHTROOM_MCP_TOOLSETS       same as --toolsets (default core, always included)
