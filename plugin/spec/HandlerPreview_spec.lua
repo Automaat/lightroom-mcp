@@ -45,6 +45,61 @@ local function setup(photos, onSleep)
 end
 
 describe("HandlerPreview.getPhotoPreview", function()
+    it("maps the stored crop to the displayed frame once, including rotated and mirrored orientations", function()
+        local meta = { id = 42, lastEditTime = 3, developSettings = {
+            CropLeft = 0.125, CropTop = 0.25, CropRight = 0.75, CropBottom = 0.625,
+            PerspectiveScale = 100, LensProfileEnable = 0,
+        } }
+        local reads = 0
+        local photo = previewPhoto(meta, function(_, w, _, cb)
+            assert.are.equal(1024, w)
+            reads = reads + 1
+            cb(fakeJpeg())
+        end)
+        local catalog, Handler = setup({ photo })
+        catalog.withWriteAccessDo = function() error("inspection must not write") end
+        local args = { uuid = "uuid-42", catalog_id = string.rep("a", 64) }
+        assert.has_error(function() Handler.correctionPreview(args) end)
+        args.allow_processing, args.catalog_id = true, string.rep("b", 64)
+        assert.has_error(function() Handler.correctionPreview(args) end)
+        args.catalog_id = string.rep("a", 64)
+        assert.are.equal(0, reads)
+        for orientation, bounds in pairs({
+            AB = { 0.125, 0.25, 0.75, 0.625 }, BA = { 0.25, 0.25, 0.875, 0.625 },
+            DA = { 0.25, 0.25, 0.625, 0.875 }, AD = { 0.375, 0.25, 0.75, 0.875 },
+        }) do
+            meta.orientation = orientation
+            local result = Handler.correctionPreview(args)
+            assert.are.same({ args.uuid, args.catalog_id, 3, "cache" },
+                { result.uuid, result.catalog_id, result.lastEditTime, result.rendered_by })
+            local crop = result.displayed_crop
+            assert.are.same(bounds, { crop.left, crop.top, crop.right, crop.bottom })
+        end
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
+    it("withholds mapping for unknown frames and refuses changes during rendering", function()
+        local meta = { id = 42, orientation = "AB", lastEditTime = 2 }
+        local change = false
+        local photo = previewPhoto(meta, function(_, _, _, cb)
+            if change then meta.lastEditTime = 3 end
+            cb(fakeJpeg())
+        end)
+        local _, Handler = setup({ photo })
+        local args = { uuid = "uuid-42", catalog_id = string.rep("a", 64), allow_processing = true }
+        for _, settings in ipairs({ { CropAngle = 5 }, { PerspectiveVertical = 2 }, { PerspectiveUpright = 5 },
+            { LensProfileEnable = 1 }, { LensProfileIsEmbedded = true }, { LensManualDistortionAmount = 3 } }) do
+            meta.developSettings = settings
+            local result = Handler.correctionPreview(args)
+            assert.is_nil(result.displayed_crop)
+            assert.is_string(result.mapping_error)
+        end
+        meta.developSettings, meta.orientation = {}, "??"
+        assert.is_nil(Handler.correctionPreview(args).displayed_crop)
+        change = true
+        assert.has_error(function() Handler.correctionPreview(args) end)
+    end)
+
     it("renders only an approved UUID in the matching catalog for indexing", function()
         local reads = 0
         local photo = previewPhoto({ id = 42 }, function(_, w, _, cb)

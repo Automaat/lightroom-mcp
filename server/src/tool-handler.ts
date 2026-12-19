@@ -9,6 +9,7 @@ import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-regio
 import { PREVIEW_SIZES } from "./preview-sizes.js";
 import { checkedDevelopWrite } from "./tool-contracts.js";
 import { contactSheet } from "./contact-sheet.js";
+import { suggestCorrections, type CorrectionRequest } from "./corrections.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -213,7 +214,10 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
           isError: true,
         };
       }
-      if ((region || sheetIds) && options?.signal?.aborted) throw new Error("Request cancelled");
+      if ((region || sheetIds || name === "suggest_corrections") && options?.signal?.aborted) throw new Error("Request cancelled");
+      if (name === "suggest_corrections") {
+        return { content: successContent(suggestCorrections(resp.result, args as CorrectionRequest)) };
+      }
       const rendered = sheetIds ? contactSheet(resp.result, sheetIds)
         : region ? cropPreview(resp.result, region) : resp.result;
       return { content: successContent(saveTo ? await savePreviews(rendered, saveTo) : rendered) };

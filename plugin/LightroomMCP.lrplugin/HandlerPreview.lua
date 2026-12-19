@@ -6,6 +6,7 @@ local LrTasks = import 'LrTasks'
 local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
 local PhotoSummary = require 'PhotoSummary'
+local ImageFrame = require 'ImageFrame'
 local Log = require 'Log'
 
 local PreviewHandler = {}
@@ -223,19 +224,66 @@ end
 
 -- Resolve against the same catalog used to request the cached JPEG. A local
 -- photo id from a previous call can already refer to a different catalog.
-function PreviewHandler.indexPreview(args)
+local function approvedPhoto(args, uuid)
     local catalog = LrApplication.activeCatalog()
     local id = PhotoSummary.catalogId(catalog)
-    if id ~= args.catalog_id or args.action ~= "refresh" or args.allow_processing ~= true
-        or type(args.uuids) ~= "table" or #args.uuids ~= 1 then
+    if id ~= args.catalog_id or args.allow_processing ~= true or type(uuid) ~= "string" or uuid == "" then
         error("Expected one approved UUID in the open catalog", 0)
     end
-    local uuid = args.uuids[1]
     local photo = catalog:findPhotoByUuid(uuid)
     if not photo or photo:getRawMetadata("uuid") ~= uuid then error("Missing photo", 0) end
+    return catalog, photo
+end
+
+function PreviewHandler.indexPreview(args)
+    if args.action ~= "refresh" or type(args.uuids) ~= "table" or #args.uuids ~= 1 then
+        error("Expected one approved UUID in the open catalog", 0)
+    end
+    local catalog, photo = approvedPhoto(args, args.uuids[1])
     local result = renderPreview({ photo_id = photo.localIdentifier, size = 256 },
         nil, nil, nil, false, nil, { catalog = catalog, photo = photo })
-    result.catalog_id, result.uuid = id, uuid
+    result.catalog_id, result.uuid = args.catalog_id, args.uuids[1]
+    return result
+end
+
+-- Only an axis-aligned crop has a known inverse from preview to guide space.
+local function guideFrame(photo, orientation)
+    local settings = photo:getDevelopSettings()
+    if not settings then return nil, "Develop settings unavailable" end
+    if (settings.LensProfileEnable or 0) ~= 0 or (settings.LensManualDistortionAmount or 0) ~= 0
+        or settings.LensProfileIsEmbedded == true or settings.LensProfileIsEmbedded == 1 then
+        return nil, "Lens distortion cannot be inverted"
+    end
+    if (settings.CropAngle or 0) ~= 0 then return nil, "Rotated crop" end
+    for _, key in ipairs({ "PerspectiveUpright", "PerspectiveVertical", "PerspectiveHorizontal",
+        "PerspectiveRotate", "PerspectiveAspect", "PerspectiveScale", "PerspectiveX", "PerspectiveY" }) do
+        if settings[key] ~= nil and settings[key] ~= (key == "PerspectiveScale" and 100 or 0) then
+            return nil, "Transform is active"
+        end
+    end
+    local ok, frame = pcall(ImageFrame.fromOrientation, orientation)
+    if not ok then return nil, "Unknown orientation" end
+    local l, t, r, b = frame.rectToDisplayed(settings.CropLeft or 0, settings.CropTop or 0,
+        settings.CropRight or 1, settings.CropBottom or 1)
+    if l < 0 or t < 0 or r > 1 or b > 1 or l >= r or t >= b then return nil, "Invalid crop" end
+    return { left = l, top = t, right = r, bottom = b }
+end
+
+function PreviewHandler.correctionPreview(args)
+    local catalog, photo = approvedPhoto(args, args.uuid)
+    local before = photo:getRawMetadata("lastEditTime")
+    local orientation = photo:getRawMetadata("orientation")
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = 1024 },
+        nil, nil, true, false, nil, { catalog = catalog, photo = photo })
+    catalog:withReadAccessDo(function()
+        if before ~= photo:getRawMetadata("lastEditTime") or orientation ~= photo:getRawMetadata("orientation")
+            or args.uuid ~= photo:getRawMetadata("uuid") then
+            error("Photo changed during preview. Inspect again.", 0)
+        end
+        result.displayed_crop, result.mapping_error = guideFrame(photo, orientation)
+    end)
+    result.catalog_id, result.uuid, result.orientation = args.catalog_id, args.uuid, orientation
+    result.lastEditTime = before
     return result
 end
 
