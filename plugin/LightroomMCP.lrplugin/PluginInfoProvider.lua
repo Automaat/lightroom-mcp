@@ -416,6 +416,7 @@ local LONG_ACTIONS = {
 -- holding the catalog for the rest of the batch, but no progress dialog: most
 -- of these calls touch a handful of photos.
 local CHUNKED_ACTIONS = {
+    set_develop_settings = true,
     set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
     apply_metadata_preset = true,
 }

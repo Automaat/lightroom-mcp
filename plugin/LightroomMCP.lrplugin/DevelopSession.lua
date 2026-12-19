@@ -4,6 +4,7 @@ local LrSelection = import 'LrSelection'
 local LrTasks = import 'LrTasks'
 
 local Log = require 'Log'
+local Revision = require 'DevelopRevision'
 local PhotoSources = require 'PhotoSources'
 local RuntimeSupport = require 'RuntimeSupport'
 
@@ -20,6 +21,14 @@ local PHOTO_SETTLE_SECONDS = 0.5
 local MASK_API_MINIMUM_VERSION = "Lightroom Classic 11"
 
 local runningTool = nil
+local controllerEdits = {
+    create_mask = true, create_mask_batch = true, combine_mask = true, invert_mask = true,
+    delete_masks = true, set_mask_adjustments = true, set_mask_curves = true,
+    edit_mask_point_colors = true, edit_point_colors = true, set_mask_visibility = true,
+    set_lens_blur = true, update_spot = true, delete_spot = true,
+    set_upright_guides = true, set_process_version = true, apply_auto_adjustments = true,
+    reset_develop_adjustments = true,
+}
 
 function DevelopSession.waitFor(predicate, timeoutSeconds)
     local waited = 0
@@ -171,6 +180,7 @@ function DevelopSession.run(toolName, catalog, restore, body)
     end
     runningTool = toolName
     local ok, result = LrTasks.pcall(runBody, toolName, catalog, restore, body)
+    Revision.controller(nil)
     runningTool = nil
     if not ok then error(result, 0) end
     return result
@@ -198,6 +208,7 @@ function DevelopSession.openPhoto(catalog, photo, state)
         error("Another photo became active in Develop while opening photo "
             .. tostring(photo.localIdentifier))
     end
+    if controllerEdits[runningTool] then Revision.controller(photo) end
 end
 
 function DevelopSession.withPhoto(toolName, catalog, photo, fn)

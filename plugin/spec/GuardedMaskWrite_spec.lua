@@ -14,7 +14,7 @@ end
 
 local function setup(opts)
     opts = opts or {}
-    local photo = {}
+    local photo = { localIdentifier = 1 }
     local state = Store.attach(photo, opts)
     state.sleeps = 0
     local version = opts.version or { major = 15, minor = 6, revision = 0 }

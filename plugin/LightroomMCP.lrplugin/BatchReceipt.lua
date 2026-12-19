@@ -37,6 +37,8 @@ local function fingerprint(value)
     return digest(canonical(value))
 end
 
+BatchReceipt.fingerprint = fingerprint
+
 -- One immutable plan and one small property per target. Save each transition
 -- inside the catalog transaction that performs the corresponding SDK write.
 local function save(catalog, field, record)
@@ -300,7 +302,7 @@ local function execute(catalog, field, args, context, api)
             local expected = checkSource(plan, header)
             local before = current(photo)
             local previousAI = AIMaskData.scan(before).count
-            local ok, applied = LrTasks.pcall(plan.apply, photo)
+            local ok, applied = LrTasks.pcall(plan.apply, photo, expected)
             if ok and applied ~= false then
                 record.committed, record.state = true, "applied"
                 if plan.preset and header.ai > 0 then

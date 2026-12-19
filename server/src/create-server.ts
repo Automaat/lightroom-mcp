@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { Server } from "@modelcontextprotocol/server";
 import type { ToolCaller } from "./broker.js";
 import { createCallToolHandler, SAVE_TO_TOOLS, type ToolHandlerDeps } from "./tool-handler.js";
-import { TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-contracts.js";
+import { checkedDevelopWrite, TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-contracts.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
@@ -92,7 +92,8 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
       params = { ...params, idempotency_key: lookupId + owner };
     }
     let operationId: string | undefined;
-    if (lookup || TRACKED_WRITES.has(name)) {
+    if (lookup || TRACKED_WRITES.has(name)
+      || (name === "set_develop_settings" && ("operation_id" in params || checkedDevelopWrite(params)))) {
       const supplied = params.operation_id;
       const id = supplied === undefined && !lookup ? randomBytes(16).toString("hex") : supplied;
       if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) {

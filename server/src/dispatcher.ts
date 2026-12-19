@@ -1,4 +1,5 @@
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { BULK_WRITE_FLOOR_MS } from "./action-timeouts.js";
 
 export interface ToolProgress {
   progress: number;
@@ -163,7 +164,12 @@ export class Dispatcher {
     const id = `req_${Date.now()}_${this.idCounter++}`;
     // A non-positive override means "no override": `0` would otherwise arm a
     // 0 ms timer that rejects on the next tick.
-    const override = timeoutOverrideMs ?? this.actionTimeoutsMs[action];
+    // Only the checked envelope runs a cancellable transaction per photo.
+    const checked = action === "set_develop_settings" && typeof params === "object"
+      && params !== null && "checked" in params;
+    const cancelOnTimeout = checked || this.cancelsOnTimeout(action);
+    const override = timeoutOverrideMs ?? (checked
+      ? Math.max(this.timeoutMs, BULK_WRITE_FLOOR_MS) : this.actionTimeoutsMs[action]);
     const timeoutMs = override !== undefined && override > 0 ? override : this.timeoutMs;
 
     if (options?.signal?.aborted) throw new Error("Request cancelled");
@@ -186,13 +192,13 @@ export class Dispatcher {
         options?.signal?.removeEventListener("abort", cancel);
         const entry = this.pending.get(id);
         this.pending.delete(id);
-        reject(new UnknownOutcomeError(this.timeoutMessage(action, timeoutMs)));
+        reject(new UnknownOutcomeError(this.timeoutMessage(action, timeoutMs, cancelOnTimeout)));
         if (action === "ping") return;
         const now = this.now();
         this.lingering.set(id, { action, startedAt: entry?.startedAt ?? now, timedOutAt: now });
         // Chunked writes stop at the next chunk instead of holding the catalog
         // for the rest of a batch nobody is waiting for.
-        if (this.cancelsOnTimeout(action)) this.sendCancel(id);
+        if (cancelOnTimeout) this.sendCancel(id);
       }, timeoutMs);
       this.pending.set(id, { action, startedAt: this.now(), resolve, reject, timer, onProgress: options?.onProgress,
         cleanup: () => options?.signal?.removeEventListener("abort", cancel) });
@@ -243,7 +249,7 @@ export class Dispatcher {
     return oldest;
   }
 
-  private timeoutMessage(action: string, timeoutMs: number): string {
+  private timeoutMessage(action: string, timeoutMs: number, cancelOnTimeout: boolean): string {
     const head = `Plugin response timeout (${timeoutMs / 1000}s)`;
     if (action === "ping") return head;
     const earlier = this.oldestLingering(() => true);
@@ -252,7 +258,7 @@ export class Dispatcher {
       : "";
     const write = !this.isWriteAction(action)
       ? ""
-      : this.cancelsOnTimeout(action)
+      : cancelOnTimeout
         ? " The plug-in was asked to stop at the next chunk; some photos may already have been changed, so check before retrying, and retry with fewer photos."
         : " Lightroom may still finish it, and some photos may already have been changed, so check before retrying.";
     const stacked = STACKED_MASKS_ACTIONS.has(action) ? ` ${STACKED_MASKS_HINT}` : "";

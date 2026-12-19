@@ -2,6 +2,7 @@ local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 
 local PhotoLookup = require 'PhotoLookup'
+local Revision = require 'DevelopRevision'
 
 local Handler = {}
 
@@ -23,6 +24,7 @@ local function rotateOne(photo, direction, row)
     -- This command owns its transaction. Never retry a relative change, even
     -- when the SDK raises after applying it. Read back the actual outcome.
     local ok, err = LrTasks.pcall(function()
+        Revision.invalidate(photo)
         if direction == "right" then photo:rotateRight() else photo:rotateLeft() end
     end)
     row.after = photo:getRawMetadata("orientation")

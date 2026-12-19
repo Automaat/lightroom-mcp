@@ -3,6 +3,7 @@ local LrDevelopController = import 'LrDevelopController'
 local LrTasks = import 'LrTasks'
 
 local DevelopSession = require 'DevelopSession'
+local Revision = require 'DevelopRevision'
 local MaskSelection = require 'MaskSelection'
 
 local HandlerMaskVisibility = {}
@@ -124,6 +125,7 @@ local function changeVisibility(catalog, photo, maskId, toolId, hidden, toggle)
         end
         if current == hidden then return false end
         if toggle(toolId or maskId) == false then error("Lightroom refused to change visibility") end
+        Revision.invalidate(photo)
         DevelopSession.flushPendingEdits()
         readHidden(catalog, photo, maskId, toolId, hidden)
         return true

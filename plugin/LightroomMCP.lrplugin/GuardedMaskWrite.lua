@@ -2,6 +2,7 @@ local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 
 local Log = require 'Log'
+local Revision = require 'DevelopRevision'
 
 local GuardedMaskWrite = {}
 
@@ -464,6 +465,7 @@ local function writeEntries(catalog, photo, description, entries, beforeWrite)
     catalog:withWriteAccessDo(description, function()
         if beforeWrite then beforeWrite() end
         photo:applyDevelopSettings({ MaskGroupBasedCorrections = entries })
+        Revision.invalidate(photo)
     end)
 end
 

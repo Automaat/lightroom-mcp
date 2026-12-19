@@ -279,7 +279,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `resume_operation` | [Resume a keyed preset or copy batch](#resuming-a-preset-or-copy-batch) after interruption or restart. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
-| `set_develop_settings` | Write SDK setting key/values directly on one photo, or different settings on up to 100 photos in one write with `items`. |
+| `set_develop_settings` | Write SDK settings on one photo or up to 100 distinct `items`. Optionally [preview and verify](#preview-and-verify-develop-edits) each edit. |
 | `get_point_colors` | Read global Point Color swatches in Develop, indexed from 1 (LrC 13.2+, Process Version 3+). |
 | `edit_point_colors` | Add a swatch with `SrcHue`, `SrcSat`, `SrcLum`, update fields or delete by index, or clear global swatches. Up to 8 unique sources. Leaves local masks unchanged. |
 | `get_lens_blur` | Read Lens Blur state, controls, focal range and bokeh (LrC 13.3+, Process Version 3+); restores the Develop view. |
@@ -638,6 +638,65 @@ Use a representative photo or virtual copy rather than a master edit:
 To save values computed elsewhere without a scratch photo, pass `values` (for example `{"Temperature": 5200, "Exposure2012": -0.3}`) instead of `photo_id` and `settings`; the keys and ranges are checked as in `set_develop_settings`.
 
 `create_develop_preset` uses Adobe's plugin preset API. These checkpoints are intentionally hidden from the Develop panel and are listed with `scope: "plugin"`. They are versioned instead of overwritten. `export_develop_preset` refuses existing destinations and preserves the backing file format Lightroom supplies. Built-in presets without a backing file cannot be exported.
+
+### Preview and verify Develop edits
+
+Start with a representative photo. A dry run uses the same validation and
+white balance adjustments as a write. It creates no snapshots or edits.
+
+```json
+{"photo_id":42,"settings":{"Exposure2012":0.35},"dry_run":true}
+```
+
+Inspect `results[0].settings` and copy `results[0].revision` into
+`expected_revision` on the next call. For a batch, preview the full
+`items` array and put the corresponding token on **each item**. Omit
+`dry_run` to apply. For example, replace the sample tokens below.
+
+```json
+{
+  "pre_edit_snapshot": true,
+  "items": [
+    {"photo_id":42,"settings":{"Exposure2012":0.35},"expected_revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"photo_id":43,"settings":{"Contrast2012":8},"expected_revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  ]
+}
+```
+
+- A revision covers the catalog, photo UUID, full Develop settings and
+  edits made through other Develop tools in the same plug-in session.
+  Refresh previews after a plug-in restart. A checked call reports
+  `conflict` while a previous edit is pending, even for an apparently
+  unchanged value. Wait for Lightroom to show the change and preview
+  again. Snapshot restores also refuse pending edits. If Lightroom ignores
+  a requested value, inspect it in Develop before making further changes.
+  Rapid edits can share an `editCount`. A stale token produces `conflict`
+  and skips that photo. An item without a token has no preview precondition.
+- `verify: true`, a revision check or `pre_edit_snapshot: true` enables
+  per-photo writes and read-back for the call. Unchanged photos need no
+  write or snapshot. Without these options the original single write
+  transaction and response format remain in effect.
+- Each requested setting reports `before`, `requested`, and, after a write,
+  `saved` when available. Preview shows `would_change`, `unchanged` or
+  `unavailable`. Read-back distinguishes `applied`, `unchanged`, `normalized`
+  (within 0.005 EV for exposure or 0.000001 for other numbers),
+  `mismatched` and `unavailable`. Curves, strings and booleans compare exactly.
+  Verification retries up to five times per photo, with at most two seconds
+  of sleep across the call.
+- Check `success`, `missing`, `remaining_ids` and each row's `state` before
+  extending a batch. `applied` counts committed writes, including
+  `unverified` ones. Use [operation status](#recovering-a-long-write) after a timeout.
+  Checked calls allow at least 120 seconds and request cancellation on
+  timeout. Status retains counts and remaining IDs only. Inspect History
+  and list snapshots before deciding how to recover a timed-out edit.
+- No mismatch triggers an automatic undo. To restore individual settings,
+  submit the reviewed `before` values with the verified post-write
+  `revision` as `expected_revision`. For a full restore, inspect subsequent
+  edits first. Applying the returned `snapshot_id` with
+  `apply_develop_snapshot` replaces **all** Develop edits on that photo.
+  Once Lightroom shows the restored settings, repeating the same restore
+  with those settings intact skips the second write. An unconfirmed
+  restore still blocks further restores and checked edits.
 
 ### Point curves
 

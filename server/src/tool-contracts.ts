@@ -690,6 +690,17 @@ const photoPageProperties = {
 };
 
 const operationId = { type: "string", pattern: "^[0-9a-f]{32}$" } as const;
+const expectedRevision = {
+  type: "string", pattern: "^[0-9a-fA-F]{64}$",
+} as const;
+
+export function checkedDevelopWrite(args: Record<string, unknown>): boolean {
+  return args.dry_run === true || args.verify === true || args.pre_edit_snapshot === true
+    || "expected_revision" in args || (Array.isArray(args.items) && args.items.some(
+      (item: unknown) => typeof item === "object" && item !== null && "expected_revision" in item,
+    ));
+}
+
 const receiptIdentity = {
   idempotency_key: {
     type: "string", pattern: "^[0-9a-f]{64}$",
@@ -2069,12 +2080,17 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. Non-raw WB: IncrementalTemperature/Tint. items returns success, applied, missing.",
+      "Set SDK keys on one photo or up to 100 distinct items. Non-raw WB: IncrementalTemperature/Tint. Curves: ToneCurvePV2012 and Red/Green/Blue channels. Pass each dry_run revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
+        operation_id: operationId,
+        dry_run: { type: "boolean" },
+        verify: { type: "boolean" },
+        pre_edit_snapshot: { type: "boolean" },
+        expected_revision: expectedRevision,
         settings: {
           type: "object",
           propertyNames: { enum: [...DEVELOP_SETTING_KEYS] },
@@ -2082,18 +2098,18 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             oneOf: [...scalarDevelopSettingValueSchema.oneOf, publishedPointCurveSettingValueSchema],
           },
           minProperties: 1,
-          description:
-            "Allowlisted SDK setting key/value pairs",
         },
         items: {
           type: "array",
           minItems: 1,
           maxItems: MAX_SETTINGS_BATCH_ITEMS,
-          description: "Instead of photo_id/settings: one entry per distinct photo",
           items: {
             type: "object",
             additionalProperties: false,
-            properties: { photo_id: photoIdSchema("Photo ID or file path"), settings: { type: "object", minProperties: 1 } },
+            properties: {
+              photo_id: photoIdSchema("Photo ID or file path"), settings: { type: "object", minProperties: 1 },
+              expected_revision: expectedRevision,
+            },
             required: ["photo_id", "settings"],
           },
         },

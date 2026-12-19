@@ -347,6 +347,22 @@ describe('Dispatcher', () => {
       expect(cancel).toEqual({ hello: 'test-token', action: 'cancel', params: { request_id: id } });
     });
 
+    it('gives checked Develop edits the bulk deadline and asks the plug-in to stop on timeout', async () => {
+      const request = d.call('set_develop_settings', { checked: { items: [] } });
+      jest.advanceTimersByTime(119_999);
+      expect(d.pendingCount()).toBe(1);
+      const error = await expire(request, 1) as Error;
+      expect(error.message).toContain('timeout (120s)');
+      expect(error.message).toContain('asked to stop');
+      expect(parseSent(out[1])).toMatchObject({ action: 'cancel', params: { request_id: parseSent(out[0]).id } });
+    });
+
+    it('preserves the default Develop write timeout without cancellation', async () => {
+      const error = await expire(d.call('set_develop_settings', { items: [] })) as Error;
+      expect(error.message).toContain('timeout (1s)');
+      expect(out).toHaveLength(1);
+    });
+
     it('leaves a timed-out action without chunked cancel to finish', async () => {
       const err = (await expire(d.call('set_rating_and_flag', {}))) as Error;
       expect(out).toHaveLength(1);

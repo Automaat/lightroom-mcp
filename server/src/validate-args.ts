@@ -149,6 +149,9 @@ export function validateToolArgs(name: string, args: unknown): string | null {
       && (params.items !== undefined) === (params.photo_id !== undefined || params.settings !== undefined)) {
       return `Invalid arguments for ${name}: provide photo_id and settings, or items, not both`;
     }
+    if (name === "set_develop_settings" && params.items !== undefined && params.expected_revision !== undefined) {
+      return "Invalid arguments for set_develop_settings: put expected_revision on each item";
+    }
     if (name === "set_develop_settings" && params.items === undefined
       && (params.photo_id === undefined || params.settings === undefined)) {
       return `Invalid arguments for ${name}: photo_id and settings are both required without items`;
