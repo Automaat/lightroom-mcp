@@ -39,7 +39,7 @@ import {
 // cancelled on timeout would drop the remaining_ids its late reply carries.
 const CHUNKED_WRITE_ACTIONS = new Set([
   "set_keywords", "set_location", "set_gps", "set_metadata", "apply_metadata_preset",
-  "build_smart_previews", "remove_smart_previews", "rotate_photos",
+  "build_smart_previews", "remove_smart_previews", "rotate_photos", "compare_edits",
 ]);
 const WRITE_ACTIONS = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
 // Keep this interval in sync with HEARTBEAT_INTERVAL_SECONDS in

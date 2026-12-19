@@ -1,4 +1,5 @@
 import jpeg from "jpeg-js";
+import { measurePreview, type PhotoStatsArgs } from "./photo-stats.js";
 
 type PhotoId = string | number;
 interface Preview {
@@ -71,9 +72,10 @@ function draw(sheet: Sheet, x: number, y: number, encoded: Buffer) {
       sheet.data[offset + 2] = Math.round(b / count);
     }
   }
+  return source;
 }
 
-export function contactSheet(result: unknown, ids: PhotoId[]) {
+export function contactSheet(result: unknown, ids: PhotoId[], measure?: Pick<PhotoStatsArgs, "regions">) {
   const batch = result as { previews?: Preview[]; complete?: boolean } | null;
   if (!Array.isArray(batch?.previews) || ids.length < 1 || ids.length > 20 || batch.previews.length > ids.length) {
     throw new Error("Expected an ordered batch of 1–20 previews");
@@ -103,8 +105,8 @@ export function contactSheet(result: unknown, ids: PhotoId[]) {
       const encoded = Buffer.from(image.data, "base64");
       if (encoded.length > limit) throw new Error("Preview exceeds JPEG byte budget");
       budget -= encoded.length;
-      draw(sheet, x, y, encoded);
-      return { ...metadata, tile };
+      const source = draw(sheet, x, y, encoded);
+      return { ...metadata, tile, ...(measure && { stats: measurePreview(source, measure.regions) }) };
     } catch (error) {
       return { ...metadata, tile, error: error instanceof Error ? error.message : String(error) };
     }

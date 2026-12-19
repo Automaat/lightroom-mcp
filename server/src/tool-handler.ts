@@ -178,6 +178,17 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
       if (name === "get_photo_stats") {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
+      if (name === "compare_edits") {
+        const { regions, ...request } = args as { regions?: PhotoStatsArgs["regions"]; variants: { label: string }[] };
+        const { error, result } = await deps.dispatcher.call(name, request, undefined, options);
+        if (error) throw new Error(error);
+        const { previews, ...report } = result as { previews: unknown[]; complete: boolean };
+        if (!previews.length) return { content: successContent(report) };
+        const labels = ["Baseline", ...request.variants.map(v => v.label)];
+        const { remaining_ids: remaining_labels, ...sheet } = contactSheet({ previews, complete: report.complete }, labels, { regions });
+        const complete = report.complete && sheet.tiles.every(tile => !tile.error);
+        return { content: successContent({ ...report, ...sheet, regions, remaining_labels, complete }) };
+      }
       const region = name === "get_photo_preview" ? (args as PreviewArgs).region : undefined;
       // Older plug-ins must see neither items nor photo_id on a checked
       // request, otherwise even a dry run would write the catalog.

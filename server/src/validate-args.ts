@@ -35,16 +35,17 @@ const validators = new Map<string, ValidateFunction>(
           : null;
     const properties: Record<string, object> = { ...contract.inputSchema.properties, ...(settings ? { settings } : {}) };
     if (contract.name === "create_develop_preset") properties.values = developSettingsValidationSchema;
-    if (contract.name === "set_develop_settings") {
-      const items = properties.items as { items: { properties: object } };
-      properties.items = {
+    if (contract.name === "set_develop_settings" || contract.name === "compare_edits") {
+      const key = contract.name === "compare_edits" ? "variants" : "items";
+      const items = properties[key] as { items: { properties: object } };
+      properties[key] = {
         ...items,
-        items: { ...items.items, properties: { ...items.items.properties, settings } },
+        items: { ...items.items, properties: { ...items.items.properties, settings: developSettingsValidationSchema } },
       };
     }
     const schema = contract.name === "delete_masks"
       ? { ...contract.inputSchema, ...deleteMasksValidationSchema }
-      : settings
+      : settings || contract.name === "compare_edits"
         ? { ...contract.inputSchema, properties }
         : contract.inputSchema;
     return [contract.name, ajv.compile(schema)];
@@ -188,13 +189,19 @@ export function validateToolArgs(name: string, args: unknown): string | null {
       && params.mask_id !== undefined && params.adjustments !== undefined) {
       return `Invalid arguments for ${name}: adjustments cannot be used with mask_id`;
     }
-    if (name === "get_photo_stats") {
+    if (name === "compare_edits") {
+      const labels = (params.variants as { label: string }[]).map(v => v.label.trim().toLowerCase());
+      if (new Set(["baseline", ...labels]).size !== labels.length + 1) {
+        return "Invalid arguments for compare_edits: labels must be unique and cannot be Baseline";
+      }
+    }
+    if (name === "get_photo_stats" || name === "compare_edits") {
       const { regions = [] } = args as PhotoStatsArgs;
       if (new Set(regions.map(region => region.name.trim())).size !== regions.length) {
-        return "Invalid arguments for get_photo_stats: region names must be unique";
+        return `Invalid arguments for ${name}: region names must be unique`;
       }
       if (regions.some(region => region.x + region.width > 1 || region.y + region.height > 1)) {
-        return "Invalid arguments for get_photo_stats: regions must fit within the rendered frame";
+        return `Invalid arguments for ${name}: regions must fit within the rendered frame`;
       }
     }
     if (name === "get_photo_preview") {

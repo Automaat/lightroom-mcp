@@ -438,6 +438,11 @@ local function withIncrementalWhiteBalance(settings)
     return result
 end
 
+function DevelopHandler.validatedSettings(settings)
+    requireDevelopSettingsObject(settings)
+    return withIncrementalWhiteBalance(settings)
+end
+
 local function requireDevelopSettingWhitelist(settings)
     if settings == nil then
         return

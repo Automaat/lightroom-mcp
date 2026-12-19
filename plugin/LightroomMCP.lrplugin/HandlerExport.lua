@@ -470,7 +470,7 @@ end
 -- loading thumb" for over 10 minutes or offer only a full-size preview, while
 -- an export renders the current settings at once (live on LrC 16.0.1). Shares
 -- export_photos' lock, since parallel export sessions write nothing.
-function ExportHandler.renderJpeg(photo, edge)
+function ExportHandler.renderJpeg(photo, edge, cleanup)
     local now = LrDate.currentTime()
     if exportRunning(now) then
         error("export_photos is running, so the photo cannot be rendered now", 0)
@@ -515,6 +515,10 @@ function ExportHandler.renderJpeg(photo, edge)
     if currentRun == run then currentRun = nil end
     if written then LrTasks.pcall(LrFileUtils.delete, written) end
     LrTasks.pcall(LrFileUtils.delete, folder)
+    if cleanup then
+        local checked, exists = LrTasks.pcall(LrFileUtils.exists, folder)
+        if not checked or exists then cleanup.render_folder = folder end
+    end
     if not ok then error(result, 0) end
     return result
 end

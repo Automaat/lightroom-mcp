@@ -219,3 +219,33 @@ Live SDK probe: `getAllSpots` works with Remove closed. `getSelectedTool` calls 
 Send the complete fresh `getSelectedSpotParams` table and change only uppercase `Opacity`. A partial `{ opacity: 0.5 }` raised an assertion and cleared both spots on a disposable copy. A complete table changing lowercase `opacity` read back temporarily but reverted after switching photos. Changing only uppercase `Opacity` from 0.5 to 0.6 persisted after switching photos, left the second spot unchanged, and refreshed both aliases to 0.6. Only Heal spot `Opacity` is exposed for editing; other spot parameters remain read-only.
 
 For the combined `get_mask` check, set sliders, a curve and a Point Color swatch on one disposable mask, then omit `kinds` and compare all three results with the set-tool readbacks. Check curves-only omits adjustments/swatches, invalid kinds fail, unknown mask reads no state, and the prior module/selection are restored.
+
+## Comparing temporary edits
+
+Run `node tests/e2e/live/compare-edits.mjs` only with the candidate plug-in
+loaded in the marked disposable catalog and no competing edits or exports.
+The script imports its own copy of chart80, primes the preview cache, edits
+the disposable source and checks measured lightness against the old baseline.
+It moves only its own PNG to exercise an offline original and a render failure
+after preflight. It restores the PNG, verifies a fresh comparison, aborts
+another and checks the plug-in cancellation log and a subsequent clean run.
+A failure leaves the disposable source for inspection and prints its path.
+
+Run from both Library Loupe and Develop with an unrelated multi-selection.
+Check that module, view mode, sources, selection and source History are
+unchanged after each comparison, before the script's final removal of its
+disposable source (which uses Library Grid). Stop on a dialog or unexpected
+selection. Repeat manually on an existing virtual copy and verify that the
+master and sibling copies survive. An AI-masked source must fail before
+creating any copy.
+
+### Separate rendering investigation
+
+The two render paths in this repository have different guarantees.
+`requestJpegThumbnail` returns a cached image without a Develop revision,
+so it cannot prove the patch was rendered. `LrExportSession` exports a catalog
+photo and records History. A private destination folder only isolates the file.
+The comparison uses the latter path on a separate copy for every tile.
+No private rendering API is enabled. Before considering a different path,
+verify it against a known export in the disposable catalog, including an
+immediate second edit, source History, cancellation and cleanup.
