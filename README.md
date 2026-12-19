@@ -1097,7 +1097,9 @@ placeholders with independently verified lowercase SHA-256 digests.
    Only changed or missing entries need a preview. Each photo runs separately
    with a 30-second worker deadline. Supply an MCP progress token for counts.
    Cancelling stops the worker and leaves completed entries available.
-   Repeat the request to resume and inspect each row's status.
+   Repeat the request to resume and inspect each row's status. An invalid JPEG,
+   failed inference or timeout is reported for that UUID. Other photos continue.
+   Runtime and integrity errors stop the batch.
 2. Call `search_visual_index` with
    `{"catalog_id":"…","allow_processing":true,"text":"a sailboat at sunset","filters":{"rating":4},"top_k":10}`.
    Replace `text` with `reference_uuid` for a current indexed photo to find
@@ -1114,7 +1116,10 @@ placeholders with independently verified lowercase SHA-256 digests.
 The index stores vectors and revision information under
 `visual-index-<catalog_id>` beside the models. It stores no JPEGs or filenames.
 The catalog ID follows the catalog path. Moving the catalog creates a new
-scope. Lightroom's `lastEditTime` and `editCount` are change hints. A photo
+scope. MCP deletes entries only for the matching open catalog. To retire a
+previous scope after a move, stop all writers, verify the old catalog ID and
+remove only its `visual-index-<old catalog_id>` directory manually.
+Lightroom's `lastEditTime` and `editCount` are change hints. A photo
 without either is skipped. Cached previews can lag behind edits. After previews
 settle, use `force:true` on refresh to replace an unchanged entry. After a
 crash, stop all writers before removing a leftover empty `.writing` lock.

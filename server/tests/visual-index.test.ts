@@ -155,3 +155,26 @@ it('discards a changed photo and excludes a concurrent writer during inference',
   expect((await refresh()).content[0].text).toContain('changed');
   expect(await search()).toMatchObject({ coverage: { missing: 1, indexed: 1 } });
 });
+
+it.each(['invalid_image', 'inference_failed', 'timeout'])('continues past one photo with %s', async error => {
+  const { infer, refresh, search } = fixture();
+  infer.mockResolvedValueOnce({ ok: false, error });
+  const reply = await refresh();
+  expect(JSON.parse(reply.content[0].text)).toMatchObject({
+    rows: [{ uuid: 'red', status: error }, { uuid: 'blue', status: 'indexed' }],
+  });
+  expect(await search()).toMatchObject({ results: [{ uuid: 'blue' }], coverage: { missing: 1 } });
+});
+
+it('stops the batch for model integrity failures and releases its exit handler', async () => {
+  const { infer, refresh } = fixture();
+  const before = process.listenerCount('exit');
+  infer.mockImplementationOnce(async () => {
+    expect(process.listenerCount('exit')).toBe(before + 1);
+    return { ok: false, error: 'integrity_mismatch' };
+  });
+  expect((await refresh()).content[0].text).toContain('integrity_mismatch');
+  expect(infer).toHaveBeenCalledTimes(1);
+  expect(process.listenerCount('exit')).toBe(before);
+  expect((await refresh()).isError).toBeUndefined();
+});

@@ -1,5 +1,6 @@
 // Run with a provisioned Python. No Lightroom, network, downloaded weights or photos.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -87,6 +88,22 @@ try {
     return JSON.parse(reply.content[0].text);
   }
   const refresh = { action: 'refresh', uuids: photos.map(p => p.uuid) };
+  // Simulate the stdio host exiting inside inference. The next writer must
+  // acquire the very same catalog lock without any manual cleanup.
+  const interrupted = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { visualIndex } from "${new URL('../dist/visual-index.js', import.meta.url).href}";
+    const catalog_id = '${catalog_id}';
+    const photos = [${JSON.stringify(photos[0])}];
+    const call = async name => {
+      const payload = name === 'resolve_photo_uuids' ? { catalog_id, photos }
+        : { catalog_id, uuid: photos[0].uuid, photo_id: photos[0].id };
+      return { content: [{ type: 'text', text: JSON.stringify(payload) },
+        { type: 'image', data: 'AA==', mimeType: 'image/jpeg' }] };
+    };
+    const run = visualIndex(call, process.env, () => process.exit(42));
+    await run('update_visual_index', { catalog_id, allow_processing: true, action: 'refresh', uuids: [photos[0].uuid] });
+  `], { timeout: 10000 });
+  assert.equal(interrupted.status, 42, String(interrupted.stderr));
   assert.ok((await run('update_visual_index', refresh)).rows.every(r => r.status === 'indexed'));
   for (const [i, label] of labels.slice(0, 3).entries()) {
     for (const query of [{ text: label }, { reference_uuid: photos[i].uuid }]) {

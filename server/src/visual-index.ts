@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, lstat, open, rename, rmdir, unlink } from "node:fs/promises";
-import { constants } from "node:fs";
+import { mkdir, lstat, open, rename, unlink } from "node:fs/promises";
+import { constants, mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolCaller } from "./broker.js";
 import type { CallOptions } from "./dispatcher.js";
@@ -40,6 +40,24 @@ type Update = { catalog_id: string; action: "refresh" | "delete"; uuids: string[
 type Search = { catalog_id: string; text?: string; reference_uuid?: string; top_k?: number; offset?: number };
 
 class IndexError extends Error {}
+class PhotoError extends IndexError {}
+
+function lockWriter(directory: string) {
+  const lock = join(directory, ".writing");
+  // Stdin EOF can trigger process.exit during any await. The exit event
+  // runs only synchronous cleanup, including while inference is in flight.
+  try {
+    mkdirSync(lock);
+  } catch {
+    throw new IndexError("Cannot lock visual index. Check for an active writer.");
+  }
+  const release = () => {
+    process.off("exit", release);
+    rmdirSync(lock);
+  };
+  process.once("exit", release);
+  return release;
+}
 
 function config(raw: string | undefined) {
   try {
@@ -133,7 +151,12 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
         const kind = "jpeg" in input ? "vision" : "text";
         const result = await infer(python, join(model.directory, kind + ".onnx"), model[kind],
           "jpeg" in input ? input : { ...input, tokenizer: join(model.directory, "tokenizer.json"), pin: model.tokenizer }, signal);
-        if (!result.ok) throw new IndexError("CLIP: " + result.error);
+        if (!result.ok) {
+          if ("jpeg" in input && ["invalid_image", "inference_failed", "timeout"].includes(result.error)) {
+            throw new PhotoError(result.error);
+          }
+          throw new IndexError("CLIP: " + result.error);
+        }
         return unit(result.values);
       };
       const resolve = async (uuids: string[]) => {
@@ -158,8 +181,6 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
         signal.throwIfAborted();
         await mkdir(directory, { mode: 0o700, recursive: true });
         if (!(await lstat(directory)).isDirectory()) throw new IndexError("Expected a private index directory.");
-        const lock = join(directory, ".writing");
-        await mkdir(lock).catch(() => { throw new IndexError("Cannot lock visual index. Check for an active writer."); });
         const rows: { uuid: string; status: string }[] = [];
         async function processPhoto(photo: Photo) {
           const { uuid } = photo;
@@ -192,17 +213,24 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
           await commit(file(uuid), { version: model.version, revision: stamp, vector }, signal);
           return "indexed";
         }
+        const release = lockWriter(directory);
         try {
           const progress = () => options.onProgress?.({ progress: rows.length, total: photos.length });
           progress();
           for (const photo of photos) {
             signal.throwIfAborted();
-            rows.push({ uuid: photo.uuid, status: await processPhoto(photo) });
+            try {
+              rows.push({ uuid: photo.uuid, status: await processPhoto(photo) });
+            } catch (e) {
+              signal.throwIfAborted();
+              if (!(e instanceof PhotoError)) throw e;
+              rows.push({ uuid: photo.uuid, status: e.message });
+            }
             progress();
           }
           return { rows };
         } finally {
-          await rmdir(lock);
+          release();
         }
       }
 
