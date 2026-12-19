@@ -12,6 +12,7 @@ import { getSkillPrompt, SKILL_PROMPTS } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
 import { visualIndex } from "./visual-index.js";
+import { immichSearch } from "./immich.js";
 import { focusFinder } from "./duplicate-groups.js";
 import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 
@@ -52,6 +53,7 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
   // Keep the index, runtime and processing consent local to this stdio client.
   const visual = visualIndex(callTool);
+  const immich = immichSearch(callTool);
   const focus = focusFinder(callTool);
   // The key stays with this stdio caller across broker elections. Even a
   // public ID copied from another caller maps to a different plug-in entry.
@@ -132,7 +134,8 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
         }
       }
     }
-    const invoke = name === "search_visual_index" || name === "update_visual_index" ? visual
+    const invoke = name === "search_immich" ? immich
+      : name === "search_visual_index" || name === "update_visual_index" ? visual
       : name === "find_duplicate_groups" && "local_focus" in params ? focus : callTool;
     const { outcomeUnknown, ...result } = await invoke(name, params, {
       signal: ctx.mcpReq.signal,

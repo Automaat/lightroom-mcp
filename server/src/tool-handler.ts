@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { UnknownOutcomeError, type CallOptions, type Dispatcher } from "./dispatcher.js";
-import { validateToolArgs } from "./validate-args.js";
+import { validateToolArgs, validateImmichLookup } from "./validate-args.js";
 import { createDuplicateFinder, type DuplicateGroupArgs } from "./duplicate-groups.js";
 import { getPhotoStats, type PhotoStatsArgs } from "./photo-stats.js";
 import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-region.js";
@@ -141,7 +141,8 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     return response.result;
   }, deps.connectionGeneration);
   return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
-    const invalid = validateToolArgs(name, args);
+    // The stdio client owns remote search. Only mapped paths cross the broker.
+    const invalid = name === "search_immich" ? validateImmichLookup(args) : validateToolArgs(name, args);
     if (invalid) {
       return {
         content: [{ type: "text", text: invalid }],

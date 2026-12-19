@@ -89,6 +89,10 @@
       "description": "Refresh or delete approved UUIDs in the optional offline CLIP index."
     },
     {
+      "name": "search_immich",
+      "description": "Search a configured Immich server with approved text and match original paths locally."
+    },
+    {
       "name": "search_visual_index",
       "description": "Search the local CLIP index by text or reference photo with Library filters."
     },

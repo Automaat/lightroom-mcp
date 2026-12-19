@@ -223,6 +223,7 @@ local DISPATCH = {
     ping = function(_params) return { pong = true } end,
     search_photos = HandlerSearch.searchPhotos,
     search_visual_index = HandlerSearch.searchPhotos,
+    search_immich = HandlerFolders.matchOriginals,
     update_visual_index = HandlerPreview.indexPreview,
     suggest_corrections = HandlerPreview.correctionPreview,
     resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,

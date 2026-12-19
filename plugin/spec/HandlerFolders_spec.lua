@@ -5,12 +5,37 @@ local function setup(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
+        LrFileUtils = { exists = function(path) return path ~= "/offline.jpg" and "file" end },
     })
     package.loaded.HandlerFolders = nil
+    package.loaded.HandlerSmartPreviews = nil
     return catalog, require 'HandlerFolders'
 end
 
 describe("HandlerFolders", function()
+    it("checks the catalog even for the preflight and maps exact originals without choosing a copy", function()
+        local master = helper.fakePhoto({ id = 1, path = "/shared.jpg" })
+        local copy = helper.fakePhoto({ id = 2, path = "/shared.jpg", masterPhoto = master })
+        local other = helper.fakePhoto({ id = 3, path = "/offline.jpg" })
+        local nfd = helper.fakePhoto({ id = 4, path = "/Zdje\204\168cia/a.jpg" })
+        local catalog, handler = setup({ photos = { copy, master, other, nfd } })
+        local id = string.rep("a", 64)
+        assert.has_error(function()
+            handler.matchOriginals({ catalog_id = string.rep("b", 64), paths = {} })
+        end, "Catalog changed")
+        assert.are.same({ catalog_id = id, rows = {} }, handler.matchOriginals({ catalog_id = id, paths = {} }))
+        local result = handler.matchOriginals({ catalog_id = id, paths = {
+            "/shared.jpg", "/missing.jpg", "/offline.jpg", "/Zdj\196\153cia/a.jpg",
+        } })
+        assert.are.same({
+            { status = "ambiguous", candidate_ids = { 1, 2 }, original = "online" },
+            { status = "missing" },
+            { status = "matched", photo_id = 3, original = "offline" },
+            { status = "matched", photo_id = 4, original = "online" },
+        }, result.rows)
+        assert.is_false(catalog:getQueriedInsideReadAccess())
+    end)
+
     it("finds a folder whose path is in another Unicode form", function()
         local photo = helper.fakePhoto({ id = "1", path = "/Zdje\204\168cia/a.jpg" })
         local root = helper.fakeFolder("/Zdje\204\168cia", { photo })
