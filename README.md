@@ -69,7 +69,8 @@ claude --plugin-dir ./lightroom-mcp
 ```
 
 Use `/plugin` to check that `lightroom` is loaded. Use `/lightroom:photo-culling`,
-`/lightroom:catalog-cleanup`, `/lightroom:photo-keywording` or
+`/lightroom:catalog-cleanup`, `/lightroom:photo-keywording`,
+`/lightroom:client-proofing`, `/lightroom:export-quality-control` or
 `/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required. The
 plugin starts the published npm server with `npx`. That package includes the Lua bundle and
 installs it on first start when no Lightroom MCP plug-in is already installed.
@@ -182,6 +183,13 @@ binary expose the same prompts through `prompts/list` and `prompts/get`.
 - `catalog-cleanup` reports issues and can stage a new review collection. A
   whole-catalog audit requires the `analysis` toolset and explicit permission.
 - `photo-keywording` proposes existing keyword paths for specific photos.
+- [`client-proofing`](skills/client-proofing/SKILL.md) exports local proofs and
+  previews [client favorites](#matching-client-favorites) with the `delivery`
+  toolset. Review unmatched names before approving a new collection.
+- [`export-quality-control`](skills/export-quality-control/SKILL.md) walks through
+  [offline verification](#verify-a-delivery-offline) with the CLI and ExifTool.
+  Hold delivery on GPS warnings or incomplete checks. Neither workflow uploads,
+  shares or overwrites files.
 - `raw-photo-lightroom-preset` includes the full RAW editing and preset workflow.
 
 The three Library prompts load the [write checklist](skills/references/library-writes.md)
@@ -866,6 +874,15 @@ Call `preview_favorites` with a new top-level collection `name`, the saved `cata
 #### Verify a delivery offline
 
 Save the JSON from `export_photos` with `include_manifest: true` as `proof.json`. On the computer with the exported files, put ExifTool (`exiftool.exe` on Windows) in a trusted, absolute directory on PATH and run `lightroom-mcp verify-export proof.json`. Only open trusted manifests. The command reads the absolute paths in them. It runs without opening Lightroom or connecting to the bridge. Ordinary exports never run or require ExifTool.
+
+If the command is missing from PATH, use the absolute path to the standalone
+binary or run Node with a trusted local entry point. Replace the example path
+with the installed npm package or unpacked desktop bundle location.
+
+```sh
+node "/path/to/@mskalski/lightroom-mcp/dist/index.js" verify-export proof.json
+node "/path/to/bundle/server/dist/index.js" verify-export proof.json
+```
 
 The verifier compares each exported file with its recorded byte count, format and pixel dimensions when available. Unknown dimensions, common for raw files, appear as `null` and fail only if a size was expected. It checks for GPS tags by default and reports whether an ICC profile description and copyright notice are present. To require a particular delivery, add an optional top-level `expect` alongside `manifest`, for example
 
