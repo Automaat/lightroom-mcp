@@ -120,6 +120,13 @@ describe("compare_edits", function()
         assert.are.same({ f.sibling, f.source }, f.selection)
         assert.are.equal(f.sibling, f.active)
         assert.are.equal("Baseline", result.previews[1].label)
+        assert.are.equal(f.args.photo_id, result.requested_photo_id)
+        for i, preview in ipairs(result.previews) do
+            assert.are.equal(1, preview.photo_id)
+            assert.are.equal(result.revision, preview.revision)
+            assert.are.equal(tostring(10 + i), preview.copy_id)
+            assert.are.equal(result.cleanup[i].uuid, preview.copy_uuid)
+        end
         assert.are.same({ Exposure2012 = 1 }, result.previews[2].settings)
         assert.are.equal("at_render", result.previews[2].freshness)
         assert.are.same(f.renders[1], result.baseline_settings)

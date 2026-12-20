@@ -860,6 +860,19 @@ call `compare_edits` with
 }
 ```
 
+In MCP Apps hosts, pick a variant and drag the divider or use the arrow keys.
+Home shows the variant and End shows the baseline. Compare the two luma
+histograms on a shared scale and check the saved settings against the source.
+**Approve and apply** calls `set_develop_settings` for the displayed variant
+with a pre-edit snapshot, verification and the source revision. If the source
+changed, compare again. A failed export, mismatched dimensions or unconfirmed
+cleanup disables approval for the whole comparison. A reference-only proposal
+must be rendered as a variant first.
+
+Hosts without UI support still receive the numbered sheet and JSON report.
+Hosts without tool calls can display the comparison for review. Read-only mode
+hides both the tool and the view because exporting temporary copies writes History.
+
 - Tile 1 is the unchanged source edit. Each later tile starts from that same
   edit. Use distinct labels and reserve `Baseline` for the first tile.
 - Lightroom exports an sRGB JPEG up to 512 px per tile. The server measures

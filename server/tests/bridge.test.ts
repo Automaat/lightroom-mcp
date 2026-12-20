@@ -80,7 +80,7 @@ describe('broker', () => {
   });
 
   async function serve(
-    callTool: (name: string, args: unknown) => Promise<ToolResponse>,
+    callTool: ToolCaller,
     token = 't',
     log: (msg: string) => void = () => {},
   ) {
@@ -157,6 +157,15 @@ describe('broker', () => {
     expect(hello.proof).toBe(signNonce(token, 'owner:c'));
     return { sock, hello, lines };
   }
+
+  it('requests comparison frames only for followers that opt in', async () => {
+    const { p } = await serve(async (_name, _args, options) =>
+      ok(options?.includeComparison ? 'frames' : 'sheet'));
+    const client = await connect(p);
+    expect(text(await client.callTool('compare_edits', {}))).toBe('sheet');
+    expect(text(await client.callTool('compare_edits', {}, { includeComparison: true }))).toBe('frames');
+    expect(text(await client.callTool('compare_edits', {}))).toBe('sheet');
+  });
 
   it('forwards tool calls and returns the owner response', async () => {
     const { p } = await serve(async (name, args) => ok(`${name}:${JSON.stringify(args)}`));

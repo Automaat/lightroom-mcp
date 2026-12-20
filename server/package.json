@@ -22,7 +22,7 @@
     "lint": "eslint src tests",
     "watch": "tsc --watch",
     "test": "jest",
-    "test:board": "node --test scripts/test-culling-board.mjs",
+    "test:board": "node --test scripts/test-culling-board.mjs scripts/test-comparison.mjs",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage --runInBand",
     "prepare": "npm run build",

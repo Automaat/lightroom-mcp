@@ -26,6 +26,7 @@ interface BrokerRequest {
   name: string;
   args: unknown;
   reportProgress?: boolean;
+  includeComparison?: boolean;
 }
 
 interface BrokerReply {
@@ -88,7 +89,10 @@ function parseRequest(line: string): BrokerRequest | null {
   if (!req) return null;
   if (typeof req.id !== "number" || typeof req.name !== "string") return null;
   if (req.auth !== null && typeof req.auth !== "string") return null;
-  return { id: req.id, auth: req.auth, name: req.name, args: req.args, reportProgress: req.reportProgress === true };
+  return {
+    id: req.id, auth: req.auth, name: req.name, args: req.args,
+    reportProgress: req.reportProgress === true, includeComparison: req.includeComparison === true,
+  };
 }
 
 function errorResponse(text: string): ToolResponse {
@@ -213,6 +217,7 @@ export class BrokerServer {
     try {
       result = await this.opts.callTool(req.name, req.args, {
         signal: controller.signal,
+        includeComparison: req.includeComparison,
         onProgress: req.reportProgress ? (progress) => {
           if (!sock.destroyed) sock.write(JSON.stringify({ progressFor: req.id, progress }) + "\n");
         } : undefined,
@@ -394,6 +399,7 @@ export class BrokerClient {
       name,
       args,
       reportProgress: Boolean(options?.onProgress),
+      includeComparison: options?.includeComparison,
     };
     return new Promise((resolve) => {
       const cancel = () => {
