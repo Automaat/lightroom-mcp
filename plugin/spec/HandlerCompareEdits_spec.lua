@@ -93,6 +93,18 @@ describe("compare_edits", function()
     before_each(function() originalExport = package.loaded.HandlerExport end)
     after_each(function() package.loaded.HandlerExport = originalExport end)
 
+    it("refuses trials and reference baselines before creating copies without the 14.3 removal API", function()
+        local f = fixture()
+        import("LrSelection").removeFromCatalog = nil
+        local message = "compare_edits needs Lightroom Classic 14.3 or later"
+        assert.has_error(f.run, message)
+        f.args.variants, f.args.reference = nil, true
+        assert.has_error(f.run, message)
+        assert.are.equal(0, f.created)
+        assert.are.same({}, f.renders)
+        assert.are.same({ f.sibling, f.source }, f.selection)
+    end)
+
     it("renders a reference baseline only on request and returns current slider values", function()
         local f = fixture()
         f.args.variants = nil

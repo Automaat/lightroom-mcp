@@ -70,7 +70,9 @@ claude --plugin-dir ./lightroom-mcp
 
 Use `/plugin` to check that `lightroom` is loaded. Use `/lightroom:photo-culling`,
 `/lightroom:catalog-cleanup`, `/lightroom:photo-keywording`,
-`/lightroom:client-proofing`, `/lightroom:export-quality-control` or
+`/lightroom:client-proofing`, `/lightroom:export-quality-control`,
+`/lightroom:wedding-workflow`, `/lightroom:real-estate-editing`,
+`/lightroom:reference-style-matching` or
 `/lightroom:raw-photo-lightroom-preset`. Node.js 20 or later is required. The
 plugin starts the published npm server with `npx`. That package includes the Lua bundle and
 installs it on first start when no Lightroom MCP plug-in is already installed.
@@ -191,6 +193,18 @@ binary expose the same prompts through `prompts/list` and `prompts/get`.
   Hold delivery on GPS warnings or incomplete checks. Neither workflow uploads,
   shares or overwrites files.
 - `raw-photo-lightroom-preset` includes the full RAW editing and preset workflow.
+- [`wedding-workflow`](skills/wedding-workflow/SKILL.md) shortlists moments,
+  groups keepers by light and tests a look on representative frames.
+- [`real-estate-editing`](skills/real-estate-editing/SKILL.md) checks room
+  perspectives. Measure guides before lens corrections, crop and Transform.
+- [`reference-style-matching`](skills/reference-style-matching/SKILL.md) compares
+  a catalog look or [local JPEG](#matching-an-external-reference) against a target.
+
+The three editing workflows use `develop`. [Comparing edits](#comparing-edits)
+requires Lightroom Classic 14.3+, write access and online originals without AI
+masks. Otherwise review the proposed look manually. Approve each batch separately,
+keep the per-photo snapshot IDs and verify the result in Develop or a fresh render.
+Cached previews can show an earlier edit. Export renders add History.
 
 The three Library prompts load the [write checklist](skills/references/library-writes.md)
 only when needed, through the MCP resource `lightroom://skills/library-writes`.

@@ -87,6 +87,14 @@ try {
   assert.deepEqual(listed.prompts.map(p => p.name), prompts.map(p => p.name));
   const tools = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(!tools.includes('preview_favorites') && !tools.includes('export_photos'));
+  assert.ok(!tools.includes('compare_edits') && !tools.includes('approve_batch'));
+  for (const name of ['wedding-workflow', 'real-estate-editing', 'reference-style-matching']) {
+    const { messages } = await client.getPrompt({ name });
+    const instructions = messages[0].content.text;
+    assert.match(instructions, /Lightroom Classic 14\.3\+/);
+    assert.match(instructions, /On older versions[^.]*stop at a proposal/);
+    assert.match(instructions, /explicit approval[^.]*batch/);
+  }
   const proofing = await client.getPrompt({ name: 'client-proofing' });
   assert.match(proofing.messages[0].content.text, /LIGHTROOM_MCP_TOOLSETS/);
   const quality = await client.getPrompt({ name: 'export-quality-control' });
