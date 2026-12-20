@@ -56,7 +56,7 @@ run = "lua_modules/bin/busted"
 
 [tasks."lua:lint"]
 description = "Lint the Lightroom plugin with selene"
-run = "selene plugin/LightroomMCP.lrplugin"
+run = "selene plugin/LightroomMCP.lrplugin tests/e2e/live/RenderProbe.lua"
 
 [tasks."live:fixtures"]
 description = "Generate the live-test fixtures, download the CC0 raw samples and verify both"

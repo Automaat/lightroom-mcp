@@ -8,7 +8,7 @@ local function fixture()
     local photo = helper.fakePhoto({ id = 7, uuid = "chart-id", path = root .. "/chart.png",
         isVirtualCopy = false, orientation = "AB", developSettings = settings })
     local catalog = helper.fakeCatalog({ path = path, photos = { photo } })
-    local f = { build = "202611171809", photo = photo, settings = settings, calls = {},
+    local f = { build = "202611171809", photo = photo, settings = settings, calls = {}, catalog = catalog,
         marker = { catalogPath = path, render616 = { chart = { id = 7, uuid = "chart-id" } } } }
     local function step(name)
         table.insert(f.calls, name)
@@ -24,6 +24,7 @@ local function fixture()
     function negative:renderToJPEGBlob(options)
         step("render")
         f.options = options
+        if f.onRender then f.onRender() end
         return "\255\216mock", f.width or 512, 410
     end
     function photo:requestJpegThumbnail()
@@ -44,7 +45,8 @@ local function fixture()
         LrPathUtils = {}, LrLogger = helper.defaultLrLogger(),
         LrStringUtils = { encodeBase64 = function() return "encoded" end },
     })
-    f.run = dofile("tests/e2e/live/RenderProbe.lua")(root)
+    f.bind = dofile("tests/e2e/live/RenderProbe.lua")
+    f.run = f.bind(root)
     return f
 end
 
@@ -80,6 +82,27 @@ describe("isolated render experiment", function()
         f.marker.catalogPath = "other"
         assert.has_error(run)
         assert.are.same({}, f.calls)
+    end)
+
+    it("rejects a different open catalog or photo path even with matching IDs", function()
+        local f = fixture()
+        assert.has_error(function() f.bind("/private/test") end)
+        function f.catalog:getPath() return "/other/render616.lrcat" end
+        assert.has_error(function() f.run({ fixture = "chart" }) end, "wrong catalog")
+        assert.are.same({}, f.calls)
+        f = fixture()
+        f.photo:setRawMetadata("path", "/other/chart.png")
+        assert.has_error(function() f.run({ fixture = "chart" }) end, "wrong source")
+        assert.are.same({}, f.calls)
+    end)
+
+    it("reports a change during rendering separately from the input", function()
+        local f = fixture()
+        f.onRender = function() f.settings.Exposure2012 = 0.75 end
+        local result = f.run({ fixture = "chart", exposure = -1 })
+        assert.are.equal(0.5, result.before.exposure)
+        assert.are.equal(-1, result.inputExposure)
+        assert.are.equal(0.75, result.after.exposure)
     end)
 
     it("releases a negative even on a marker switch", function()

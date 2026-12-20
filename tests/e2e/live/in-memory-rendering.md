@@ -66,13 +66,20 @@ pixels. Run the [mock specs](../../../plugin/spec/RenderProbe_spec.lua) with
    no competing bridge on either of two newly chosen, unused non-default
    ports. Back up the installed bundle outside the temporary directory.
    Work only in a new private absolute directory ending in
-   `/lrmcp-616-` plus a random alphanumeric suffix. Clone a verified stopped
+   `/lrmcp-616-` plus a random alphanumeric suffix. Use the physical ASCII
+   path (`pwd -P`) under Documents, without aliases such as `/var`. The
+   probe compares paths exactly. Clone a verified stopped
    throwaway catalog as `render616.lrcat` with its matching `.lrcat-data`.
    Require the seed marker's exact catalog path, no lock and no nonempty
    WAL. Rewrite the clone's `lrmcp-live-catalog.json` with its exact
    `catalogPath`. Do not reuse seed photo IDs or files.
-2. In a **scratch copy only** of the plug-in, bind both ports and a fresh
-   private token location. Copy in the probe. Add one entry to the scratch
+2. In a **scratch copy only** of `PluginInfoProvider.lua`, replace the body
+   of `readPortPrefs()` with a return of the two chosen integer ports in
+   request, response order. Saved preferences override the defaults. Leave
+   Plug-in Manager port fields untouched so test values never persist.
+   Replace the body of `tokenDir()` with a return of the absolute private
+   clone directory ROOT. This puts the token at `ROOT/lightroom-mcp/token`.
+   Copy the probe into that scratch bundle. Add one entry to the scratch
    `DISPATCH` table, substituting the fixed clone directory for ROOT
    (`render616 = require('RenderProbe')('ROOT'),`). Keep it off MCP.
    Install that copy before launch. Give the isolated server the matching
@@ -88,11 +95,12 @@ pixels. Run the [mock specs](../../../plugin/spec/RenderProbe_spec.lua) with
    `get_photo_metadata` using `include_path` and `include_revision`. Add
    `"render616":{"chart":{"id":7,"uuid":"…"},"sky":{"id":8,"uuid":"…"}}`
    to the clone marker using the actual identities.
-4. Close the owned MCP session to free both sockets. Use the same private
+4. For each trial capture the initial state and check the catalog over MCP,
+   then close the owned MCP session to free both sockets. Use the same private
    pair for one authenticated newline-delimited raw request with `id`,
    `hello` (token), `action: "render616"` and `params: {"fixture":"chart"}`
    or `{"fixture":"sky"}`. Keep secrets out of logs. Disconnect and resume
-   the isolated MCP session. The probe checks build, catalog, marker, path,
+   the isolated MCP session for the final capture. The probe checks build, catalog, marker, path,
    master status and UUID. Never change the production dispatch table.
 5. On completion or failure, quit only the owned instance normally, verify
    exit, restore the explicit backup and verify with `diff -rq`. Remove
@@ -112,8 +120,8 @@ without the probe to detect changes from Lightroom itself.
   another owned fixture and read `storedSettingsRow` and History twice until
   stable. Record delayed changes separately. Never switch while measuring a
   pending edit. Keep setup edits and reference exports outside the interval.
-- Decode each `candidate.jpeg` (the `jpeg` field of an outcome of
-  `candidate`) with [decodeJpegBase64](lib/preview.mjs). Verify reported and
+- For a `candidate` outcome, decode the `jpeg` field with
+  [decodeJpegBase64](lib/preview.mjs). Verify reported and
   decoded sizes and orientation. For matching dimensions, record max absolute
   RGB difference over every pixel, mean absolute RGB difference and signed
   center-half luminance change via `regionDeltas` with bounds 0.25–0.75 on
@@ -127,19 +135,24 @@ without the probe to detect changes from Lightroom itself.
   saved settings, then add `exposure: -1` and `exposure: 1` separately to
   the probe parameters, then repeat saved settings. Compare all four with
   their respective controls. The final saved image must not inherit a trial.
-- **Pending edit.** Prime at −1. With the raw session prepared, drag the
+- **Pending edit.** Prime at −1. Capture the initial state and finish the
+  MCP checks before dragging. With the raw session prepared, drag the
   Develop exposure slider toward +1 and hold it while requesting the saved
   chart without an override. Record the displayed value and returned saved
   value before releasing. If the task runs only after release or the values
   have already converged, mark pending unobserved. Compare against both
   endpoint references. Record any commit during the probe and the History
-  step after release separately. Also try an immediate read after an
+  step after release separately. Only the probe snapshots cover the held
+  drag. Reconnect MCP and take the final capture after release.
+  Also try an immediate read after an
   unverified plug-in write. Count it as pending only with evidence of lag.
 - **AI.** On the ARW compute a Sky mask, apply a visible local exposure
   change and verify the digest and mask state. Capture cache pixels after
   settling before and after the probe. Compare the sky and foreground
   separately. Record the guarded comparison refusal outside the interval.
-  Never force an AI export. A cache match cannot certify correctness.
+  Never force an AI export. This row can reveal drift or side effects.
+  Without an independent reference, even a cache match leaves AI rendering
+  unverified. Keep refusing comparisons on AI-masked photos.
 - **Missing original.** With no Smart Preview, save an online reference,
   then move only the owned chart file aside and verify offline status.
   Probe before and after leaving Develop. Compare any returned pixels
