@@ -317,6 +317,10 @@
       "description": "Match a reference photo's global style after a confirmed snapshot, preserving framing, white balance, lens corrections and masks."
     },
     {
+      "name": "compare_edits",
+      "description": "Compare numbered exports of the baseline and Develop variants on temporary virtual copies."
+    },
+    {
       "name": "preview_batch",
       "description": "Review per-photo Develop settings or AI updates without writing."
     },

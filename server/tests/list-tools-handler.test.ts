@@ -84,6 +84,7 @@ const EXPECTED_TOOL_NAMES = [
   'copy_develop_settings',
   'resume_operation',
   'match_photo_style',
+  'compare_edits',
   'preview_batch',
   'approve_batch',
   'set_develop_settings',
@@ -142,8 +143,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 109 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(109);
+  it('contains exactly 110 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(110);
   });
 
   it('replaces the separate rating and flag tools', () => {

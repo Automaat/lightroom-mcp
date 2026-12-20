@@ -40,6 +40,9 @@ local function select(catalog, active, photos)
     end, 10)
 end
 
+Handler.select = select
+Handler.samePhotos = samePhotos
+
 -- "N (copy ids a, b)" so a caller that sees an error can tell which copies
 -- already exist and does not create them again.
 local function describeCopies(copies)

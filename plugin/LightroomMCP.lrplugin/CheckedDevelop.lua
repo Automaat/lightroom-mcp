@@ -62,7 +62,7 @@ end
 
 -- editCount can be shared by rapid edits. Include even the settings the
 -- caller cannot write, but never send them back or apply them.
-local function current(catalogId, photo, row)
+function CheckedDevelop.current(catalogId, photo, row)
     if PhotoSummary.catalogId(LrApplication.activeCatalog()) ~= catalogId then error("Catalog changed", 0) end
     local uuid = photo:getRawMetadata("uuid")
     if type(uuid) ~= "string" or uuid == "" or (row.uuid and uuid ~= row.uuid) then
@@ -92,7 +92,7 @@ local function process(catalog, target, row, args, result, stopped, budget)
     local function read()
         local settings, revision
         catalog:withReadAccessDo(function()
-            settings, revision = current(result.catalog_id, photo, row)
+            settings, revision = CheckedDevelop.current(result.catalog_id, photo, row)
         end)
         return settings, revision
     end
@@ -124,7 +124,7 @@ local function process(catalog, target, row, args, result, stopped, budget)
     local function write(label, fn)
         CatalogWrite.write(catalog, label, function()
             if stopped() then row.state = "cancelled" return end
-            local _, now = current(result.catalog_id, photo, row)
+            local _, now = CheckedDevelop.current(result.catalog_id, photo, row)
             if revision ~= now then row.state = "conflict" return end
             fn()
         end)

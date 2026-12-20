@@ -713,6 +713,19 @@ const batchReceipt = {
   pre_edit_snapshot: { type: "boolean", description: "Create a Develop snapshot per target before editing. Requires idempotency_key. Receipt options cannot be used with dry_run." },
 } as const;
 
+const namedRegions = {
+  type: "array", minItems: 1, maxItems: 8,
+  description: "Unique names, normalized top-left rectangles after crop/rotation (x right, y down, round outward). RGB clipping fractions, Lab mean a*/b* cast, mean lightness and chroma (sRGB D65), native JPEG sharpness (null if too small).",
+  items: {
+    type: "object", additionalProperties: false,
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
+      ...regionCoordinates,
+    },
+    required: ["name", "x", "y", "width", "height"],
+  },
+};
+
 const visualUuid = { type: "string", pattern: "^[a-zA-Z0-9-]+$", maxLength: 128 };
 const visualConsent = { type: "boolean", const: true, description: "Require explicit permission for local indexing or search." };
 
@@ -1129,18 +1142,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        regions: {
-          type: "array", minItems: 1, maxItems: 8,
-          description: "Unique names, normalized top-left rectangles after crop/rotation (x right, y down, round outward). RGB clipping fractions, Lab mean a*/b* cast, mean lightness and chroma (sRGB D65), native JPEG sharpness (null if too small).",
-          items: {
-            type: "object", additionalProperties: false,
-            properties: {
-              name: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
-              ...regionCoordinates,
-            },
-            required: ["name", "x", "y", "width", "height"],
-          },
-        },
+        regions: namedRegions,
         photo_ids: {
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
@@ -2308,6 +2310,34 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         target_ids: photoIdArray("Target photo IDs or file paths"),
       },
       required: ["reference_id", "target_ids"],
+    },
+  },
+  {
+    name: "compare_edits",
+    toolset: "develop",
+    title: "Compare Develop edits",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCompareEdits.compare",
+    description:
+      "Numbered exports on temporary copies with History.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Online source ID or unique path. No AI masks. LrC 14.3+."),
+        variants: {
+          type: "array", minItems: 1, maxItems: 4,
+          items: {
+            type: "object", additionalProperties: false,
+            properties: {
+              label: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
+              settings: { type: "object", minProperties: 1, description: "Independent set_develop_settings patch. Baseline first. Check virtual copy cleanup." },
+            },
+            required: ["label", "settings"],
+          },
+        },
+        regions: namedRegions,
+      },
+      required: ["photo_id", "variants"],
     },
   },
   {

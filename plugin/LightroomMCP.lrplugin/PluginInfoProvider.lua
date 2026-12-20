@@ -34,6 +34,7 @@ local HandlerRemoveFromCatalog = require 'HandlerRemoveFromCatalog'
 local HandlerExport = require 'HandlerExport'
 local HandlerSelection = require 'HandlerSelection'
 local HandlerPreview = require 'HandlerPreview'
+local HandlerCompareEdits = require 'HandlerCompareEdits'
 local HandlerDevelop = require 'HandlerDevelop'
 local HandlerSnapshots = require 'HandlerSnapshots'
 local HandlerVirtualCopies = require 'HandlerVirtualCopies'
@@ -307,6 +308,7 @@ local DISPATCH = {
     set_upright_guides = HandlerUpright.setGuides,
     list_develop_snapshots = HandlerSnapshots.list,
     create_virtual_copies = HandlerVirtualCopies.create,
+    compare_edits = HandlerCompareEdits.compare,
     create_develop_snapshot = HandlerSnapshots.create,
     apply_develop_snapshot = HandlerSnapshots.apply,
     delete_develop_snapshot = HandlerSnapshots.delete,
@@ -417,6 +419,7 @@ end
 
 local activeRequests = {}
 local LONG_ACTIONS = {
+    compare_edits = true,
     build_smart_previews = true, remove_smart_previews = true,
     rotate_photos = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
