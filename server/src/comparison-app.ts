@@ -183,7 +183,7 @@ async function show(result, token) {
           !samePatch(v.settings, c.requested.variants[i].settings))))) throw Error();
   const frames = await Promise.all(c.frames.map((frame,i) => decode(frame, report.tiles[i], report, i)));
   if (token !== serial) return;
-  $("#source").textContent = "Photo " + c.photo_id + " · JPEG exports";
+  $("#source").textContent = "Photo " + c.photo_id + " · 8-bit JPEG exports · HDR headroom unknown";
   if (!c.verified) add($("#issues"), "p", report.error || "Incomplete comparison. Check cleanup and view restoration.");
   frames.forEach((frame,i) => {
     if (frame.error) add($("#issues"), "p", frame.label + " · " + frame.error);

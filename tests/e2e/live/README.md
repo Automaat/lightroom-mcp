@@ -220,6 +220,67 @@ Send the complete fresh `getSelectedSpotParams` table and change only uppercase 
 
 For the combined `get_mask` check, set sliders, a curve and a Point Color swatch on one disposable mask, then omit `kinds` and compare all three results with the set-tool readbacks. Check curves-only omits adjustments/swatches, invalid kinds fail, unknown mask reads no state, and the prior module/selection are restored.
 
+## HDR editing and SDR rendition
+
+Adobe's [Lightroom Classic SDK](https://developer.adobe.com/lightroom-classic/)
+documents the following numeric fields under SDK 13.0 in
+[`photo:getDevelopSettings()`](https://lrc.mcor.dev/modules/LrPhoto.html#photo:getDevelopSettings)
+(SDK reference mirror). [Adobe's HDR guide](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/hdr-output.html)
+requires still photos and Process Version 3 or later. HDR display also depends
+on the display and graphics hardware. Automatic HDR defaults for specific
+files do not establish which SDK writes work.
+
+| Control | SDK evidence | MCP support |
+|---|---|---|
+| Global HDR edit and limit | `HDREditMode`, `HDRMaxValue` | Read-back candidates only. No verified mode encoding, range or per-format write. |
+| SDR rendition | `SDRBrightness`, `SDRContrast`, `SDRClarity`, `SDRHighlights`, `SDRShadows`, `SDRWhites`, `SDRBlend` | Read-back candidates only. No verified individual slider writes or tone-mapping response. |
+| Preview on SDR display and Visualize HDR | No corresponding switch documented in that table or [Develop controller reference](https://lrc.mcor.dev/modules/LrDevelopController.html). | Manual UI only. |
+
+[`photo:applyDevelopSettings()`](https://lrc.mcor.dev/modules/LrPhoto.html#photo:applyDevelopSettings)
+accepts a table without specifying per-field write behavior. A returned
+`getRange` alone proves nothing. On 16.0.1 even an unknown slider can return
+−100 to 100. Inspect `getValue` errors separately from saved photo settings.
+No live results are recorded yet. No individual HDR or SDR rendition key is
+enabled for any version or format. HDR merge is a separate operation.
+
+### Reproduce a single-control check
+
+1. Use an unlocked Mac and an owned, stopped, marked disposable catalog clone
+   named `lrmcp-hdr-<unique>.lrcat` in a private directory (mode 0700).
+   Set the marker's `catalogPath` and `LIGHTROOM_MCP_ALLOWED_CATALOGS` to
+   the exact canonical clone path. Use unused non-default request and response
+   ports on both sides and `LIGHTROOM_MCP_TOKEN_PATH` set to the clone
+   directory's private `token`. Back up the installed bundle before using
+   the isolated test bundle. Verify the window title, PID, open catalog,
+   listeners and authenticated `get_catalog_info` path before editing.
+2. Import a fresh copy of the kit's `ramp256.png` or CC0 `_DSC0009.ARW`
+   directly inside that directory. Record its own ID and absolute path under
+   `fixtures.ramp256` or `fixtures.arw_14bit` in the marker. Use Lightroom
+   Classic 16.0.1, Version 6 (stored `15.4`), no masks, no presets and no
+   automatic sync. For an SDR rendition slider or HDR limit, enable HDR first.
+3. Make a fresh virtual copy as the baseline. Change only one control on the
+   **fixture master** in Lightroom. Add `"hdrProbe": {"fixture":"ramp256",
+   "copyId":123,"control":"SDRBrightness"}` to the marker with the actual
+   numeric copy ID and SDK key. First run `Exposure2012` on an SDR fixture
+   as a positive control. Repeat from fresh baselines for each field and
+   format. Record the UI values and any coupled changes.
+4. After `mise run build`, run `node tests/e2e/live/hdr.mjs <owned-PID>`.
+   The probe writes settings JSON beside the clone, records export History
+   and **overwrites the marked virtual copy** with a full settings copy. It
+   checks the fixture digest, format, copy relationship, runtime, control
+   values, immediate and post-switch SDK reads and fresh 512 px JPEG exports.
+   The copy must change by more than 0.01 in peak normalized luma and match
+   the hand-edited source within 0.01. Missing fields, additional changes
+   among sampled controls or indistinguishable renders are inconclusive.
+   Keep those fields disabled. Close the owned instance normally, verify exit,
+   restore and compare the bundle backup, then discard the clone.
+5. A passing replay establishes only whole-settings behavior on that build
+   and fixture. Before adding an individual key, repeat with an isolated
+   single-key SDK write, verify untouched settings and rollback, and test
+   unsupported versions and formats. Validate HDR output with an HDR-aware
+   renderer and suitable display. JPEG differences measure the SDR rendition
+   only. `mise run live:test` exercises the probe offline.
+
 ## Comparing temporary edits
 
 Run `node tests/e2e/live/compare-edits.mjs` only with the candidate plug-in

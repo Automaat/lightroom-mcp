@@ -1136,8 +1136,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoStats",
     description:
-      "JPEG stats/error per ID in order. " + cachedPreviewInfo
-      + " Rec.709 luma (0-255): 64-bin normalized histogram, mean_luminance, shadow_fraction <=1, highlight_fraction >=254. Sharpness: Laplacian variance at 512px long edge. RAW clipping and full-resolution focus unknown.",
+      "8-bit JPEG stats/error per ID. " + cachedPreviewInfo
+      + " Rec.709 luma (0-255): 64-bin normalized histogram, mean_luminance, shadow_fraction <=1, highlight_fraction >=254. Sharpness: Laplacian variance at 512px. HDR headroom, RAW clipping and full-size focus unknown.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2319,7 +2319,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerCompareEdits.compare",
     description:
-      "Numbered exports on temporary copies with History.",
+      "Numbered 8-bit JPEGs on temp copies with History.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {

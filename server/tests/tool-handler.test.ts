@@ -8,6 +8,28 @@ import { actionTimeoutsMs } from '../src/action-timeouts.js';
 import type { PluginResponse } from '../src/dispatcher.js';
 
 describe('develop setting schema', () => {
+  it('passes through conventional SDR edits and rejects mixed HDR edits atomically', async () => {
+    const calls: unknown[] = [];
+    const handler = makeHandler({ call: async (action, params) => {
+      calls.push({ action, params });
+      return { id: '1', result: { success: true } };
+    } });
+    const settings = { Exposure2012: 0.25, Highlights2012: -30, Shadows2012: 15 };
+    const params = { photo_id: 914, settings };
+    const result = await handler('set_develop_settings', params);
+    expect(result.isError).toBeFalsy();
+    for (const key of ['HDREditMode', 'HDRMaxValue', 'SDRBrightness', 'SDRContrast', 'SDRClarity',
+      'SDRHighlights', 'SDRShadows', 'SDRWhites', 'SDRBlend']) {
+      const mixed = { photo_id: 915, settings: { ...settings, [key]: 1 } };
+      for (const args of [mixed, { items: [params, mixed] }]) {
+        const rejected = await handler('set_develop_settings', args);
+        expect(rejected.isError).toBe(true);
+        expect(rejected.content[0].text).toContain(key);
+      }
+    }
+    expect(calls).toEqual([{ action: 'set_develop_settings', params }]);
+  });
+
   const invalidCurves = [
     [0, 0, 128, 120, 255], [0, 0, 128.5, 120, 255, 255],
     [0, 0, 128, 300, 255, 255], [0, 0, 128, -1, 255, 255],
