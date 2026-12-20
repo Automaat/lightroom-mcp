@@ -316,7 +316,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `copy_develop_settings` | Copy develop settings between photos; recomputes copied AI masks per photo (LrC 13.3+). Writes 10 photos at a time and can be cancelled between them. |
 | `resume_operation` | [Resume a keyed preset or copy batch](#resuming-a-preset-or-copy-batch) after interruption or restart. |
 | `match_photo_style` | Match global style after a confirmed snapshot per target; preserves framing, white balance, lens corrections and local masks. Returns snapshot IDs for restoration. |
-| `compare_edits` | Compare an unchanged baseline and 1–4 labeled Develop patches on a numbered contact sheet. Requires write access, an online original, no AI masks and Lightroom Classic 14.3+. See [Comparing edits](#comparing-edits). |
+| `compare_edits` | Compare 1–4 Develop patches with a baseline, or supply an external JPEG to propose and compare a look. Requires write access, an online original, no AI masks and Lightroom Classic 14.3+. See [Comparing edits](#comparing-edits). |
 | `set_develop_settings` | Write SDK settings on one photo or up to 100 distinct `items`. Optionally [preview and verify](#preview-and-verify-develop-edits) each edit. |
 | `preview_batch` | [Review Develop edits or AI updates](#review-a-batch-before-writing) without writing. Available in read-only mode. |
 | `approve_batch` | Apply the exact reviewed proposal once, or discard it. Requires write access. |
@@ -880,6 +880,43 @@ call `compare_edits` with
   `photo_id` and the comparison's `revision` as `expected_revision` in
   `set_develop_settings`. This skips a source that changed after comparison.
   `baseline_settings` lists the original values available for the requested keys.
+
+#### Matching an external reference
+
+Supply one JPEG you have permission to use. The server reads only the named
+file. It never imports it or sends the file or path to Lightroom. Start with
+a baseline comparison on a temporary copy.
+
+```json
+{
+  "photo_id": 914,
+  "reference_path": "/photos/approved-look.jpg",
+  "regions": [{ "name": "Sky", "x": 0.1, "y": 0, "width": 0.8, "height": 0.2 }]
+}
+```
+
+1. Inspect `reference` and the baseline tile. Each tile's `minus_reference`
+   gives signed differences in mean Lab lightness, chroma and cast, plus
+   whole-frame luminance clipping fractions. Check the RGB clipping in
+   `frame` and each region. Regions use the same normalized rectangles after
+   EXIF orientation. They only compare like subjects if the framing lines up.
+2. With the same arguments, pass the returned `proposal` as one item in
+   `variants`. Adjust it or add alternatives. The proposal uses whole-frame
+   lightness and chroma to move the current exposure by up to 0.5 EV and
+   saturation by up to 10 points. It leaves white balance, framing and masks
+   alone. A null proposal means no supported slider move or an incomplete
+   comparison. Different subjects can give the same averages.
+3. Check the rendered variants and cleanup before approving an edit. No
+   proposal is applied to the source. Use the approved tile's settings and
+   the **latest comparison's** revision in the separate checked write above.
+
+Use an absolute local `.jpg` or `.jpeg` path on the server. Export as an
+8-bit YCbCr baseline JPEG with a single scan, no restart markers, up to 4 MiB,
+4 million pixels and 4096 px per edge. Both inputs use sRGB. Supported ICC
+profiles are single-segment sRGB matrix profiles with matching transfer curves.
+Without ICC, the report identifies EXIF sRGB or explicitly assumes sRGB when
+untagged. Unsupported profiles, ambiguous orientation and corrupt files fail
+comparison. Convert wide-gamut or progressive JPEGs to baseline sRGB first.
 
 ### Review a batch before writing
 

@@ -9,6 +9,8 @@ import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-regio
 import { PREVIEW_SIZES } from "./preview-sizes.js";
 import { checkedDevelopWrite } from "./tool-contracts.js";
 import { contactSheet } from "./contact-sheet.js";
+import { readReference } from "./reference-jpeg.js";
+import { measureReference, proposeEdit } from "./reference-match.js";
 import { suggestCorrections, type CorrectionRequest } from "./corrections.js";
 
 export interface ToolHandlerDeps {
@@ -192,15 +194,33 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
       if (name === "compare_edits") {
-        const { regions, ...request } = args as { regions?: PhotoStatsArgs["regions"]; variants: { label: string }[] };
-        const { error, result } = await deps.dispatcher.call(name, request, undefined, options);
+        const { regions, reference_path, ...request } = args as {
+          regions?: PhotoStatsArgs["regions"]; reference_path?: string; variants?: { label: string }[];
+        };
+        const reference = reference_path ? measureReference(await readReference(reference_path), regions) : undefined;
+        if (options?.signal?.aborted) throw new Error("Request cancelled");
+        const params = reference ? { ...request, reference: true } : request;
+        const { error, result } = await deps.dispatcher.call(name, params, undefined, options);
         if (error) throw new Error(error);
-        const { previews, ...report } = result as { previews: unknown[]; complete: boolean };
+        const { previews, ...report } = result as {
+          previews: unknown[]; complete: boolean; baseline_settings?: Record<string, number>;
+        };
         if (!previews.length) return { content: successContent(report) };
-        const labels = ["Baseline", ...request.variants.map(v => v.label)];
-        const { remaining_ids: remaining_labels, ...sheet } = contactSheet({ previews, complete: report.complete }, labels, { regions });
+        const labels = ["Baseline", ...(request.variants ?? []).map(v => v.label)];
+        const { remaining_ids: remaining_labels, ...sheet } = contactSheet(
+          { previews, complete: report.complete }, labels, { regions, reference },
+        );
         const complete = report.complete && sheet.tiles.every(tile => !tile.error);
-        return { content: successContent({ ...report, ...sheet, regions, remaining_labels, complete }) };
+        const baseline = sheet.tiles[0];
+        const proposal = complete && "minus_reference" in baseline && baseline.minus_reference
+          ? proposeEdit(baseline.minus_reference.frame, report.baseline_settings ?? {}) : null;
+        return { content: successContent({
+          ...report, ...sheet, regions, remaining_labels, complete,
+          ...(reference && {
+            reference, proposal,
+            guidance: "Whole-frame heuristic only. Compare the proposal as a variant. Check clipping and regions. Apply only an approved rendered tile separately with expected_revision.",
+          }),
+        }) };
       }
       const region = name === "get_photo_preview" ? (args as PreviewArgs).region : undefined;
       // Older plug-ins must see neither items nor photo_id on a checked

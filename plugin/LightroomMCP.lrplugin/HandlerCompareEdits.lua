@@ -19,6 +19,7 @@ local PhotoSummary = require 'PhotoSummary'
 local Handler = {}
 
 local function plan(args)
+    if args.reference == true and args.variants == nil then return { { label = "Baseline" } } end
     if type(args.variants) ~= "table" or #args.variants < 1 or #args.variants > 4 then
         error("Supply 1 to 4 variants", 0)
     end
@@ -200,6 +201,10 @@ function Handler.compare(args, context)
         local baseline = checkSource(job)
         job.baselineHash = BatchReceipt.fingerprint(baseline)
         result.baseline_settings = {}
+        if args.reference == true then
+            result.baseline_settings.Exposure2012 = baseline.Exposure2012
+            result.baseline_settings.Saturation = baseline.Saturation
+        end
         for _, tile in ipairs(tiles) do
             for key in pairs(tile.settings or {}) do result.baseline_settings[key] = baseline[key] end
         end

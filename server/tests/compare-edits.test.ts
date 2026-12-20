@@ -1,4 +1,7 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import jpeg from "jpeg-js";
 import { createCallToolHandler } from "../src/tool-handler.js";
 import type { Dispatcher } from "../src/dispatcher.js";
@@ -64,6 +67,83 @@ describe("compare_edits", () => {
       } }))("compare_edits", args);
       expect(JSON.parse(result.content[0].text)).toMatchObject({ complete: false, cleanup, view_restored: false });
       expect(result.content).toHaveLength(previews.length ? 2 : 1);
+    }
+  });
+});
+
+describe("external style reference", () => {
+  let dir: string, file: string;
+  const bytes = Buffer.from(preview("Chart", 180).image.data, "base64");
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "reference-"));
+    file = path.join(dir, "chart.jpg");
+    await writeFile(file, bytes);
+  });
+  afterEach(async () => rm(dir, { recursive: true, force: true }));
+
+  it("measures a proposal and compares selected variants without forwarding the path or applying", async () => {
+    const baseline = {
+      complete: true, revision: "source", view_restored: true, baseline_settings: {
+        Exposure2012: -0.75, Saturation: 3, Temperature: 4600, CropLeft: 0.1, MaskGroupBasedCorrections: [],
+      },
+    };
+    const proposal = { label: "Proposed match", settings: { Exposure2012: -0.25 } };
+    const original = preview("Baseline", 40);
+    const dispatch = jest.fn<Dispatcher["call"]>()
+      .mockResolvedValueOnce({ id: "1", result: { ...baseline, previews: [original] } })
+      .mockResolvedValueOnce({ id: "2", result: { ...baseline, previews: [
+        original, { ...preview(proposal.label, 180), settings: proposal.settings },
+        { ...preview(variant.label, 255), settings: variant.settings },
+      ] } });
+    const compare = call(dispatch);
+    const params = { photo_id: 8, reference_path: file, regions: [region] };
+    const first = await compare("compare_edits", params);
+    expect(first.content[0].text).not.toContain(file);
+    expect(JSON.parse(first.content[0].text)).toMatchObject({
+      reference: { width: 32, height: 16, profile: expect.stringContaining("Assumed sRGB") },
+      complete: true, proposal, tiles: [{ label: "Baseline" }],
+    });
+    const variants = [proposal, variant];
+    const second = await compare("compare_edits", { ...params, variants });
+    expect(JSON.parse(second.content[0].text)).toMatchObject({
+      complete: true, revision: "source", tiles: [
+        { minus_reference: { frame: { lightness: expect.any(Number) } } },
+        { settings: proposal.settings, minus_reference: {
+          frame: { lightness: 0 }, regions: [{ name: "Left", lightness: 0 }], highlight_fraction: 0,
+        } },
+        { minus_reference: { highlight_fraction: 1 } },
+      ],
+    });
+    expect(dispatch.mock.calls.map(([name, request]) => [name, request])).toEqual([
+      ["compare_edits", { photo_id: 8, reference: true }],
+      ["compare_edits", { photo_id: 8, reference: true, variants }],
+    ]);
+    expect(await readFile(file)).toEqual(bytes);
+  });
+
+  it("never dispatches missing, implicit, corrupt, oversized or nonlocal references or an apply flag", async () => {
+    const dispatch = jest.fn<Dispatcher["call"]>();
+    for (const reference_path of [undefined, "", "chart.jpg", "https://example.com/chart.jpg", dir, file + ".jpg"]) {
+      expect((await call(dispatch)("compare_edits", { photo_id: 8, reference_path })).isError).toBe(true);
+    }
+    expect((await call(dispatch)("compare_edits", { ...args, reference_path: file, apply: true })).isError).toBe(true);
+    for (const data of [Buffer.from("broken"), Buffer.alloc(4 * 1024 * 1024 + 1)]) {
+      await writeFile(file, data);
+      expect((await call(dispatch)("compare_edits", { ...args, reference_path: file })).isError).toBe(true);
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("retains cleanup evidence and withholds a proposal on failed renders or restoration", async () => {
+    const cleanup = [{ removed: true }, { removed: false }];
+    const valid = preview("Bright", 180);
+    const broken = { ...valid, image: { ...valid.image, data: "broken" } };
+    for (const complete of [true, false]) {
+      const result = await call(async () => ({ id: "1", result: {
+        complete, baseline_settings: { Exposure2012: 0 }, cleanup,
+        previews: [preview("Baseline", 40), complete ? broken : valid],
+      } }))("compare_edits", { ...args, reference_path: file });
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ complete: false, cleanup, proposal: null });
     }
   });
 });
