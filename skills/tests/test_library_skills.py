@@ -19,13 +19,20 @@ DELIVERY = {
                                "exiftool_unavailable", "not_checked", "Hold delivery",
                                "without coordinates", "Exit 1", "invalid input"),
 }
+EDITING = {
+    "wedding-workflow": ("lighting", "representative", "scope: \"selection\"", "get_operation_status"),
+    "real-estate-editing": ("upright.full_frame_guides", "no lens corrections", "create_develop_snapshot",
+                            "set_upright_guides", "guidedCorrection"),
+    "reference-style-matching": ("reference_path", "minus_reference", "variants", "expected_revision",
+                                 "pre_edit_snapshot: true"),
+}
 
 
 class LibrarySkillTests(unittest.TestCase):
     def test_checkout_and_desktop_workflows_agree(self):
         manifest = json.loads((SKILLS.parent / "mcpb/manifest.json").read_text(encoding="utf-8"))
         prompts = {item["name"]: item for item in manifest["prompts"]}
-        workflows = {**LIBRARY, **DELIVERY}
+        workflows = {**LIBRARY, **DELIVERY, **EDITING}
         self.assertEqual(set(prompts), {"raw-photo-lightroom-preset", *workflows})
         for name, steps in workflows.items():
             with self.subTest(name=name):
@@ -37,6 +44,10 @@ class LibrarySkillTests(unittest.TestCase):
                     self.assertIn(f"]({REFERENCE})", body)
                     self.assertTrue((folder / REFERENCE).is_file())
                     steps += ('scope: "selection"', "explicit approval", "recovery")
+                elif name in EDITING:
+                    steps += ("get_catalog_info", "create_virtual_copies", "remove_photos_from_catalog",
+                              "compare_edits", "preview_batch", "approve_batch", "apply_develop_snapshot",
+                              "cached", 'render: "export"', "AI masks")
                 else:
                     steps += ("Never upload, share or overwrite files", "GPS", "unmatched_renditions")
                 self.assertEqual(body.strip().replace(REFERENCE, RESOURCE), prompts[name]["text"])

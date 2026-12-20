@@ -30,6 +30,24 @@ async function connect(): Promise<Client> {
 }
 
 describe('served prompts vs mcpb manifest', () => {
+  it.each([
+    ['wedding-workflow', 'compare_edits'],
+    ['real-estate-editing', 'set_upright_guides'],
+    ['reference-style-matching', 'compare_edits'],
+  ])('serves a valid %s example without a plug-in', async (name, tool) => {
+    const client = await connect();
+    try {
+      const { messages } = await client.getPrompt({ name });
+      const content = messages[0].content;
+      if (content.type !== 'text') throw new Error('Expected editing instructions');
+      const json = /```json\n([\s\S]+?)\n```/.exec(content.text)?.[1];
+      if (!json) throw new Error('Missing workflow example');
+      expect(validateToolArgs(tool, JSON.parse(json) as Record<string, unknown>)).toBeNull();
+    } finally {
+      await client.close();
+    }
+  });
+
   it('serves a valid favorites example with an unmatched name even without delivery tools', async () => {
     const client = await connect();
     try {

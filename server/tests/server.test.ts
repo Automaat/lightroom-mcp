@@ -805,6 +805,7 @@ describe('createMcpServer', () => {
     expect(prompts.map(prompt => prompt.name)).toEqual([
       'raw-photo-lightroom-preset', 'photo-culling', 'catalog-cleanup', 'photo-keywording',
       'client-proofing', 'export-quality-control',
+      'wedding-workflow', 'real-estate-editing', 'reference-style-matching',
     ]);
     expect(prompts[0].name).toBe('raw-photo-lightroom-preset');
     const result = await pair.client.getPrompt({ name: prompts[0].name });

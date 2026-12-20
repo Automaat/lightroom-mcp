@@ -21,6 +21,7 @@ const prompts = [{
 for (const name of [
   'photo-culling', 'catalog-cleanup', 'photo-keywording',
   'client-proofing', 'export-quality-control',
+  'wedding-workflow', 'real-estate-editing', 'reference-style-matching',
 ]) {
   const skill = await read(`${name}/SKILL.md`);
   const match = /^---\nname: (.+)\ndescription: (.+)\n---\n\n# (.+)\n/.exec(skill);

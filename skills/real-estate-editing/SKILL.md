@@ -1,0 +1,20 @@
+---
+name: real-estate-editing
+description: Review property photos room by room, correct perspective from verified full-frame guides and check the final framing.
+---
+
+# Real estate editing
+
+1. Confirm the listing, selected IDs and permission to show interiors and metadata. Page `get_selected_photos` with `include_revision: true` and `include_path: false`. Require `scope: "selection"` and stable catalog ID and UUIDs. Group by room, angle and light. Keep brackets together. Compare window detail, neutral walls and shadow color on a representative of each group. Preserve room proportions and permanent features.
+2. Check tools and `get_catalog_info`. Inspect `get_photo_metadata` with `sections: ["developSettings", "masks"]`. Compare a current view to the saved crop, lens and Transform settings. A cached `get_photo_preview` can show an earlier crop even at the same aspect ratio. With permission, `render: "export"` adds History and gives a current view, but refuses AI masks. If uncertain, inspect in Develop and pause.
+3. With the analysis toolset and permission for local processing, call `suggest_corrections` with `catalog_id`, `uuid` and `allow_processing: true`. Verify `upright.full_frame_guides` against two separated, truly vertical door jambs or building corners. Reject furniture, reflections and receding floor lines. If unavailable, empty or stale, ask for manual guides on a verified clean frame or stop at a proposal. Never substitute overlay edges.
+4. For manual guides use the displayed, uncropped frame with Upright off, neutral Transform and no lens corrections. Coordinates run from 0 to 1 from top left, x right and y down. Lens-corrected coordinates can sit too far out. Never estimate an inverse, rotate mapped points again or reset the original to measure. A turned crop or active correction needs a clean view. This example shows two long edges converging at the top.
+
+```json
+{"photo_id":42,"guides":[{"start":{"x":0.22,"y":0.12},"end":{"x":0.17,"y":0.88}},{"start":{"x":0.78,"y":0.12},"end":{"x":0.83,"y":0.88}}]}
+```
+
+5. Show the proposed lines and explain that `set_upright_guides` opens Develop, replaces guides and zeros Vertical, Horizontal and Rotate. Without write access, develop tools or snapshot support, stop at a proposal. Obtain explicit approval for one representative and its checkpoint. Recheck catalog, UUID, orientation and settings. Create a uniquely named `create_develop_snapshot` and confirm its ID with `list_develop_snapshots` before writing. Stop on drift or missing confirmation. Submit only this photo's verified guides.
+6. Check the result and read back `upright.guidedCorrection` in Develop metadata. Saved points use the unrotated frame. Verify a fresh render or inspect in Develop for parallel verticals, stretched corners, clipped fixtures, blank wedges and lost floor area. Review any crop separately after perspective. If verification fails or the tool refuses the correction, stop and inspect the saved state. Never force raw Transform keys.
+7. For more photos show each ID, individual guides, slider resets and checkpoints. Require separate explicit approval before batch edits. Repeat the identity, snapshot and visual checks one photo at a time. Never reuse coordinates across viewpoints. Stop on failure and reconcile History before any retry. With separate consent, `apply_develop_snapshot` restores a confirmed photo and snapshot ID, replacing all Develop edits including later changes.
+8. For tonal variants, use `compare_edits` only with consent for temporary exports with History, Lightroom Classic 14.3+, available `create_virtual_copies` and `remove_photos_from_catalog` capabilities, write access, online originals and no AI masks. On older versions or failed cleanup, stop at a proposal for manual review. For approved looks use `preview_batch` for numeric settings only. Show per-photo values and warnings, require explicit approval, then send the unchanged `proposal` and `proposal_id` once to `approve_batch` with `decision: "approve"`. Keep snapshot IDs and verify each room again.
