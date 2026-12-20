@@ -126,6 +126,10 @@ describe("comparison resource", () => {
 
   it("fails closed on inconsistent identity, saved settings, provenance, dimensions or cleanup", async () => {
     const valid = exported();
+    const apps = { includeComparison: true };
+    const handler = call(async () => ({ id: "1", result: valid }));
+    expect(await handler(name, args)).not.toHaveProperty("comparison");
+    expect((await handler(name, args, apps)).comparison).toMatchObject({ verified: true });
     const smaller = jpeg.encode({ data: Buffer.alloc(16 * 16 * 4), width: 16, height: 16 }).data;
     for (const patch of [
       { photo_id: 7 }, { revision: "b".repeat(64) }, { requested_id: "wrong" }, { label: "wrong" },
@@ -135,16 +139,16 @@ describe("comparison resource", () => {
       { image: { ...bright.image, data: "broken" } },
     ]) {
       const result = { ...valid, previews: [valid.previews[0], { ...valid.previews[1], ...patch }] };
-      const reply = await call(async () => ({ id: "1", result }))(name, args);
+      const reply = await call(async () => ({ id: "1", result }))(name, args, apps);
       expect(reply.comparison).toMatchObject({ verified: false });
       expect(JSON.stringify(reply.comparison)).not.toContain(bright.image.data);
     }
     for (const patch of [{ requested_photo_id: 7 }, { photo_id: 7 }, { revision: "" }, { uuid: "" }]) {
-      const reply = await call(async () => ({ id: "1", result: { ...valid, ...patch } }))(name, args);
+      const reply = await call(async () => ({ id: "1", result: { ...valid, ...patch } }))(name, args, apps);
       expect(reply.comparison).toBeUndefined();
     }
     valid.cleanup[1].removed = false;
-    const reply = await call(async () => ({ id: "1", result: valid }))(name, args);
+    const reply = await handler(name, args, apps);
     expect(reply.comparison).toMatchObject({ verified: false });
     expect(reply.content[0].text).toContain('"removed":false');
   });

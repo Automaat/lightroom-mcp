@@ -36,7 +36,7 @@ test("offline comparison approves only a reviewed, aligned export against its so
       const row = { photo_id: source.photo_id, uuid: source.uuid };
       return { id: "2", result: {
         catalog_id: source.catalog_id, dry_run: false, applied: conflict ? 0 : 1, success: !conflict,
-        results: [conflict ? { ...row, state: "conflict" } : {
+        results: [conflict ? { ...(conflict === "busy" ? { photo_id: row.photo_id } : row), state: "conflict" } : {
           ...row, applied: true, state: "verified", snapshot_id: "snap1", settings: { Exposure2012: { requested: -1 } },
         }],
       } };
@@ -97,6 +97,9 @@ test("offline comparison approves only a reviewed, aligned export against its so
     assert.ok(await button.isDisabled());
     assert.deepEqual(await calls(), []);
   }
+  await show({ isError: true, content: [{ type: "text", text: "Cannot compare photos with AI masks" }] });
+  await app.getByText("Cannot compare photos with AI masks").waitFor();
+  assert.ok(await button.isHidden());
   await show(partial);
   await app.getByText(/Incomplete comparison/).waitFor();
   assert.ok(await app.locator("option").last().isDisabled());
@@ -125,7 +128,7 @@ test("offline comparison approves only a reviewed, aligned export against its so
   assert.deepEqual(await calls(), []);
   await post({ method: "ui/notifications/tool-cancelled", params: {} });
   await slider.waitFor({ state: "hidden" });
-  for (conflict of [true, false]) {
+  for (conflict of ["busy", "stale", false]) {
     await show(result);
     await app.getByText(/Creates a snapshot/).waitFor();
     await app.getByRole("combobox").selectOption("2");
@@ -143,6 +146,6 @@ test("offline comparison approves only a reviewed, aligned export against its so
     await app.getByText(conflict ? /Source changed/ : /Applied and verified.*snap1/).waitFor();
     assert.deepEqual(writes.at(-1), params.arguments);
   }
-  assert.equal((await calls()).length, 2);
+  assert.equal((await calls()).length, 3);
   assert.deepEqual(errors, []);
 });

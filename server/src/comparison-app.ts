@@ -163,6 +163,10 @@ async function decode(frame, tile, report, index) {
   return { ...frame, src:image.src };
 }
 async function show(result, token) {
+  if (result?.isError) {
+    statusLine.textContent = result.content?.find(block => block.type === "text")?.text || "Comparison failed.";
+    return;
+  }
   const report = data(result);
   const c = result._meta?.comparison;
   if (!c) {
@@ -225,9 +229,13 @@ function finish(msg) {
   try {
     const result = data(msg.result), row = result.results[0];
     if (result.catalog_id !== report.catalog_id || result.results.length !== 1 ||
-        row.photo_id !== report.photo_id || row.uuid !== report.uuid || result.dry_run !== false) throw Error();
-    if (row.state === "conflict" && !row.applied && !result.applied) {
+        row.photo_id !== report.photo_id || result.dry_run !== false) throw Error();
+    // Busy photos are skipped before the plug-in reads their UUID.
+    if (row.state === "conflict" && !row.applied && result.applied === 0 &&
+        (row.uuid === undefined || row.uuid === report.uuid)) {
       statusLine.textContent = "Source changed or busy. No edit applied. Compare again.";
+    } else if (row.uuid !== report.uuid) {
+      throw Error();
     } else if (result.success && row.state === "unchanged") {
       statusLine.textContent = "Already matches this variant. No edit needed.";
     } else if (result.success && row.state === "verified" && row.applied && result.applied === 1 &&

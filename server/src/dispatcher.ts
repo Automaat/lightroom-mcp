@@ -10,6 +10,7 @@ export interface ToolProgress {
 export interface CallOptions {
   signal?: AbortSignal;
   onProgress?: (progress: ToolProgress) => void;
+  includeComparison?: boolean;
 }
 
 export interface PluginResponse {

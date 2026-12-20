@@ -214,7 +214,9 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         const baseline = sheet.tiles[0];
         const proposal = complete && "minus_reference" in baseline && baseline.minus_reference
           ? proposeEdit(baseline.minus_reference.frame, report.baseline_settings ?? {}) : null;
-        return { comparison: comparisonFrames(request, comparison, sheet.tiles), content: successContent({
+        // Older broker followers forward unknown result fields to clients.
+        const frames = options?.includeComparison ? comparisonFrames(request, comparison, sheet.tiles) : undefined;
+        return { ...(frames && { comparison: frames }), content: successContent({
           ...report, ...sheet, regions, remaining_labels, complete,
           ...(reference && {
             reference, proposal,
