@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import jpeg from "jpeg-js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { createMcpServer } from "../src/create-server.js";
 import { createCallToolHandler } from "../src/tool-handler.js";
 import type { Dispatcher } from "../src/dispatcher.js";
 
@@ -68,6 +70,83 @@ describe("compare_edits", () => {
       expect(JSON.parse(result.content[0].text)).toMatchObject({ complete: false, cleanup, view_restored: false });
       expect(result.content).toHaveLength(previews.length ? 2 : 1);
     }
+  });
+});
+
+describe("comparison resource", () => {
+  const uri = "ui://lightroom/comparison-v1.html";
+  const name = "compare_edits";
+  const revision = "a".repeat(64);
+  const original = preview("Baseline", 40), bright = preview("Bright", 180);
+  function exported() {
+    const cleanup = ["11", "12"].map(copy_id => ({ copy_id, uuid: "copy-" + copy_id, removed: true }));
+    return {
+      requested_photo_id: 8, photo_id: 8, uuid: "source", catalog_id: "catalog", revision, cleanup,
+      complete: true, view_restored: true, baseline_settings: { Exposure2012: 0 },
+      previews: [original, { ...bright, settings: variant.settings }].map((p, i) => ({
+        ...p, photo_id: 8, revision, copy_id: cleanup[i].copy_id, copy_uuid: cleanup[i].uuid,
+      })),
+    };
+  }
+  it.each([[false, false], [true, false], [true, true]])("negotiates exports (apps=%p, readOnly=%p)", async (apps, readOnly) => {
+    const dispatch = jest.fn<Dispatcher["call"]>().mockResolvedValue({ id: "1", result: exported() });
+    const server = createMcpServer({ isReady: () => true, dispatcher: { call: dispatch } },
+      { toolsets: ["develop"], readOnly, allowedCatalogs: null });
+    const client = new Client({ name: "test", version: "1" }, {
+      capabilities: apps ? { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } : {},
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([client.connect(a), server.connect(b)]);
+      const tool = (await client.listTools()).tools.find(t => t.name === name);
+      expect(!!tool).toBe(!readOnly);
+      const visible = apps && !readOnly;
+      expect(tool?._meta).toEqual(visible ? { ui: { resourceUri: uri } } : undefined);
+      expect((await client.listResources()).resources.some(r => r.uri === uri)).toBe(visible);
+      if (!visible) await expect(client.readResource({ uri })).rejects.toThrow();
+      const result = await client.callTool({ name, arguments: args });
+      expect(result).not.toHaveProperty("comparison");
+      if (readOnly) {
+        expect(result.isError).toBe(true);
+        expect((await client.callTool({ name: "set_develop_settings", arguments: {
+          photo_id: 8, settings: variant.settings, expected_revision: revision,
+        } })).isError).toBe(true);
+        expect(dispatch).not.toHaveBeenCalled();
+        return;
+      }
+      expect(result.content).toMatchObject([{ type: "text" }, { type: "image", mimeType: "image/jpeg" }]);
+      expect(result.structuredContent).toMatchObject({ complete: true, revision });
+      expect(JSON.stringify(result.structuredContent)).not.toContain(bright.image.data);
+      if (apps) expect(result._meta).toMatchObject({ canApprove: true, comparison: {
+        verified: true, frames: [{ data: original.image.data }, { data: bright.image.data, settings: variant.settings }],
+      } });
+      else expect(result._meta).toBeUndefined();
+    } finally { await Promise.all([server.close(), client.close()]); }
+  });
+
+  it("fails closed on inconsistent identity, saved settings, provenance, dimensions or cleanup", async () => {
+    const valid = exported();
+    const smaller = jpeg.encode({ data: Buffer.alloc(16 * 16 * 4), width: 16, height: 16 }).data;
+    for (const patch of [
+      { photo_id: 7 }, { revision: "b".repeat(64) }, { requested_id: "wrong" }, { label: "wrong" },
+      { copy_id: "11" }, { copy_uuid: "other" }, { rendered_by: "cache" }, { freshness: "unknown" },
+      { settings: { Exposure2012: 4 } }, { settings: { ...variant.settings, Saturation: 42 } },
+      { image: { ...bright.image, data: smaller.toString("base64") } },
+      { image: { ...bright.image, data: "broken" } },
+    ]) {
+      const result = { ...valid, previews: [valid.previews[0], { ...valid.previews[1], ...patch }] };
+      const reply = await call(async () => ({ id: "1", result }))(name, args);
+      expect(reply.comparison).toMatchObject({ verified: false });
+      expect(JSON.stringify(reply.comparison)).not.toContain(bright.image.data);
+    }
+    for (const patch of [{ requested_photo_id: 7 }, { photo_id: 7 }, { revision: "" }, { uuid: "" }]) {
+      const reply = await call(async () => ({ id: "1", result: { ...valid, ...patch } }))(name, args);
+      expect(reply.comparison).toBeUndefined();
+    }
+    valid.cleanup[1].removed = false;
+    const reply = await call(async () => ({ id: "1", result: valid }))(name, args);
+    expect(reply.comparison).toMatchObject({ verified: false });
+    expect(reply.content[0].text).toContain('"removed":false');
   });
 });
 

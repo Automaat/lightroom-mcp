@@ -1,6 +1,7 @@
 import type { Server, Tool } from "@modelcontextprotocol/server";
 import { cullingBoard } from "./culling-board.js";
 import { batchApp } from "./batch-app.js";
+import { comparisonApp } from "./comparison-app.js";
 import { LIBRARY_WRITES } from "./skill-content.js";
 
 const checklist = {
@@ -13,6 +14,7 @@ const ui = { csp: { connectDomains: [], resourceDomains: [] } };
 const apps = [
   { tool: "get_culling_board", uri: "ui://lightroom/culling-board-v1.html", name: "Lightroom culling board", text: cullingBoard },
   { tool: "preview_batch", uri: "ui://lightroom/batch-review-v1.html", name: "Lightroom batch review", text: batchApp },
+  { tool: "compare_edits", uri: "ui://lightroom/comparison-v1.html", name: "Compare Develop edits", text: comparisonApp },
 ];
 
 export function registerApps(server: Server, tools: Tool[]) {

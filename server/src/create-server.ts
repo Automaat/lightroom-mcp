@@ -137,13 +137,16 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     const invoke = name === "search_immich" ? immich
       : ["search_visual_index", "update_visual_index", "suggest_photo_metadata", "apply_photo_suggestions"].includes(name) ? visual
       : name === "find_duplicate_groups" && "local_focus" in params ? focus : callTool;
-    const { outcomeUnknown, ...result } = await invoke(name, params, {
+    const { outcomeUnknown, comparison, ...result } = await invoke(name, params, {
       signal: ctx.mcpReq.signal,
       onProgress: progressToken === undefined ? undefined : (progress) => {
         if (operationId && progress.progress <= 0) return;
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
+    if (name === "compare_edits" && !result.isError && supportsApps() && comparison) {
+      result._meta = { comparison, canApprove: allowedTools.has("set_develop_settings") };
+    }
     if (name === "preview_batch" && !result.isError) {
       try {
         const preview = batches.preview(result.content[0].text, params, allowedTools.has("approve_batch"));

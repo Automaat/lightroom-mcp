@@ -133,6 +133,8 @@ local function render(job, copy, record, tile)
     if after ~= revision then error("Temporary edit changed during export", 0) end
     return {
         requested_id = tile.label, label = tile.label, settings = tile.settings and settings or nil,
+        photo_id = job.result.photo_id, revision = job.result.revision,
+        copy_id = record.copy_id, copy_uuid = record.uuid,
         rendered_by = "export", freshness = "at_render",
         image = { mime_type = "image/jpeg", data = LrStringUtils.encodeBase64(jpeg) },
     }
@@ -181,6 +183,7 @@ function Handler.compare(args, context)
     return DevelopSession.run("compare_edits", catalog, false, function()
         local result = {
             catalog_id = PhotoSummary.catalogId(catalog), photo_id = source.localIdentifier,
+            requested_photo_id = args.photo_id,
             history = "Each export and edit is recorded on its temporary virtual copy."
                 .. " Lightroom Undo is shared. Check for restored comparison copies after Undo.",
             cleanup = {}, previews = {}, complete = false,

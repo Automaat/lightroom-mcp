@@ -9,6 +9,7 @@ import { cropPreview, regionRenderArgs, type PreviewArgs } from "./preview-regio
 import { PREVIEW_SIZES } from "./preview-sizes.js";
 import { checkedDevelopWrite } from "./tool-contracts.js";
 import { contactSheet } from "./contact-sheet.js";
+import { comparisonFrames, type ComparisonRequest, type ComparisonResult } from "./comparison.js";
 import { readReference } from "./reference-jpeg.js";
 import { measureReference, proposeEdit } from "./reference-match.js";
 import { suggestCorrections, type CorrectionRequest } from "./corrections.js";
@@ -194,17 +195,16 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
       }
       if (name === "compare_edits") {
-        const { regions, reference_path, ...request } = args as {
-          regions?: PhotoStatsArgs["regions"]; reference_path?: string; variants?: { label: string }[];
+        const { regions, reference_path, ...request } = args as ComparisonRequest & {
+          regions?: PhotoStatsArgs["regions"]; reference_path?: string;
         };
         const reference = reference_path ? measureReference(await readReference(reference_path), regions) : undefined;
         if (options?.signal?.aborted) throw new Error("Request cancelled");
         const params = reference ? { ...request, reference: true } : request;
         const { error, result } = await deps.dispatcher.call(name, params, undefined, options);
         if (error) throw new Error(error);
-        const { previews, ...report } = result as {
-          previews: unknown[]; complete: boolean; baseline_settings?: Record<string, number>;
-        };
+        const comparison = result as ComparisonResult;
+        const { previews, requested_photo_id: _requested, ...report } = comparison;
         if (!previews.length) return { content: successContent(report) };
         const labels = ["Baseline", ...(request.variants ?? []).map(v => v.label)];
         const { remaining_ids: remaining_labels, ...sheet } = contactSheet(
@@ -214,7 +214,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         const baseline = sheet.tiles[0];
         const proposal = complete && "minus_reference" in baseline && baseline.minus_reference
           ? proposeEdit(baseline.minus_reference.frame, report.baseline_settings ?? {}) : null;
-        return { content: successContent({
+        return { comparison: comparisonFrames(request, comparison, sheet.tiles), content: successContent({
           ...report, ...sheet, regions, remaining_labels, complete,
           ...(reference && {
             reference, proposal,
