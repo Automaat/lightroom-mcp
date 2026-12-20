@@ -2324,20 +2324,25 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object", additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Online source ID or unique path. No AI masks. LrC 14.3+."),
+        reference_path: {
+          type: "string", minLength: 1, maxLength: 4096,
+          description: "Absolute local sRGB JPEG. Omit variants for a proposal, then compare before applying.",
+        },
         variants: {
           type: "array", minItems: 1, maxItems: 4,
           items: {
             type: "object", additionalProperties: false,
             properties: {
               label: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
-              settings: { type: "object", minProperties: 1, description: "Independent set_develop_settings patch. Baseline first. Check virtual copy cleanup." },
+              settings: { type: "object", minProperties: 1, description: "Independent patch. Check copy cleanup." },
             },
             required: ["label", "settings"],
           },
         },
-        regions: namedRegions,
+        regions: { ...namedRegions, description: "Normalized from top left in each displayed image." },
       },
-      required: ["photo_id", "variants"],
+      required: ["photo_id"],
+      anyOf: [{ required: ["variants"] }, { required: ["reference_path"] }],
     },
   },
   {

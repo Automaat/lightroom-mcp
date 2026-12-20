@@ -93,6 +93,21 @@ describe("compare_edits", function()
     before_each(function() originalExport = package.loaded.HandlerExport end)
     after_each(function() package.loaded.HandlerExport = originalExport end)
 
+    it("renders a reference baseline only on request and returns current slider values", function()
+        local f = fixture()
+        f.args.variants = nil
+        assert.has_error(f.run)
+        assert.are.equal(0, f.created)
+        f.args.reference = true
+        f.source:getDevelopSettings().Saturation = -4
+        local result = f.run()
+        assert.is_true(result.complete, result.error)
+        assert.are.same({ Exposure2012 = 0, Saturation = -4 }, result.baseline_settings)
+        assert.are.same({ f.source:getDevelopSettings() }, f.renders)
+        assert.are.same({ 11 }, f.removed)
+        assert.is_nil(f.source:getRawMetadata("__appliedSettings"))
+    end)
+
     it("renders independent copies including baseline, then restores sources and multi-selection", function()
         local f = fixture()
         f.restricted = true

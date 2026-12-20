@@ -202,7 +202,7 @@ export function validateToolArgs(name: string, args: unknown): string | null {
       return `Invalid arguments for ${name}: adjustments cannot be used with mask_id`;
     }
     if (name === "compare_edits") {
-      const labels = (params.variants as { label: string }[]).map(v => v.label.trim().toLowerCase());
+      const labels = ((params.variants ?? []) as { label: string }[]).map(v => v.label.trim().toLowerCase());
       if (new Set(["baseline", ...labels]).size !== labels.length + 1) {
         return "Invalid arguments for compare_edits: labels must be unique and cannot be Baseline";
       }
