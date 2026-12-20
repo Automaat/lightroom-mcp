@@ -269,17 +269,21 @@ enabled for any version or format. HDR merge is a separate operation.
    and **overwrites the marked virtual copy** with a full settings copy. It
    checks the fixture digest, format, copy relationship, runtime, control
    values, immediate and post-switch SDK reads and fresh 512 px JPEG exports.
-   The copy must change by more than 0.01 in peak normalized luma and match
-   the hand-edited source within 0.01. Missing fields, additional changes
-   among sampled controls or indistinguishable renders are inconclusive.
+   The full exported settings must match except for the chosen control
+   before copying and match exactly at both read-backs. The copy must change
+   by more than 0.01 in peak normalized JPEG luma and match the hand-edited
+   source within 0.01. Missing control values, additional changes or
+   indistinguishable renders are inconclusive.
    Keep those fields disabled. Close the owned instance normally, verify exit,
    restore and compare the bundle backup, then discard the clone.
 5. A passing replay establishes only whole-settings behavior on that build
    and fixture. Before adding an individual key, repeat with an isolated
    single-key SDK write, verify untouched settings and rollback, and test
    unsupported versions and formats. Validate HDR output with an HDR-aware
-   renderer and suitable display. JPEG differences measure the SDR rendition
-   only. `mise run live:test` exercises the probe offline.
+   renderer and suitable display. The probe compares decoded JPEG pixels.
+   It does not force HDR output off or inspect gain maps. Verify the export
+   mode and inspect the file for a gain map before attributing a difference
+   to SDR tone mapping. `mise run live:test` exercises the probe offline.
 
 ## Comparing temporary edits
 

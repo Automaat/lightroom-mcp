@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { lightroomPid, requireThrowawayCatalog } from "./lib/catalog-guard.mjs";
-import { checkIsolation, checkPair, hdrKeys, probeKeys, replay } from "./lib/hdr.mjs";
+import { checkIsolation, checkPair, hdrKeys, replay } from "./lib/hdr.mjs";
 import { readCatalogMarker, requireFixtureId } from "./lib/live-catalog.mjs";
 import { loadManifest, sha256File } from "./lib/manifest.mjs";
 import { McpSession } from "./lib/mcp.mjs";
@@ -73,7 +73,7 @@ try {
     async settings(id) {
       await guard();
       const destination = path.join(root, `hdr-${randomUUID()}.json`);
-      const { data } = await call("export_develop_settings", { photo_ids: [id], keys: probeKeys, destination });
+      const { data } = await call("export_develop_settings", { photo_ids: [id], destination });
       assert.equal(data.exported, 1);
       const { photos } = JSON.parse(fs.readFileSync(destination, "utf8"));
       assert.equal(photos[0].id, id);

@@ -31,8 +31,9 @@ test("requires both sides of the virtual-copy link on the exact marked fixture",
 });
 
 function fixture() {
-  const before = { ProcessVersion: "15.4", HDREditMode: 1, SDRBrightness: 0, Exposure2012: 0 };
-  const source = { ...before, SDRBrightness: 40 };
+  const before = { ProcessVersion: "15.4", HDREditMode: 1, SDRBrightness: 0, Exposure2012: 0,
+    Contrast2012: 0, ToneCurvePV2012: [0, 0, 255, 255] };
+  const source = { ...structuredClone(before), SDRBrightness: 40 };
   const saved = { ...source };
   const steps = [];
   let copied = false;
@@ -52,13 +53,31 @@ function fixture() {
     },
     log() {},
   };
-  return { probe, steps, source, saved };
+  return { probe, steps, source, before, saved };
 }
 
 test("checks settings again after switching away, then compares fresh renders", async () => {
   const { probe, steps } = fixture();
+  const records = [];
+  probe.log = record => records.push(record);
   await replay(probe);
   assert.deepEqual(steps.slice(-5), ["copy", "read 2", "range 2", "range 1", "read 2"]);
+  assert.deepEqual(Object.keys(records.at(-1)), ["jpegMaxLumaChange", "jpegMaxLumaMismatch"]);
+});
+
+test("refuses other changes carried by whole-settings copy before rendering or writing", async () => {
+  for (const change of [{ Contrast2012: 50 }, { ToneCurvePV2012: [0, 15, 255, 255] }, { CropLeft: 0.1 }]) {
+    for (const side of ["source", "before"]) {
+      const run = fixture();
+      Object.assign(run[side], change);
+      run.probe.render = () => assert.fail("rendered a confounded comparison");
+      await assert.rejects(replay(run.probe), /another Develop setting differs/);
+      assert.ok(!run.steps.includes("copy"));
+    }
+  }
+  const { probe, saved } = fixture();
+  saved.Contrast2012 = 50;
+  await assert.rejects(replay(probe), /after switching/);
 });
 
 test("an absent SDK field, changed SDR edits or a different process version block copying", async () => {
