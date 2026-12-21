@@ -8,6 +8,28 @@ import { actionTimeoutsMs } from '../src/action-timeouts.js';
 import type { PluginResponse } from '../src/dispatcher.js';
 
 describe('develop setting schema', () => {
+  it('passes through conventional SDR edits and rejects mixed HDR edits atomically', async () => {
+    const calls: unknown[] = [];
+    const handler = makeHandler({ call: async (action, params) => {
+      calls.push({ action, params });
+      return { id: '1', result: { success: true } };
+    } });
+    const settings = { Exposure2012: 0.25, Highlights2012: -30, Shadows2012: 15 };
+    const params = { photo_id: 914, settings };
+    const result = await handler('set_develop_settings', params);
+    expect(result.isError).toBeFalsy();
+    for (const key of ['HDREditMode', 'HDRMaxValue', 'SDRBrightness', 'SDRContrast', 'SDRClarity',
+      'SDRHighlights', 'SDRShadows', 'SDRWhites', 'SDRBlend']) {
+      const mixed = { photo_id: 915, settings: { ...settings, [key]: 1 } };
+      for (const args of [mixed, { items: [params, mixed] }]) {
+        const rejected = await handler('set_develop_settings', args);
+        expect(rejected.isError).toBe(true);
+        expect(rejected.content[0].text).toContain(key);
+      }
+    }
+    expect(calls).toEqual([{ action: 'set_develop_settings', params }]);
+  });
+
   const invalidCurves = [
     [0, 0, 128, 120, 255], [0, 0, 128.5, 120, 255, 255],
     [0, 0, 128, 300, 255, 255], [0, 0, 128, -1, 255, 255],
@@ -448,6 +470,21 @@ describe('preview save_to', () => {
       path.join(folder, '1-855x570.jpg'), 'Photo not found: 2', path.join(folder, '3-855x570.jpg'),
     ]);
     expect(readFileSync(path.join(folder, '3-855x570.jpg'), 'utf8')).toBe('C');
+  });
+
+  it('saves one numbered contact sheet even when the whole batch timed out', async () => {
+    const handler = makeHandler({ call: async () => ({ id: '1', result: {
+      previews: [], complete: false, remaining_ids: [7, 7],
+    } }) });
+    const result = await handler('get_photo_previews', { photo_ids: [7, 7], contact_sheet: true, save_to: folder });
+    expect(result.content).toHaveLength(1);
+    const body = JSON.parse(result.content[0].text) as { path: string; bytes: number };
+    expect(body).toMatchObject({ complete: false, remaining_ids: [7, 7], tiles: [
+      { tile: 1, requested_id: 7 }, { tile: 2, requested_id: 7 },
+    ] });
+    expect(path.dirname(body.path)).toBe(folder);
+    expect(path.basename(body.path)).toMatch(/^contact-sheet-.*\.jpg$/);
+    expect(readFileSync(body.path)).toHaveLength(body.bytes);
   });
 
   it('reports a file it cannot write on that preview and still returns the files already written', async () => {

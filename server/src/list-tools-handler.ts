@@ -29,8 +29,7 @@ export const READ_ONLY_REFUSED_ARGUMENTS: Readonly<Record<string, readonly strin
   get_photo_previews: ["save_to"],
 };
 
-function withoutRefusedArguments(tool: Tool): Tool {
-  const refused = READ_ONLY_REFUSED_ARGUMENTS[tool.name];
+function withoutArguments(tool: Tool, refused?: readonly string[]): Tool {
   if (!refused) return tool;
   const properties = { ...tool.inputSchema.properties };
   for (const key of refused) delete properties[key];
@@ -42,5 +41,8 @@ export function listToolsHandler(toolsets: ReadonlySet<Toolset> = new Set(["core
     const contract = TOOL_CONTRACTS[index];
     return toolsets.has(contract.toolset) && (!readOnly || contract.annotations.readOnlyHint === true);
   });
-  return { tools: readOnly ? tools.map(withoutRefusedArguments) : tools };
+  return { tools: tools.map(tool => {
+    if (tool.name === "find_duplicate_groups" && !toolsets.has("analysis")) return withoutArguments(tool, ["local_focus"]);
+    return readOnly ? withoutArguments(tool, READ_ONLY_REFUSED_ARGUMENTS[tool.name]) : tool;
+  }) };
 }

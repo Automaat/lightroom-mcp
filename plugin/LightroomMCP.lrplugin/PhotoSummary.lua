@@ -1,7 +1,40 @@
+local LrDigest = import 'LrDigest'
+
 local PhotoSummary = {}
 
 local RAW_KEYS = { 'path', 'rating', 'pickStatus', 'colorNameForLabel' }
-local REVISION_KEYS = { 'path', 'rating', 'pickStatus', 'colorNameForLabel', 'uuid', 'lastEditTime', 'editCount' }
+
+function PhotoSummary.revisionKeys(keys)
+    local result = {}
+    for i, key in ipairs(keys) do result[i] = key end
+    for _, key in ipairs({ 'uuid', 'lastEditTime', 'editCount' }) do
+        result[#result + 1] = key
+    end
+    return result
+end
+
+function PhotoSummary.addRevision(row, raw)
+    row.uuid = raw.uuid
+    row.lastEditTime = raw.lastEditTime
+    row.editCount = raw.editCount
+end
+
+function PhotoSummary.catalogId(catalog)
+    local path = catalog:getPath()
+    if type(path) ~= "string" or path == "" then error("Cannot identify the open catalog", 0) end
+    local hex = LrDigest.SHA256.digest(path)
+    if type(hex) ~= 'string' or #hex ~= 64 then error('Cannot identify the open catalog', 0) end
+    return hex
+end
+
+function PhotoSummary.flagRevision(catalogId, photo)
+    local uuid = photo:getRawMetadata("uuid")
+    local status = photo:getRawMetadata("pickStatus") or 0
+    if not uuid or uuid == "" then error("Missing photo UUID", 0) end
+    return table.concat({ catalogId, photo.localIdentifier, uuid, status }, ":"), status
+end
+
+local REVISION_KEYS = PhotoSummary.revisionKeys(RAW_KEYS)
 local FORMATTED_KEYS = { 'fileName', 'dateTimeOriginal' }
 -- Lightroom Classic 16.0.1 reports an unlabeled photo as "gray" (the photos
 -- search_photos finds with color_label "none").
@@ -27,11 +60,7 @@ function PhotoSummary.rows(catalog, photos, includePath, includeRevision)
         if r.colorNameForLabel ~= nil and not NO_LABEL[r.colorNameForLabel] then
             rows[i].colorLabel = r.colorNameForLabel
         end
-        if includeRevision then
-            rows[i].uuid = r.uuid
-            rows[i].lastEditTime = r.lastEditTime
-            rows[i].editCount = r.editCount
-        end
+        if includeRevision then PhotoSummary.addRevision(rows[i], r) end
         if includePath then rows[i].path = r.path end
     end
     return rows

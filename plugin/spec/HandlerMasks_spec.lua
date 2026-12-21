@@ -6,8 +6,8 @@ local function errorOf(fn)
     return tostring(err)
 end
 
-local function tool(id, type, subtype, inverted)
-    return { ID = id, Name = type .. " " .. id, Type = type, Subtype = subtype, Hidden = false, Inverted = inverted }
+local function tool(id, type, subtype, inverted, hidden)
+    return { ID = id, Name = type .. " " .. id, Type = type, Subtype = subtype, Hidden = hidden or false, Inverted = inverted }
 end
 
 local function mask(id, name, hidden, tools)
@@ -121,7 +121,7 @@ describe("HandlerMasks.listMasks", function()
                     masks = {
                         mask("m-1", "Subject 1", false, {
                             tool("t-1", "aiSelection", "subject", false),
-                            tool("t-2", "gradient", nil, true),
+                            tool("t-2", "gradient", nil, true, true),
                         }),
                         mask("m-2", "Mask 2", true, {
                             tool("t-3", "rangeMask", "luminance", false),
@@ -142,15 +142,15 @@ describe("HandlerMasks.listMasks", function()
                 name = "Subject 1",
                 hidden = false,
                 tools = {
-                    { id = "t-1", type = "aiSelection", subtype = "subject", inverted = false },
-                    { id = "t-2", type = "gradient", inverted = true },
+                    { id = "t-1", type = "aiSelection", subtype = "subject", inverted = false, hidden = false },
+                    { id = "t-2", type = "gradient", inverted = true, hidden = true },
                 },
             },
             {
                 id = "m-2",
                 name = "Mask 2",
                 hidden = true,
-                tools = { { id = "t-3", type = "rangeMask", subtype = "luminance", inverted = false } },
+                tools = { { id = "t-3", type = "rangeMask", subtype = "luminance", inverted = false, hidden = false } },
             },
         }, r.masks)
     end)
@@ -394,8 +394,8 @@ describe("HandlerMasks.listMasks", function()
                 name = "Radial test",
                 hidden = true,
                 tools = {
-                    { id = "7B716E7B-452A-4EC3-8199-531B2F1CFF41", type = "gradient", inverted = false },
-                    { id = "83166C5E-AE77-435E-B108-F1B1A4DA4870", type = "radialGradient", inverted = true },
+                    { id = "7B716E7B-452A-4EC3-8199-531B2F1CFF41", type = "gradient", inverted = false, hidden = false },
+                    { id = "83166C5E-AE77-435E-B108-F1B1A4DA4870", type = "radialGradient", inverted = true, hidden = false },
                 },
             },
             {
@@ -408,6 +408,7 @@ describe("HandlerMasks.listMasks", function()
                         type = "aiSelection",
                         subtype = "sky",
                         inverted = false,
+                        hidden = false,
                     },
                 },
             },

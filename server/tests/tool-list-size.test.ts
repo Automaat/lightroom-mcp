@@ -1,19 +1,20 @@
 import { describe, expect, it } from '@jest/globals';
 import { listToolsHandler } from '../src/list-tools-handler.js';
-import type { Toolset } from '../src/toolsets.js';
+import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 
 // Fixed limits approved for every toolset/read-only combination. Raise only after
 // reviewing intentional size changes; lower these when tool definitions shrink.
-// Current full list: 110945 characters; nonempty headroom is 1000–1999 characters.
+// #618 adds 947 characters for preview and 1,256 for approval, including separators.
+// #603 adds 1,586 characters only to writable Develop listings.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
-  { toolsets: ['core'], write: 41_500, readOnly: 18_000 },
-  { toolsets: ['develop'], write: 32_500, readOnly: 7_000 },
-  { toolsets: ['core', 'develop'], write: 73_000, readOnly: 24_500 },
-  { toolsets: ['masks'], write: 42_000, readOnly: 4_000 },
-  { toolsets: ['core', 'masks'], write: 82_000, readOnly: 20_000 },
-  { toolsets: ['develop', 'masks'], write: 72_000, readOnly: 10_000 },
-  { toolsets: ['core', 'develop', 'masks'], write: 112_500, readOnly: 26_500 },
+  { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
+  { toolsets: ['develop'], write: 40_663, readOnly: 7_875 },
+  { toolsets: ['core', 'develop'], write: 82_140, readOnly: 25_586 },
+  { toolsets: ['masks'], write: 38_680, readOnly: 4_000 },
+  { toolsets: ['core', 'masks'], write: 79_717, readOnly: 20_057 },
+  { toolsets: ['develop', 'masks'], write: 77_443, readOnly: 10_675 },
+  { toolsets: ['core', 'develop', 'masks'], write: 119_146, readOnly: 27_332 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>
@@ -23,6 +24,11 @@ const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readO
     readOnly: enabled,
     budget: enabled ? readOnly : write,
   })),
+);
+
+const newGroups = ['analysis', 'workflow', 'delivery'] as const;
+const combinations = newGroups.reduce<Toolset[][]>(
+  (sets, group) => [...sets, ...sets.map(set => [...set, group])], [[]],
 );
 
 type ToolList = ReturnType<typeof listToolsHandler>;
@@ -50,6 +56,23 @@ function syntheticTool(name: string, description: string): ListedTool {
 }
 
 describe('tools/list size', () => {
+  it('covers every group combination in both modes within the approved limits', () => {
+    const covered = new Set<string>();
+    for (const { toolsets, readOnly, budget } of configurations) {
+      for (const additions of combinations) {
+        const enabled = new Set([...toolsets, ...additions]);
+        covered.add(`${[...enabled].sort().join(',')}:${readOnly}`);
+        const workflow = enabled.has('workflow') ? (readOnly ? 1_418 : 7_764) : 0;
+        const delivery = enabled.has('delivery') ? (readOnly ? 2_002 : 2_772) : 0;
+        const analysis = enabled.has('analysis') ? (readOnly ? 5_706 : 7_874) : 0;
+        // The opt-in local_focus argument extends only the core burst tool.
+        const focus = enabled.has('analysis') && enabled.has('core') ? 673 : 0;
+        assertToolListSize(listToolsHandler(enabled, readOnly), budget + workflow + delivery + analysis + focus);
+      }
+    }
+    expect(covered.size).toBe(2 ** TOOLSET_NAMES.length * 2);
+  });
+
   describe.each(configurations)('$name', ({ name, toolsets, readOnly, budget }) => {
     it('prints every tool largest first and guards the serialized total', () => {
       const list = listToolsHandler(toolsets, readOnly);

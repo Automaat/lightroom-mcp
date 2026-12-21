@@ -1,6 +1,7 @@
 local LrApplication = import 'LrApplication'
 local PathForms = require 'PathForms'
 local PhotoSummary = require 'PhotoSummary'
+local PhotoLookup = require 'PhotoLookup'
 
 local FoldersHandler = {}
 
@@ -79,12 +80,13 @@ local function nameKey(name)
     if not PathForms.isAscii(name) then name = PathForms.toNfd(name) end
     return (name:gsub("[A-Z]", function(letter) return string.char(letter:byte() + 32) end))
 end
+FoldersHandler.nameKey = nameKey
 
 -- Maps file names to photo ids in one pass over the catalog or a folder,
 -- instead of one search_photos call per name. Matching ignores ASCII case
 -- and Unicode normalization. Virtual copies share their master's file name,
 -- so they are left out unless asked for.
-function FoldersHandler.resolvePhotoIds(args)
+function FoldersHandler.resolveNames(args)
     args = args or {}
     local names = args.file_names
     if type(names) ~= "table" or #names == 0 or #names > MAX_RESOLVE_NAMES then
@@ -124,17 +126,22 @@ function FoldersHandler.resolvePhotoIds(args)
         virtual = catalog:batchGetRawMetadata(matched, { 'isVirtualCopy' }) or {}
     end
 
-    local resolved, ambiguous, missing, done = {}, {}, {}, {}
+    local resolved, ambiguous, missing, done, unique = {}, {}, {}, {}, {}
     local anyResolved, anyAmbiguous = false, false
     for _, name in ipairs(names) do
         if not done[name] then
             done[name] = true
             local ids = {}
+            local candidate
             for _, photo in ipairs(wanted[nameKey(name)]) do
-                if (virtual[photo] or {}).isVirtualCopy ~= true then ids[#ids + 1] = photo.localIdentifier end
+                if (virtual[photo] or {}).isVirtualCopy ~= true then
+                    ids[#ids + 1] = photo.localIdentifier
+                    candidate = photo
+                end
             end
             if #ids == 1 then
                 resolved[name] = ids[1]
+                unique[name] = candidate
                 anyResolved = true
             elseif #ids > 1 then
                 ambiguous[name] = ids
@@ -149,7 +156,38 @@ function FoldersHandler.resolvePhotoIds(args)
         resolved = anyResolved and resolved or nil,
         ambiguous = anyAmbiguous and ambiguous or nil,
         missing = missing,
-    }
+    }, unique
+end
+
+function FoldersHandler.resolvePhotoIds(args)
+    local result = FoldersHandler.resolveNames(args)
+    return result
+end
+
+-- An empty lookup checks the active catalog before the client sends a query.
+function FoldersHandler.matchOriginals(args)
+    local catalog = LrApplication.activeCatalog()
+    local catalogId = PhotoSummary.catalogId(catalog)
+    if args.catalog_id ~= catalogId then error("Catalog changed", 0) end
+    local rows = {}
+    for i, path in ipairs(args.paths) do
+        local photo = PhotoLookup.findByPath(catalog, path)
+        local row = { status = "missing" }
+        if photo and PathForms.same(photo:getRawMetadata("path"), path) then
+            local master = photo:getRawMetadata("masterPhoto") or photo
+            local ids = PhotoLookup.pathCandidates(photo, master, master:getRawMetadata("virtualCopies") or {})
+            row.original = require('HandlerSmartPreviews').originalState(photo:getRawMetadata("path"))
+            if #ids > 1 then
+                row.status = "ambiguous"
+                row.candidate_ids = ids
+            else
+                row.status = "matched"
+                row.photo_id = master.localIdentifier
+            end
+        end
+        rows[i] = row
+    end
+    return { catalog_id = catalogId, rows = rows }
 end
 
 return FoldersHandler

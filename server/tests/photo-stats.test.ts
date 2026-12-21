@@ -1,15 +1,17 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../src/tool-handler.js';
 import { photoStats } from '../src/photo-stats.js';
-import type { PluginResponse } from '../src/dispatcher.js';
+import type { Dispatcher, PluginResponse } from '../src/dispatcher.js';
 
-function image(width: number, height: number, value: (x: number, y: number) => number) {
+function image(width: number, height: number, value: (x: number, y: number) => number | number[]) {
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const offset = (y * width + x) * 4;
-      data.fill(Math.round(value(x, y)), offset, offset + 3);
+      const pixel = value(x, y);
+      if (typeof pixel === 'number') data.fill(Math.round(pixel), offset, offset + 3);
+      else data.set(pixel, offset);
       data[offset + 3] = 255;
     }
   }
@@ -25,6 +27,85 @@ function preview(data: string): PluginResponse {
 }
 
 describe('photo stats', () => {
+  const frame = { name: 'frame', x: 0, y: 0, width: 1, height: 1 };
+
+  it('measures a neutral ramp at cached resolution and keeps tiny samples explicit', () => {
+    const encoded = image(256, 16, x => x);
+    const stats = photoStats(encoded, [frame, { ...frame, name: 'tip', x: 0.999, width: 0.001 }]);
+    const [ramp, tip] = stats.regions!;
+    expect(stats.measurement_basis).toMatch(/8-bit JPEG.*HDR.*not measured/);
+    expect(ramp).toMatchObject({ width: 256, height: 16, colorfulness: 0 });
+    expect(ramp.cast.a).toBeCloseTo(0, 5);
+    expect(ramp.cast.b).toBeCloseTo(0, 5);
+    expect(ramp.lightness).toBeCloseTo(51.82, 1);
+    expect(ramp.clipping.red.shadow_fraction).toBeCloseTo(2 / 256, 5);
+    expect(ramp.clipping.blue.highlight_fraction).toBeCloseTo(2 / 256, 5);
+    expect(tip).toMatchObject({ left: 255, width: 1, lightness: 100, sharpness: null,
+      unavailable: { sharpness: expect.stringMatching(/interior/) } });
+  });
+
+  it('detects channel clipping missed by luma in a color chart with one request and decode', async () => {
+    const encoded = image(64, 32, x => x < 32 ? [255, 0, 0] : [0, 0, 255]);
+    const callPlugin = jest.fn<Dispatcher['call']>().mockResolvedValue(preview(encoded));
+    const call = handler(callPlugin);
+    const decode = jest.spyOn(jpeg, 'decode');
+    try {
+      const response = await call('get_photo_stats', { photo_ids: [42], regions: [
+        { ...frame, name: 'red', width: 0.5 }, { ...frame, name: 'blue', x: 0.5, width: 0.5 }, frame,
+      ] });
+      expect(callPlugin).toHaveBeenCalledTimes(1);
+      expect(callPlugin).toHaveBeenCalledWith('get_photo_stats', { photo_ids: [42] }, undefined, undefined);
+      expect(decode).toHaveBeenCalledTimes(1);
+      const { results: [stats] } = JSON.parse(response.content[0].text) as { results: ReturnType<typeof photoStats>[] };
+      expect(stats).toMatchObject({ region_basis: expect.stringMatching(/sRGB.*D65.*RAW/), highlight_fraction: 0 });
+      const [red, blue, both] = stats.regions!;
+      expect(red.clipping.red.highlight_fraction).toBe(1);
+      expect(red.clipping.green.shadow_fraction).toBe(1);
+      expect(red.lightness).toBeCloseTo(53.24, 0);
+      expect(red.cast.a).toBeCloseTo(80, 0);
+      expect(red.cast.b).toBeCloseTo(67, 0);
+      expect(red.colorfulness).toBeCloseTo(104.5, 0);
+      expect(blue.cast.b).toBeLessThan(-100);
+      expect(both.clipping.red.highlight_fraction).toBe(0.5);
+      expect(both.colorfulness).toBeGreaterThan(115);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it('samples the displayed frame after a crop and a clockwise rotation', () => {
+    // Crop 16 pixels off the left of a 64x32 chart, then turn the remaining 48x32 frame.
+    const chart = (x: number, y: number) => x < 16 ? 0 : x < 40 && y >= 16 ? 255 : 128;
+    const crop = image(48, 32, (x, y) => chart(x + 16, y));
+    const turned = image(32, 48, (x, y) => chart(y + 16, 31 - x));
+    const corner = { ...frame, width: 0.5, height: 0.5 };
+    expect(photoStats(crop, [{ ...corner, y: 0.5 }]).regions![0]).toMatchObject({
+      left: 0, top: 16, width: 24, height: 16, lightness: 100,
+    });
+    const [topLeft, bottomLeft] = photoStats(turned, [corner, { ...corner, name: 'lower', y: 0.5 }]).regions!;
+    expect(topLeft).toMatchObject({ left: 0, top: 0, width: 16, height: 24, lightness: 100 });
+    expect(bottomLeft.lightness).toBeCloseTo(53.59, 1);
+  });
+
+  it('keeps detail outside the region out of its native-pixel Laplacian', () => {
+    const encoded = image(80, 40, x => x < 24 ? 128 : Math.floor(x / 8) % 2 * 255);
+    const [flat, striped] = photoStats(encoded, [
+      { ...frame, name: 'flat', x: 0.1, width: 0.2 }, { ...frame, name: 'stripes', x: 0.3, width: 0.7 },
+    ]).regions!;
+    expect(flat).toMatchObject({ left: 8, width: 16, sharpness: 0 });
+    expect(striped.sharpness).toBeCloseTo(12 * 255 ** 2 / 54, 4);
+  });
+
+  it.each([
+    [], [frame, frame], Array<typeof frame>(9).fill(frame), [{ ...frame, name: ' ' }], [{ ...frame, width: 0 }],
+    [{ ...frame, x: -0.1 }], [{ ...frame, y: 0.2 }], [{ ...frame, x: 0.1 }], [{ ...frame, extra: true }],
+  ].map(regions => ({ regions })))('rejects invalid regions before dispatch: $regions', async ({ regions }) => {
+    const callPlugin = jest.fn(async () => preview(''));
+    const response = await handler(callPlugin)('get_photo_stats', { photo_ids: [1], regions });
+    expect(response.isError).toBe(true);
+    expect(callPlugin).not.toHaveBeenCalled();
+  });
+
   it.each([
     { name: 'white', value: 255, shadow: 0, highlight: 1, bin: 63 },
     { name: 'black', value: 0, shadow: 1, highlight: 0, bin: 0 },
@@ -36,6 +117,7 @@ describe('photo stats', () => {
     const data = JSON.parse(response.content[0].text) as { results: ReturnType<typeof photoStats>[] };
 
     expect(response.content).toHaveLength(1);
+    expect(data.results[0].measurement_basis).toMatch(/8-bit JPEG.*HDR.*not measured/);
     expect(data.results[0].shadow_fraction).toBe(shadow);
     expect(data.results[0].highlight_fraction).toBe(highlight);
     expect(data.results[0].histogram[bin]).toBe(1);
@@ -143,5 +225,6 @@ describe('photo stats', () => {
     const response = await call('get_photo_stats', { photo_ids: [1] });
 
     expect(response.content[0].text.length).toBeLessThanOrEqual(1500);
+    expect(response.content[0].text).not.toContain('region');
   });
 });

@@ -18,6 +18,7 @@ describe('action timeouts', () => {
 
   it('gives bulk metadata writes their own budget', () => {
     expect(actionTimeoutsMs(30_000, PING_MS).set_keywords).toBe(120_000);
+    expect(actionTimeoutsMs(30_000, PING_MS).apply_metadata_preset).toBe(120_000);
   });
 
   it('uses the given ping timeout', () => {

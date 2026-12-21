@@ -125,6 +125,85 @@ end
 
 SearchHandler.buildSearchDesc = buildSearchDesc
 
+local filterNames = {
+    filename = "filename", rating = "rating", camera = "camera", lens = "lens", folder = "folder",
+    isoSpeedRating = "iso", focalLength = "focal_length", hasAdjustments = "edited", fileFormat = "file_type",
+}
+
+local function enumKey(values, value)
+    for key, candidate in pairs(values) do
+        if candidate == value then return key end
+    end
+end
+
+local function ruleFilters(rule)
+    local field, value = rule.criteria, rule.value
+    if (field == "filename" or field == "keywords") and (type(value) ~= "string" or not value:find("%S")) then return end
+    if field == "keywords" then return { keywords = { value } } end
+    if field == "pick" then return { flag = enumKey(FLAGS, value) } end
+    if field == "labelColor" then return { color_label = enumKey(LABELS, value) } end
+    if field == "captureTime" then
+        if rule.operation == "in" then return { start_date = value, end_date = rule.value2 } end
+        local _, timestamp = parseDate(value, field)
+        if rule.operation == ">" then return { start_date = addDays(timestamp, 1) } end
+        if rule.operation == "<" then return { end_date = addDays(timestamp, -1) } end
+    end
+    if field == "rating" and (type(value) ~= "number" or value < 0 or value > 5 or value % 1 ~= 0) then return end
+    if filterNames[field] then return { [filterNames[field]] = value } end
+end
+
+local function sameFields(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not sameFields(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+-- Rebuild each term independently: intersection order is immaterial, but
+-- another operator, an extra SDK field or a second scalar cannot be discarded.
+local function decodeFilters(desc)
+    if desc.combine ~= "intersect" or #desc == 0 then return end
+    for key in pairs(desc) do
+        if key ~= "combine" and (type(key) ~= "number" or key < 1 or key > #desc or key % 1 ~= 0) then return end
+    end
+    local filters = {}
+    for i = 1, #desc do
+        local rule = desc[i]
+        local term = ruleFilters(rule)
+        if not term then return end
+        local rebuilt = buildSearchDesc(term)[1]
+        if not rebuilt or not sameFields(rule, rebuilt) then return end
+        if rule.criteria == "captureTime" and (filters.start_date or filters.end_date) then return end
+        for key, value in pairs(term) do
+            if key == "keywords" then
+                filters.keywords = filters.keywords or {}
+                table.insert(filters.keywords, value[1])
+            elseif filters[key] ~= nil then
+                return
+            else
+                filters[key] = value
+            end
+        end
+    end
+    return filters
+end
+
+-- A Lightroom-authored value outside the builder's domain stays readable.
+function SearchHandler.savedFilters(desc)
+    local ok, filters = pcall(decodeFilters, desc)
+    if ok then return filters end
+end
+
+function SearchHandler.replacementDescription(filters)
+    if type(filters) ~= "table" then error("filters are required") end
+    local desc = buildSearchDesc(filters)
+    local decoded = SearchHandler.savedFilters(desc)
+    if not decoded or not sameFields(filters, decoded) then
+        error("Provide at least one valid search filter")
+    end
+    return desc
+end
+
 function SearchHandler.searchPhotos(args)
     local catalog = LrApplication.activeCatalog()
     local searchDesc = buildSearchDesc(args)
@@ -154,7 +233,8 @@ function SearchHandler.searchPhotos(args)
     Log.info(string.format("searchPhotos: query returned %d", total))
 
     local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, matches, offset + 1, last, args.include_path == true)
+    local results = PhotoSummary.page(catalog, matches, offset + 1, last,
+        args.include_path == true, args.include_revision == true)
 
     Log.info(string.format("Search matched %d photos, returning %d (offset=%d, limit=%d)",
         total, #results, offset, limit))
@@ -162,6 +242,7 @@ function SearchHandler.searchPhotos(args)
     local response = {
         count = total,
         photos = results,
+        catalog_id = args.include_revision == true and PhotoSummary.catalogId(catalog) or nil,
         has_more = (offset + #results) < total,
     }
 
@@ -170,6 +251,49 @@ function SearchHandler.searchPhotos(args)
     end
 
     return response
+end
+
+function SearchHandler.resolvePhotoUuids(args)
+    local uuids = args.uuids
+    if type(uuids) ~= "table" or #uuids < 1 or #uuids > 100 then
+        error("Supply 1 to 100 photo UUIDs", 0)
+    end
+    for _, uuid in ipairs(uuids) do
+        if type(uuid) ~= "string" or #uuid > 128 or not uuid:match("^[%w%-]+$") then
+            error("Invalid photo UUID", 0)
+        end
+    end
+
+    local catalog = LrApplication.activeCatalog()
+    local catalogId = PhotoSummary.catalogId(catalog)
+    if type(args.catalog_id) ~= "string" or args.catalog_id:lower() ~= catalogId:lower() then
+        error("Saved catalog_id does not match the open catalog", 0)
+    end
+
+    -- Query once per UUID outside the read gate. Check the returned identity
+    -- before exposing an id, even if a photo disappeared during the batch.
+    local byUuid, found = {}, {}
+    for _, uuid in ipairs(uuids) do
+        if byUuid[uuid] == nil then
+            local photo = catalog:findPhotoByUuid(uuid)
+            byUuid[uuid] = photo or false
+            if photo then found[#found + 1] = photo end
+        end
+    end
+    local keys = PhotoSummary.revisionKeys({ 'isVirtualCopy' })
+    local raw = #found > 0 and catalog:batchGetRawMetadata(found, keys) or {}
+    local rows = {}
+    for i, uuid in ipairs(uuids) do
+        local photo = byUuid[uuid]
+        local values = raw[photo]
+        if values and values.uuid == uuid then
+            rows[i] = { id = photo.localIdentifier, isVirtualCopy = values.isVirtualCopy == true }
+            PhotoSummary.addRevision(rows[i], values)
+        else
+            rows[i] = { uuid = uuid, missing = true }
+        end
+    end
+    return { catalog_id = catalogId, photos = rows }
 end
 
 return SearchHandler

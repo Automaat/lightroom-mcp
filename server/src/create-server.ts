@@ -1,18 +1,25 @@
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { Server } from "@modelcontextprotocol/server";
 import type { ToolCaller } from "./broker.js";
 import { createCallToolHandler, SAVE_TO_TOOLS, type ToolHandlerDeps } from "./tool-handler.js";
-import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { checkedDevelopWrite, TOOL_CONTRACTS, TRACKED_WRITES } from "./tool-contracts.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { listToolsHandler, READ_ONLY_REFUSED_ARGUMENTS } from "./list-tools-handler.js";
 import { VERSION } from "./version.js";
-import { getSkillPrompt, SKILL_PROMPT } from "./skill-prompt.js";
+import { registerApps } from "./mcp-apps.js";
+import { BatchReviews } from "./batch-review.js";
+import { getSkillPrompt, SKILL_PROMPTS } from "./skill-prompt.js";
 import { SERVER_INSTRUCTIONS } from "./server-instructions.js";
 import { parseReadOnly } from "./read-only.js";
+import { visualIndex } from "./visual-index.js";
+import { immichSearch } from "./immich.js";
+import { focusFinder } from "./duplicate-groups.js";
 import { ALLOWED_CATALOGS_ENV, parseAllowedCatalogs, refuseOutsideAllowedCatalogs, type CatalogGuard } from "./catalog-guard.js";
 
 export type ServerDeps = ToolHandlerDeps | { callTool: ToolCaller };
 
 export interface ServerOptions {
+  receiptSecret?: string;
   toolsets?: readonly Toolset[];
   readOnly?: boolean;
   allowedCatalogs?: CatalogGuard | null;
@@ -35,16 +42,23 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     .map((tool) => [tool.name, tool.toolset]));
   const server = new Server(
     { name: "lightroom-mcp-server", version: VERSION },
-    { capabilities: { tools: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: {}, prompts: {}, resources: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
-  server.setRequestHandler("tools/list", async () =>
-    tools,
-  );
-  server.setRequestHandler("prompts/list", async () => ({ prompts: [SKILL_PROMPT] }));
+  const supportsApps = registerApps(server, tools.tools);
+  const batches = new BatchReviews();
+  server.setRequestHandler("prompts/list", async () => ({ prompts: SKILL_PROMPTS }));
   server.setRequestHandler("prompts/get", async (request) => getSkillPrompt(request.params.name));
 
   const callTool = "callTool" in deps ? deps.callTool : createCallToolHandler(deps);
+  // Keep the index, runtime and processing consent local to this stdio client.
+  const visual = visualIndex(callTool, process.env, undefined, allowedTools.has("apply_photo_suggestions"));
+  const immich = immichSearch(callTool);
+  const focus = focusFinder(callTool);
+  // The key stays with this stdio caller across broker elections. Even a
+  // public ID copied from another caller maps to a different plug-in entry.
+  const operationSecret = randomBytes(32);
+  const receiptSecret = options.receiptSecret ?? process.env.LIGHTROOM_MCP_RECEIPT_SECRET;
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
     if (readOnly && !allowedTools.has(name)) {
@@ -63,17 +77,105 @@ export function createMcpServer(deps: ServerDeps, options: ServerOptions = {}): 
     if (toolset) {
       return { isError: true, content: [{ type: "text", text: `Tool "${name}" is disabled. Enable "${toolset}" in LIGHTROOM_MCP_TOOLSETS or --toolsets and restart the server.` }] };
     }
-    if (allowedCatalogs && writes(name, args)) {
+    const lookup = name === "get_operation_status";
+    if (allowedCatalogs && (lookup || writes(name, args))) {
       const refused = await refuseOutsideAllowedCatalogs(allowedCatalogs, callTool, name, ctx.mcpReq.signal);
       if (refused) return refused;
     }
     const progressToken = request.params._meta?.progressToken;
-    return callTool(name, args ?? {}, {
+    let params = args ?? {};
+    if (name === "find_duplicate_groups" && "local_focus" in params && !enabledToolsets.has("analysis")) {
+      return { isError: true, content: [{ type: "text", text: "Enable the analysis toolset for local_focus." }] };
+    }
+    if (name === "approve_batch") {
+      try {
+        const approval = batches.consume(params);
+        if (!approval) {
+          const cancelled = { cancelled: true, applied: 0 };
+          return { content: [{ type: "text", text: JSON.stringify(cancelled) }],
+            ...((server.getNegotiatedProtocolVersion() ?? "") >= "2025-06-18" ? { structuredContent: cancelled } : {}) };
+        }
+        params = approval;
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+      }
+    }
+    if (name === "resume_operation" || ((name === "apply_develop_preset" || name === "copy_develop_settings")
+      && ("idempotency_key" in params || "catalog_id" in params || "pre_edit_snapshot" in params))) {
+      const key = params.idempotency_key;
+      if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key) || !params.catalog_id || params.dry_run) {
+        return { isError: true, content: [{ type: "text", text: "Require idempotency_key (64 lowercase hex digits) and catalog_id for a resumable write. Omit receipt options for dry_run." }] };
+      }
+      if (!receiptSecret || !/^[0-9a-f]{64}$/.test(receiptSecret)) {
+        return { isError: true, content: [{ type: "text", text: "Configure LIGHTROOM_MCP_RECEIPT_SECRET with 64 random lowercase hex digits unique to this client. Keep it across restarts." }] };
+      }
+      // Separate lookup from ownership. A different caller reusing a public key
+      // must hit the existing receipt and be refused before starting another edit.
+      const lookupId = createHash("sha256").update(key).digest("hex").slice(0, 32);
+      const owner = createHmac("sha256", receiptSecret).update(key).digest("hex").slice(0, 32);
+      params = { ...params, idempotency_key: lookupId + owner };
+    }
+    let operationId: string | undefined;
+    if (lookup || TRACKED_WRITES.has(name)
+      || (name === "set_develop_settings" && ("operation_id" in params || checkedDevelopWrite(params)))) {
+      const supplied = params.operation_id;
+      const id = supplied === undefined && !lookup ? randomBytes(16).toString("hex") : supplied;
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) {
+        return { isError: true, content: [{ type: "text", text: "operation_id must be 32 lowercase hex digits" }] };
+      }
+      const key = createHmac("sha256", operationSecret).update(id).digest("hex").slice(0, 32);
+      params = { ...params, operation_id: key };
+      if (!lookup) {
+        operationId = id;
+        if (progressToken !== undefined) {
+          await ctx.mcpReq.notify({ method: "notifications/progress", params: {
+            progressToken, progress: 0, message: `operation_id=${id}`,
+          } }).catch(() => {});
+        }
+      }
+    }
+    const invoke = name === "search_immich" ? immich
+      : ["search_visual_index", "update_visual_index", "suggest_photo_metadata", "apply_photo_suggestions"].includes(name) ? visual
+      : name === "find_duplicate_groups" && "local_focus" in params ? focus : callTool;
+    const includeComparison = name === "compare_edits" && supportsApps();
+    const { outcomeUnknown, comparison, ...result } = await invoke(name, params, {
       signal: ctx.mcpReq.signal,
+      ...(includeComparison && { includeComparison }),
       onProgress: progressToken === undefined ? undefined : (progress) => {
+        if (operationId && progress.progress <= 0) return;
         void ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, ...progress } }).catch(() => {});
       },
     });
+    if (includeComparison && !result.isError && comparison) {
+      result._meta = { comparison, canApprove: allowedTools.has("set_develop_settings") };
+    }
+    if (name === "preview_batch" && !result.isError) {
+      try {
+        const preview = batches.preview(result.content[0].text, params, allowedTools.has("approve_batch"));
+        result.content[0].text = JSON.stringify(preview);
+        if (supportsApps()) result._meta = { canApprove: !!preview.proposal_id };
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+      }
+    }
+    if (name === "get_culling_board" && !result.isError && supportsApps()) {
+      result._meta = { canFlag: allowedTools.has("set_rating_and_flag") };
+    }
+    if (operationId && outcomeUnknown) {
+      return { ...result, content: [{ type: "text", text: `${result.content[0].text} Check get_operation_status with operation_id=${operationId} before retrying.` }] };
+    }
+    // Expand only at the client boundary. The broker has a 16 MiB frame limit,
+    // and the first block already excludes preview bytes and indexes the images.
+    const version = server.getNegotiatedProtocolVersion();
+    if (result.isError || !version || version < "2025-06-18") return result;
+    const text = result.content[0].text;
+    if (!text.startsWith("{")) return result;
+    try {
+      return { ...result, structuredContent: JSON.parse(text) as Record<string, unknown> };
+    } catch {
+      // Preserve a non-JSON reply from a different bridge version.
+      return result;
+    }
   });
 
   return server;

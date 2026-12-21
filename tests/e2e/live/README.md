@@ -4,6 +4,27 @@ Reproducible fixtures and helpers for live testing the plugin against a real Lig
 
 Everything that needs no Lightroom (PNG/EXIF encoders, orientation maths, manifest verification, catalog guard, preview maths) has unit tests in `unit/`. CI runs them (`mise run live:test`).
 
+Run `node tests/e2e/live/smart-previews.mjs` with the candidate installed in a throwaway catalog. It imports a fresh copy of the wide JPEG, builds a Smart Preview, temporarily moves the copy offline and checks confirmed removal. The restored copy stays in the throwaway catalog.
+
+For `metadata-presets.mjs`, copy [the test preset](LRMCP-583-au6de8.lrtemplate) into Lightroom's **Metadata Presets** folder before launch. Refuse an existing file with the same name. Start the isolated plug-in and marked throwaway catalog, then run `node tests/e2e/live/metadata-presets.mjs`. It imports a private JPEG copy and checks discovery, rejection of a missing name, application by name and ID, and preservation of title and caption. Quit the test instance and remove only the unchanged fixture copy.
+
+**AI preset digests and batch recovery**
+
+1. Back up the installed bundle and snapshot the marked throwaway catalog. Use an isolated port pair and set both `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT`. Run `node tests/e2e/live/make-batch.mjs 2` in a fresh fixtures directory.
+2. In Lightroom, create a **new** uniquely named user preset (`LRMCP-589-<random suffix>`) from a disposable copy of the CC0 sky photo with a computed Select Sky mask and local exposure −2. Include only masking. Record the test preset's UUID and file. Leave existing presets untouched.
+3. Run `node tests/e2e/live/ai-preset-digests.mjs LRMCP-589-<random suffix>`. The probe imports fresh copies of the two different crops, applies the preset once, checks stored masks and JPEG export deltas, then exercises the separate AI batch. Record the printed build, digest comparisons and luminance changes. Compare the darkened bands with the actual sky on each crop. Export writes History and can raise an AI Updates dialog. The preset application includes an update, so the first stored row already follows that pass.
+4. Remove only the test preset after checking its identity. Restore the backed-up bundle and the original port configuration. Leave the disposable copies in the throwaway catalog.
+
+On macOS, Lightroom Classic 16.0.1 build 202611171809, the source Sky mask had a saved `MaskDigest`. Neither the Lightroom-created user preset XMP nor `getSetting()` carried it. Each crop saved a different digest from the source and from the other crop. The top tenth of the two exports darkened by 0.054 and 0.118 respectively on a 0–1 luminance scale. A second AI update retained both digests and changed no decoded export pixels. A cached 320 px preview had missed the change on the second crop. This tests one native preset and cannot establish the age of an existing digest or how other preset writers handle it.
+
+In a separate four-photo run on that build, a TCP cancellation during progress returned two verified and two pending IDs. Passing only the pending pair to `update_ai_settings` verified both. All four still had one AI component each. Use the per-photo SDK method to keep one cancellation and verification boundary per target. The [catalog method](https://lrc.mcor.dev/modules/LrCatalog.html) falls back to target photos when no photos are supplied and documents no per-photo outcomes.
+
+For `import-presets.mjs` (Lightroom Classic 12.5+), also copy [the exposure preset](LRMCP-584.xmp) into Adobe's **CameraRaw/Settings** folder before launch, refusing any existing file. Run `node tests/e2e/live/import-presets.mjs` on isolated ports in the marked throwaway catalog with both presets installed. It checks missing UUIDs, individual and combined presets, copyright and exposure on fresh JPEG and RAW copies, an unchanged existing photo, a JPEG sidecar and a temporary collection. The test removes the collection and leaves the copies in the throwaway catalog. Quit the test instance and remove only the unchanged fixture presets.
+
+Run `node tests/e2e/live/smart-collection-rules.mjs` on isolated ports in the marked throwaway catalog. It creates temporary collections, rejects regular and ambiguous targets, round-trips filters, switches membership from `wide_plain` to `ramp256` and removes the collections and their sets.
+
+Run `node tests/e2e/live/collection-changes.mjs` on isolated ports in the marked throwaway catalog. It renames and moves temporary regular and smart collections, checks paths, members and saved rules, and tests ambiguous names, missing parents and collisions. It removes the temporary collections and sets and checks both fixture photos remain.
+
 ## Safety rules
 
 - Live tests run only in a throwaway catalog. `lib/catalog-guard.mjs` finds the open catalog from Lightroom's open files (`lsof`) and refuses unless its folder holds `lrmcp-live-catalog.json` (written by `setup-catalog.mjs`) or `LRMCP_LIVE_THROWAWAY_CATALOG` names it. The real catalog (`~/Pictures/Lightroom`) is always refused, marker or not.
@@ -80,6 +101,7 @@ node tests/e2e/live/smoke.mjs
 - `install-bundle.mjs install [candidate-dir]` backs up the installed bundle to `~/.cache/lightroom-mcp-live-backups/<stamp>/`, installs the candidate (default: this checkout's plugin), and verifies with `diff -rq`. It lists added Lua files: Reload Plug-in does not see them, so quit and reopen Lightroom. The File > New Catalog relaunch in the next step also loads the new files.
 - `live:setup` (`setup-catalog.mjs`) needs Lightroom running and the Accessibility permission for the process running `osascript`. It creates `~/Documents/lrmcp-live-<stamp>/` through File > New Catalog, waits for the relaunch, dismisses the blocking modals, waits for the plug-in, copies the fixtures into `<catalog folder>/images/`, imports each through `import_photos`, and writes photo ids by fixture name into `<catalog folder>/lrmcp-live-catalog.json`. Options: `--name`, `--parent-dir` (must be the folder the dialog proposes, normally Documents).
 - `smoke.mjs` proves the kit works: EXIF orientation of all 8 previews, `list_masks`, a linear gradient on `orient_6` (preview diff by region), a radial gradient on `wide_plain` (IoU against the analytic ellipse), and the stored develop row. It removes its masks.
+- Run `node tests/e2e/live/rotate-photos.mjs` with both `LIGHTROOM_MCP_REQUEST_PORT` and `LIGHTROOM_MCP_RESPONSE_PORT` set to the isolated plug-in ports. Back up the throwaway catalog first. The script checks displayed corners, selection and Develop settings on `orient_1` through `orient_8` before and after a right turn and its inverse. It reverses verified turns only. Restore the backup after an interrupted or failed run.
 - `open-recent-catalog.mjs "Lightroom Catalog.lrcat"` returns to a catalog through File > Open Recent and clicks Relaunch. Then restore the bundle with `install-bundle.mjs restore`, closing Lightroom first if Lua files were added.
 
 Manual fallback: if the New Catalog dialog proposes another folder or AX fails, create an empty catalog by hand (File > New Catalog in an empty folder), leave it open, and run `node tests/e2e/live/setup-catalog.mjs --adopt-open-catalog`. It refuses the real catalog and any catalog that already holds photos.
@@ -182,9 +204,11 @@ Positions are always in the displayed frame of the uncropped photo; Lightroom st
 | `create_mask` with `type: "people"` | `LRMCP_LIVE_PEOPLE_PHOTO` | One mask per selected part; a single person cannot be chosen. Skip when absent. |
 | `create_mask` with `type: "landscape"` | `arw_14bit` | Mask of the chosen landscape category appears on the right region. |
 | `combine_mask` | `wide_plain` | Intersect pixel check: only pixels inside both shapes change (IoU against the intersection of two analytic ellipses). Add and subtract against the union and difference. |
+| `set_mask_visibility` | `wide_plain` with two masks, one with two components and local exposure | Record selections, module, adjustments and `list_masks`. Hide and show the mask, then one component, twice each. Verify only the target hidden flag changes and repeats return `changed: false`. Reject unknown and wrong-parent IDs. Check adjustments, selections and module after every call, including an initially empty Masking panel. Switch photos and back to verify visibility persists. |
 | `invert_mask` | `wide_plain` | Changed region is the complement of the shape. Inverting twice restores the original diff. |
 | `set_mask_adjustments`, `get_mask` (`kinds: ["adjustments"]`) | `wide_plain`, `ramp256` | Settle-after-adjust: the call returns after saving the sliders; the preview is stable only after about 3.5 s, so use `measureChange`. Stored row after `readFlushedSettings`: `local_Exposure` +2 is stored as `LocalExposure2012 = 0.5`. |
 | `set_mask_curves`, `get_mask` (`kinds: ["curves"]`) | `ramp256` | `patchDeltas` per gray level follow the curve points; round trip through `get_mask` with `kinds: ["curves"]`. |
+| `get_point_colors`, `edit_point_colors` | `chart80` | Use a fresh import. Keep a local swatch on a gradient mask. Add a global red source (`SrcHue: 0, SrcSat: 1, SrcLum: 0.5, HueShift: 0.7`), reject a duplicate, update to `HueShift: -0.6` and read it again after switching photos. Compare export-rendered previews. The red patch shifts toward orange then pink, cyan and gray stay within JPEG tolerance. Add a second source, delete the first, clear, check the original colors and compare local swatches with `get_mask`. |
 | `edit_mask_point_colors`, `get_mask` (`kinds: ["point_colors"]`) | `chart80` | A point-color edit changes the patches near the sampled color and leaves distant patches alone; round trip through `get_mask` with `kinds: ["point_colors"]`. |
 | `delete_masks` | any, `batch.ids` | With `photo_id` plus `mask_ids`, `tool_ids` or `all`, remaining count matches and the photo stays in the catalog. With only `photo_ids`, empty masks are removed, nonempty masks and photos remain, `photos_checked`/`photos_changed`/`missing` match, and module/selection stay unchanged without opening Develop. Mixed selector forms fail before dispatch. |
 
@@ -237,3 +261,158 @@ Live SDK probe: `getAllSpots` works with Remove closed. `getSelectedTool` calls 
 Send the complete fresh `getSelectedSpotParams` table and change only uppercase `Opacity`. A partial `{ opacity: 0.5 }` raised an assertion and cleared both spots on a disposable copy. A complete table changing lowercase `opacity` read back temporarily but reverted after switching photos. Changing only uppercase `Opacity` from 0.5 to 0.6 persisted after switching photos, left the second spot unchanged, and refreshed both aliases to 0.6. Only Heal spot `Opacity` is exposed for editing; other spot parameters remain read-only.
 
 For the combined `get_mask` check, set sliders, a curve and a Point Color swatch on one disposable mask, then omit `kinds` and compare all three results with the set-tool readbacks. Check curves-only omits adjustments/swatches, invalid kinds fail, unknown mask reads no state, and the prior module/selection are restored.
+
+## HDR editing and SDR rendition
+
+Adobe's [Lightroom Classic SDK](https://developer.adobe.com/lightroom-classic/)
+documents the following numeric fields under SDK 13.0 in
+[`photo:getDevelopSettings()`](https://lrc.mcor.dev/modules/LrPhoto.html#photo:getDevelopSettings)
+(SDK reference mirror). [Adobe's HDR guide](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/hdr-output.html)
+requires still photos and Process Version 3 or later. HDR display also depends
+on the display and graphics hardware. Automatic HDR defaults for specific
+files do not establish which SDK writes work.
+
+| Control | SDK evidence | MCP support |
+|---|---|---|
+| Global HDR edit and limit | `HDREditMode`, `HDRMaxValue` | Mode changes other settings. The limit had no measurable JPEG effect. |
+| SDR rendition | `SDRBrightness`, `SDRContrast`, `SDRClarity`, `SDRHighlights`, `SDRShadows`, `SDRWhites`, `SDRBlend` | Observed in whole-settings copies only. No verified individual slider writes. |
+| Preview on SDR display and Visualize HDR | No corresponding switch documented in that table or [Develop controller reference](https://lrc.mcor.dev/modules/LrDevelopController.html). | Manual UI only. |
+
+[`photo:applyDevelopSettings()`](https://lrc.mcor.dev/modules/LrPhoto.html#photo:applyDevelopSettings)
+accepts a table without specifying per-field write behavior. A returned
+`getRange` alone proves nothing. On 16.0.1 even an unknown slider can return
+−100 to 100. Inspect `getValue` errors separately from saved photo settings.
+No individual HDR or SDR rendition key is
+enabled for any version or format. HDR merge is a separate operation.
+
+### Live results on macOS, Lightroom Classic 16.0.1 (202611171809)
+
+On the synthetic PNG ramp and CC0 Sony ARW below, Process Version 6
+(`15.4`), Develop reported ranges of 0–1 for `HDREditMode`, 1–8 for
+`HDRMaxValue`, −100 to 100 for all seven SDR controls and −5 to 5 for
+exposure. Turning HDR on changed the saved mode from 0 to 1 **and** populated
+the four composite and RGB `ExtendedToneCurvePV2012` curves with
+`[0,0,255,255]`. The probe refused to copy either edit. The master JPEGs
+changed, but this does not isolate the effect of the mode.
+
+The table gives peak absolute luma change (0–1) from the previous baseline
+for fresh 512 px JPEG exports. All 18 whole-settings copies below matched
+the master's complete settings immediately and after switching photos.
+Peak luma mismatch between each copy and master was zero. Exposure used
+`set_develop_settings` in SDR. The other edits used Lightroom's UI with HDR
+on. Each row retained preceding edits, with the HDR limit changed last on
+the ramp and before the SDR sliders on the ARW.
+
+| Field | Edit | PNG | ARW |
+|---|---|---:|---:|
+| Exposure2012 | 0.5 → 0 on PNG, 0 → 0.5 on ARW | 0.1098 | 0.1333 |
+| HDRMaxValue | 2.3 → 5.7 | 0 | 0 |
+| SDRBrightness | 0 → 49 | 0.0824 | 0.0980 |
+| SDRContrast | 0 → 51 | 0.0392 | 0.0521 |
+| SDRClarity | 0 → 60 | 0.0510 | 0.1074 |
+| SDRHighlights | 0 → −56 | 0.1137 | 0.0503 |
+| SDRShadows | 0 → 60 | 0.1882 | 0.1177 |
+| SDRWhites | 0 → −53 | 0.0196 | 0.0454 |
+| SDRBlend (Highlight Sat.) | 0 → 65 | 0.0078 | 0.0331 |
+
+Both limit changes and the ramp's `SDRBlend` change failed the 0.01 effect
+threshold. Toggling Preview for SDR Display on both fixtures and Visualize
+HDR on the ARW left the saved SDK tables and decoded JPEG RGB unchanged.
+These observations do not establish a saved preview switch.
+
+All 58 retained exports were 8-bit baseline JPEGs with an sRGB profile,
+including 53 with HDR editing enabled in XMP. Inspection found no MPF,
+gain-map XMP, ISO 21496 marker or trailing image. The export session does
+not explicitly select HDR output. These checks cover only the JPEG pixels
+from this build and these files. HDR output and display brightness remain
+unverified.
+
+### Reproduce a single-control check
+
+1. Use an unlocked Mac and an owned, stopped, marked disposable catalog clone
+   named `lrmcp-hdr-<unique>.lrcat` in a private directory (mode 0700).
+   Set the marker's `catalogPath` and `LIGHTROOM_MCP_ALLOWED_CATALOGS` to
+   the exact canonical clone path. Use unused non-default request and response
+   ports on both sides and `LIGHTROOM_MCP_TOKEN_PATH` set to the clone
+   directory's private `token`. Back up the installed bundle before using
+   the isolated test bundle. Verify the window title, PID, open catalog,
+   listeners and authenticated `get_catalog_info` path before editing.
+2. Import a fresh copy of the kit's `ramp256.png` or CC0 `_DSC0009.ARW`
+   directly inside that directory. Record its own ID and absolute path under
+   `fixtures.ramp256` or `fixtures.arw_14bit` in the marker. Use Lightroom
+   Classic 16.0.1, Version 6 (stored `15.4`), no masks, no presets and no
+   automatic sync. The first whole-settings copy can add an empty
+   `FilterList`, which fails strict read-back. To prime the disposable
+   fixture, make a virtual copy, verify its path, both directions of the
+   master link and identical complete settings, then copy all settings
+   from that unchanged copy back to the fixture master. Stop if anything
+   except a missing `FilterList` becoming `[]` changed. For an SDR rendition
+   slider or HDR limit, enable HDR before making the next baseline.
+3. Make a fresh virtual copy as the baseline. Change only one control on the
+   **fixture master** in Lightroom. Add `"hdrProbe": {"fixture":"ramp256",
+   "copyId":123,"control":"SDRBrightness"}` to the marker with the actual
+   numeric copy ID and SDK key. First run `Exposure2012` on an SDR fixture
+   as a positive control. Repeat from fresh baselines for each field and
+   format. Record the UI values and any coupled changes.
+4. After `mise run build`, run `node tests/e2e/live/hdr.mjs <owned-PID>`.
+   The probe writes settings JSON beside the clone, records export History
+   and **overwrites the marked virtual copy** with a full settings copy. It
+   checks the fixture digest, format, copy relationship, runtime, control
+   values, immediate and post-switch SDK reads and fresh 512 px JPEG exports.
+   The full exported settings must match except for the chosen control
+   before copying and match exactly at both read-backs. The copy must change
+   by more than 0.01 in peak normalized JPEG luma and match the hand-edited
+   source within 0.01. Missing control values, additional changes or
+   indistinguishable renders are inconclusive.
+   Keep those fields disabled. Close the owned instance normally, verify exit,
+   restore and compare the bundle backup, then discard the clone.
+5. A passing replay establishes only whole-settings behavior on that build
+   and fixture. Before adding an individual key, repeat with an isolated
+   single-key SDK write, verify untouched settings and rollback, and test
+   unsupported versions and formats. Validate HDR output with an HDR-aware
+   renderer and suitable display. The probe compares decoded JPEG pixels.
+   It requires the observed single-scan 8-bit sRGB layout and rejects
+   unexpected APP2 segments, known gain-map XMP markers and appended data.
+   This narrow fixture check cannot determine the export mode in general.
+   `mise run live:test` exercises the probe offline.
+
+## Comparing temporary edits
+
+Run `node tests/e2e/live/compare-edits.mjs` only with the candidate plug-in
+loaded in the marked disposable catalog and no competing edits or exports.
+The script imports its own copy of chart80, primes the preview cache, edits
+the disposable source and checks measured lightness against the old baseline.
+It moves only its own PNG to exercise an offline original and a render failure
+after preflight. It restores the PNG, verifies a fresh comparison, aborts
+another and checks the plug-in cancellation log and a subsequent clean run.
+A failure leaves the disposable source for inspection and prints its path.
+
+Run from both Library Loupe and Develop with an unrelated multi-selection.
+Check that module, view mode, sources, selection and source History are
+unchanged after each comparison, before the script's final removal of its
+disposable source (which uses Library Grid). Stop on a dialog or unexpected
+selection. Repeat manually on an existing virtual copy and verify that the
+master and sibling copies survive. An AI-masked source must fail before
+creating any copy.
+
+For the shared Undo check, use a separate disposable source whose virtual
+copy IDs you have recorded. Run one variant, verify removal and record the
+two generated copy names. With no intervening edits, inspect the Edit menu.
+Only if Undo targets this comparison, undo once and check whether either name
+reappears under the master. Record the Lightroom version, menu label and copy
+IDs. Remove only verified test copies. Leave an unrelated Undo step untouched.
+
+### Separate rendering investigation
+
+The two render paths in this repository have different guarantees.
+`requestJpegThumbnail` returns a cached image without a Develop revision,
+so it cannot prove the patch was rendered. `LrExportSession` exports a catalog
+photo and records History. A private destination folder only isolates the file.
+The comparison uses the latter path on a separate copy for every tile.
+No private rendering API is enabled. Before considering a different path,
+verify it against a known export in the disposable catalog, including an
+immediate second edit, source History, cancellation and cleanup.
+
+The [in-memory rendering investigation](in-memory-rendering.md) separates
+the recorded export controls from the private experiment and describes
+how to repeat the checks without enabling a new product route.

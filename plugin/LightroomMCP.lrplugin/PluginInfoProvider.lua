@@ -12,10 +12,17 @@ local LrFileUtils = import 'LrFileUtils'
 local JSON = require 'JSON'
 local HandlerSearch = require 'HandlerSearch'
 local HandlerCollections = require 'HandlerCollections'
+local HandlerPublish = require 'HandlerPublish'
+local HandlerFavorites = require 'HandlerFavorites'
+local HandlerAudit = require 'HandlerAudit'
 local HandlerFolders = require 'HandlerFolders'
 local HandlerCatalog = require 'HandlerCatalog'
+local OperationStatus = require 'OperationStatus'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
+local HandlerMetadataPresets = require 'HandlerMetadataPresets'
+local HandlerSmartPreviews = require 'HandlerSmartPreviews'
+local HandlerRotation = require 'HandlerRotation'
 local HandlerStyleSummary = require 'HandlerStyleSummary'
 local HandlerLensBlur = require 'HandlerLensBlur'
 local HandlerDevelopRange = require 'HandlerDevelopRange'
@@ -27,6 +34,7 @@ local HandlerRemoveFromCatalog = require 'HandlerRemoveFromCatalog'
 local HandlerExport = require 'HandlerExport'
 local HandlerSelection = require 'HandlerSelection'
 local HandlerPreview = require 'HandlerPreview'
+local HandlerCompareEdits = require 'HandlerCompareEdits'
 local HandlerDevelop = require 'HandlerDevelop'
 local HandlerSnapshots = require 'HandlerSnapshots'
 local HandlerVirtualCopies = require 'HandlerVirtualCopies'
@@ -40,6 +48,7 @@ local HandlerMaskDelete = require 'HandlerMaskDelete'
 local HandlerMaskAdjustments = require 'HandlerMaskAdjustments'
 local HandlerMaskRead = require 'HandlerMaskRead'
 local HandlerMaskInvert = require 'HandlerMaskInvert'
+local HandlerMaskVisibility = require 'HandlerMaskVisibility'
 local HandlerMaskCurves = require 'HandlerMaskCurves'
 local HandlerMaskPointColors = require 'HandlerMaskPointColors'
 local HandlerMaskCreate = require 'HandlerMaskCreate'
@@ -214,30 +223,54 @@ local DISPATCH = {
     -- separate heartbeat bookkeeping needed. See STALE_RECONNECT_SECONDS.
     ping = function(_params) return { pong = true } end,
     search_photos = HandlerSearch.searchPhotos,
+    search_visual_index = HandlerSearch.searchPhotos,
+    suggest_photo_metadata = HandlerAiMetadata.previewSuggestions,
+    apply_photo_suggestions = HandlerAiMetadata.applySuggestions,
+    search_immich = HandlerFolders.matchOriginals,
+    update_visual_index = HandlerPreview.indexPreview,
+    suggest_corrections = HandlerPreview.correctionPreview,
+    resolve_photo_uuids = HandlerSearch.resolvePhotoUuids,
     get_catalog_info = HandlerCatalog.getCatalogInfo,
+    audit_catalog = HandlerAudit.auditCatalog,
+    get_operation_status = OperationStatus.get,
     list_folders = HandlerFolders.listFolders,
     get_folder_photos = HandlerFolders.getFolderPhotos,
     resolve_photo_ids = HandlerFolders.resolvePhotoIds,
     list_collections = HandlerCollections.listCollections,
+    get_publish_status = HandlerPublish.getPublishStatus,
+    preview_favorites = HandlerFavorites.preview,
+    create_favorites_collection = HandlerFavorites.create,
     create_collection = HandlerCollections.createCollection,
     create_smart_collection = HandlerCollections.createSmartCollection,
+    get_smart_collection_rules = HandlerCollections.getSmartCollectionRules,
+    set_smart_collection_rules = HandlerCollections.setSmartCollectionRules,
+    rename_collection = HandlerCollections.renameCollection,
+    move_collection = HandlerCollections.moveCollection,
     add_to_collection = HandlerCollections.addToCollection,
     get_collection_photos = HandlerCollections.getCollectionPhotos,
     remove_from_collection = HandlerCollections.removeFromCollection,
     delete_collection = HandlerCollections.deleteCollection,
     delete_collection_set = HandlerCollections.deleteCollectionSet,
+    get_point_colors = HandlerMaskPointColors.getPointColors,
+    edit_point_colors = HandlerMaskPointColors.editPointColors,
     get_lens_blur = HandlerLensBlur.get,
     set_lens_blur = HandlerLensBlur.set,
     get_develop_range = HandlerDevelopRange.get,
     get_photo_metadata = HandlerMetadata.getPhotoMetadata,
+    build_smart_previews = HandlerSmartPreviews.build,
+    remove_smart_previews = HandlerSmartPreviews.remove,
+    rotate_photos = HandlerRotation.rotate,
     summarize_develop_settings = HandlerStyleSummary.summarize,
     get_photo_preview = HandlerPreview.getPhotoPreview,
     get_photo_previews = HandlerPreview.getPhotoPreviews,
+    get_culling_board = HandlerPreview.getCullingBoard,
     find_duplicate_groups = HandlerPreview.findDuplicateGroups,
     get_photo_stats = HandlerPreview.getPhotoStats,
     set_gps = HandlerMetadata.setGps,
     set_location = HandlerMetadata.setLocation,
     set_metadata = HandlerMetadata.setMetadata,
+    list_metadata_presets = HandlerMetadataPresets.listMetadataPresets,
+    apply_metadata_preset = HandlerMetadataPresets.applyMetadataPreset,
     set_ai_metadata = HandlerAiMetadata.setAiMetadata,
     get_ai_metadata = HandlerAiMetadata.getAiMetadata,
     set_keywords = HandlerOrganization.setKeywords,
@@ -265,13 +298,17 @@ local DISPATCH = {
     export_develop_preset = HandlerDevelop.exportDevelopPreset,
     apply_develop_preset = HandlerDevelop.applyDevelopPreset,
     copy_develop_settings = HandlerDevelop.copyDevelopSettings,
+    resume_operation = HandlerDevelop.resumeOperation,
     match_photo_style = HandlerDevelop.matchPhotoStyle,
     set_develop_settings = HandlerDevelop.setDevelopSettings,
+    preview_batch = HandlerDevelop.previewBatch,
+    approve_batch = HandlerDevelop.approveBatch,
     set_crop = HandlerDevelop.setCrop,
     set_process_version = HandlerDevelop.setProcessVersion,
     set_upright_guides = HandlerUpright.setGuides,
     list_develop_snapshots = HandlerSnapshots.list,
     create_virtual_copies = HandlerVirtualCopies.create,
+    compare_edits = HandlerCompareEdits.compare,
     create_develop_snapshot = HandlerSnapshots.create,
     apply_develop_snapshot = HandlerSnapshots.apply,
     delete_develop_snapshot = HandlerSnapshots.delete,
@@ -292,6 +329,7 @@ local DISPATCH = {
     set_mask_adjustments = HandlerMaskAdjustments.setMaskAdjustments,
     get_mask = HandlerMaskRead.getMask,
     invert_mask = HandlerMaskInvert.invertMask,
+    set_mask_visibility = HandlerMaskVisibility.setMaskVisibility,
     set_mask_curves = HandlerMaskCurves.setMaskCurves,
     edit_mask_point_colors = HandlerMaskPointColors.editMaskPointColors,
     create_mask = HandlerMaskCreate.createMask,
@@ -381,17 +419,26 @@ end
 
 local activeRequests = {}
 local LONG_ACTIONS = {
+    compare_edits = true,
+    build_smart_previews = true, remove_smart_previews = true,
+    rotate_photos = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
     update_ai_settings = true,
+    approve_batch = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,
+    resume_operation = true,
 }
 -- Bulk metadata writes run in chunks (CatalogWrite.lua). They get a cancel
 -- context so a call the server gave up on stops at the next chunk instead of
 -- holding the catalog for the rest of the batch, but no progress dialog: most
 -- of these calls touch a handful of photos.
 local CHUNKED_ACTIONS = {
+    audit_catalog = true,
+    set_develop_settings = true,
+    preview_batch = true,
     set_keywords = true, set_location = true, set_gps = true, set_metadata = true,
+    apply_metadata_preset = true,
 }
 local function isCancellable(action)
     return LONG_ACTIONS[action] or CHUNKED_ACTIONS[action]
@@ -464,9 +511,15 @@ local function dispatchAction(request)
         end
         activeRequests[id] = context
     end
+    local operation
     local execOk, resultOrErr = LrTasks.pcall(function()
+        if action ~= 'get_operation_status' and params.operation_id ~= nil then
+            operation = OperationStatus.start(action, params.operation_id)
+            params.operation_id = nil
+        end
         return handler(params, context)
     end)
+    if operation then OperationStatus.finish(operation, execOk, resultOrErr) end
     activeRequests[id] = nil
     if context then
         if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
@@ -753,6 +806,7 @@ local function startServer()
         while pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested() do
             ticks = ticks + 1
             local checkSuperseded = checkSupersededNow or ticks % SUPERSEDED_CHECK_TICKS == 0
+            if ticks % 60 == 0 then OperationStatus.prune() end
             checkSupersededNow = false
             if checkSuperseded and isSuperseded(myToken, readTokenFile()) then
                 addLog("Superseded by a newer plugin instance (token file changed), releasing ports")

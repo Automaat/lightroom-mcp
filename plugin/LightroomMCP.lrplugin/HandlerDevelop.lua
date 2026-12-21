@@ -8,8 +8,10 @@ local LrTasks = import 'LrTasks'
 
 local AIMaskData = require 'AIMaskData'
 local CatalogWrite = require 'CatalogWrite'
+local BatchReceipt = require 'BatchReceipt'
 local PhotoLookup = require 'PhotoLookup'
 local DevelopSession = require 'DevelopSession'
+local Revision = require 'DevelopRevision'
 local RuntimeSupport = require 'RuntimeSupport'
 local GuardedMaskWrite = require 'GuardedMaskWrite'
 local ImageFrame = require 'ImageFrame'
@@ -434,6 +436,11 @@ local function withIncrementalWhiteBalance(settings)
     for key, value in pairs(settings) do result[key] = value end
     result.WhiteBalance = "Custom"
     return result
+end
+
+function DevelopHandler.validatedSettings(settings)
+    requireDevelopSettingsObject(settings)
+    return withIncrementalWhiteBalance(settings)
 end
 
 local function requireDevelopSettingWhitelist(settings)
@@ -867,6 +874,7 @@ local function readAIComponents(catalog, photo)
 end
 
 local function updateAI(photo)
+    Revision.invalidate(photo)
     if photo:updateAISettings() == false then
         error("AI update did not complete. Inspect the photo before retrying.")
     end
@@ -1035,7 +1043,7 @@ local function applyDevelopBatch(catalog, actionName, resolved, expectedAI, cont
     if unsupported then messages[#messages + 1] = AI_UPDATE_UNSUPPORTED_NOTE .. "." end
     if #pending > 0 then
         messages[#messages + 1] = "AI masks were not recomputed for pending_ai_ids."
-            .. " Call update_ai_settings once per pending photo_id (LrC 13.3+)."
+            .. " Pass up to 100 pending IDs as photo_ids to update_ai_settings (LrC 13.3+)."
     end
     if #failed > 0 then
         messages[#messages + 1] = string.format("AI mask update failed for %d photos. Check AI Edit Status before retrying.",
@@ -1065,36 +1073,116 @@ local function requireDryRun(args)
     end
 end
 
--- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
-function DevelopHandler.updateAISettings(args, context)
-    local id = args.photo_id
+local function requireLocalId(id)
     if type(id) ~= "number" or id < 1 or id > 2147483647 or id ~= math.floor(id) then
         error("photo_id must be a positive 32-bit local ID")
     end
-    requireDryRun(args)
-    local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.resolveOneForWrite(catalog, id)
-    if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
-    if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
-    local function checkCancellation()
-        if context and context:isCanceled() then error("Cancelled. Check AI Edit Status before retrying.") end
+end
+
+local function confirmAI(catalog, photo, count)
+    if not DevelopSession.waitFor(function()
+        return verifiedAI(catalog, photo, count)
+    end, AI_UPDATE_WAIT_SECONDS) then
+        error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
     end
-    return DevelopSession.run("update_ai_settings", catalog, false, function()
-        checkCancellation()
-        local count = readAIComponents(catalog, photo).count
-        if not args.dry_run then
-            CatalogWrite.write(catalog, "Update AI Settings", function()
-                checkCancellation()
-                updateAI(photo)
-            end)
-            -- The write has committed: a later cancel must not invite a second update.
-            if not DevelopSession.waitFor(function()
-                return verifiedAI(catalog, photo, count)
-            end, AI_UPDATE_WAIT_SECONDS) then
-                error("AI mask incomplete after update. Check AI Edit Status before exporting or retrying.")
+end
+
+-- A nil count means we stopped before calling the SDK. Once attempted, even
+-- a late cancellation must wait for verification and never offer a blind retry.
+local function updateOneAI(catalog, photo, dryRun, stopped)
+    if stopped() then return nil end
+    local count = readAIComponents(catalog, photo).count
+    if dryRun then return count end
+    local attempted = false
+    local ok, err = LrTasks.pcall(CatalogWrite.write, catalog, "Update AI Settings", function()
+        if stopped() then return end
+        attempted = true
+        updateAI(photo)
+    end)
+    if not ok then
+        if not attempted and err == CatalogWrite.BUSY_MESSAGE then return nil, err end
+        error(err, 0)
+    end
+    if not attempted then return nil end
+    confirmAI(catalog, photo, count)
+    return count
+end
+
+local function updateAIBatch(catalog, ids, dryRun, context)
+    if type(ids) ~= "table" or #ids < 1 or #ids > 100 then
+        error("photo_ids must contain 1 to 100 local IDs")
+    end
+    local unique, seen = {}, {}
+    for i = 1, #ids do
+        local id = ids[i]
+        requireLocalId(id)
+        if not seen[id] then
+            seen[id] = true
+            unique[#unique + 1] = id
+        end
+    end
+    local deadline = LrDate.currentTime() + 240
+    local function stopped()
+        return (context and context:isCanceled()) or LrDate.currentTime() >= deadline
+    end
+    local result = {
+        dry_run = dryRun, results = {}, ai_updated_ids = {}, ai_failed_ids = {},
+        missing_ids = {}, unsupported_ids = {}, pending_ai_ids = {},
+    }
+    -- catalog:updateAISettings has a selection fallback and no per-photo
+    -- acknowledgement. Keep each write and its read-back individually attributable.
+    for i, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, unique)) do
+        if LrTasks.yield then LrTasks.yield() end
+        if stopped() then break end
+        local id, photo = entry.id, entry.photo
+        local item = { photo_id = id }
+        if not photo or tonumber(photo.localIdentifier) ~= id then
+            item.status = "missing"
+            table.insert(result.missing_ids, id)
+        elseif type(photo.updateAISettings) ~= "function" then
+            item.status, item.error = "unsupported", AI_UPDATE_UNSUPPORTED_NOTE
+            table.insert(result.unsupported_ids, id)
+        else
+            local ok, count, reason = LrTasks.pcall(updateOneAI, catalog, photo, dryRun, stopped)
+            if not ok then
+                item.status, item.error = "failed", tostring(count)
+                table.insert(result.ai_failed_ids, id)
+            elseif count == nil then
+                result.message = reason
+                break
+            else
+                item.status, item.ai_components = dryRun and "ready" or "verified", count
+                if not dryRun then table.insert(result.ai_updated_ids, id) end
             end
         end
-        return { success = true, photo_id = tostring(id), dry_run = args.dry_run == true, ai_components = count }
+        result.results[i] = item
+        if context then
+            context:report(i, #unique, string.format("Update AI Settings: %d of %d", i, #unique))
+        end
+    end
+    for i = #result.results + 1, #unique do table.insert(result.pending_ai_ids, unique[i]) end
+    result.ai_updated = #result.ai_updated_ids
+    result.complete = #result.pending_ai_ids == 0
+    result.success = result.complete and #result.ai_failed_ids + #result.missing_ids + #result.unsupported_ids == 0
+    return result
+end
+
+-- Paths cannot distinguish a virtual copy from its master. Never fall back to selection.
+function DevelopHandler.updateAISettings(args, context)
+    if (args.photo_id == nil) == (args.photo_ids == nil) then error("Pass exactly one of photo_id or photo_ids") end
+    requireDryRun(args)
+    local catalog = LrApplication.activeCatalog()
+    local dryRun = args.dry_run == true
+    return DevelopSession.run("update_ai_settings", catalog, false, function()
+        if args.photo_ids ~= nil then return updateAIBatch(catalog, args.photo_ids, dryRun, context) end
+        local id = args.photo_id
+        requireLocalId(id)
+        local photo = PhotoLookup.resolveOneForWrite(catalog, id)
+        if not photo or tonumber(photo.localIdentifier) ~= id then error("Photo not found: " .. tostring(id)) end
+        if type(photo.updateAISettings) ~= "function" then error("Lightroom does not support updateAISettings") end
+        local count, reason = updateOneAI(catalog, photo, dryRun, function() return context and context:isCanceled() end)
+        if count == nil then error(reason or "Cancelled. Check AI Edit Status before retrying.") end
+        return { success = true, photo_id = tostring(id), dry_run = dryRun, ai_components = count }
     end)
 end
 
@@ -1194,9 +1282,36 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
     return result
 end
 
+local function presetPlan(args)
+    local selected = findPreset(args)
+    local function settings()
+        return withoutVolatileIds(normalizedPresetSettings(selected.preset))
+    end
+    return {
+        selector = { preset_uuid = selected.uuid, preset_scope = selected.scope },
+        settings = settings,
+        apply = function(photo, expected)
+            local applied
+            if selected.scope == "plugin" then
+                applied = photo:applyDevelopPreset(selected.preset, _PLUGIN)
+            else
+                applied = photo:applyDevelopPreset(selected.preset)
+            end
+            if applied ~= false then Revision.wrote(photo, expected, ALLOWED_DEVELOP_SETTING_LOOKUP) end
+            return applied
+        end,
+        preset = selected,
+    }
+end
+
 function DevelopHandler.applyDevelopPreset(args, context)
+    if args.idempotency_key then
+        args.batch_action = "apply_develop_preset"
+        return DevelopHandler.resumeOperation(args, context)
+    end
     args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", MAX_BULK_PHOTO_IDS)
-    local selectedPreset = findPreset(args)
+    local plan = presetPlan(args)
+    local selectedPreset = plan.preset
     requireDryRun(args)
 
     local catalog = LrApplication.activeCatalog()
@@ -1209,14 +1324,10 @@ function DevelopHandler.applyDevelopPreset(args, context)
         return previewDevelopSettings(catalog, resolved, normalizedPresetSettings(selectedPreset.preset), true)
     end
 
-    local expectedAI = AIMaskData.scan(callPresetMethod(selectedPreset.preset, "getSetting")).count
-    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context, function(photo)
-        if selectedPreset.scope == "plugin" then
-            photo:applyDevelopPreset(selectedPreset.preset, _PLUGIN)
-        else
-            photo:applyDevelopPreset(selectedPreset.preset)
-        end
-    end)
+    local values = callPresetMethod(selectedPreset.preset, "getSetting")
+    local expectedAI = AIMaskData.scan(values).count
+    local batch = applyDevelopBatch(catalog, "Apply Develop Preset", resolved, expectedAI, context,
+        function(photo) return plan.apply(photo, values) end)
     local message = batch.message
     if expectedAI > 0 and #batch.applied > 0 and message then
         message = message .. " Reapplying the preset to changed photos stacks their masks."
@@ -1245,13 +1356,23 @@ function DevelopHandler.applyDevelopPreset(args, context)
     }
 end
 
-function DevelopHandler.copyDevelopSettings(args, context)
+local function copyValues(sourceSettings, keys)
+    local toApply = {}
+    if keys then
+        for _, key in ipairs(keys) do toApply[key] = sourceSettings[key] end
+        toApply = withIncrementalWhiteBalance(toApply)
+    else
+        for key, value in pairs(sourceSettings) do
+            if key ~= "orientation" then toApply[key] = value end
+        end
+    end
+    return AIMaskData.withoutComputedData(toApply)
+end
+
+local function copyPlan(catalog, args)
     args.source_id = requirePhotoId(args.source_id, "source_id")
-    args.target_ids = requirePhotoIdArray(args.target_ids, "target_ids", MAX_BULK_PHOTO_IDS)
     requireDevelopSettingWhitelist(args.settings)
     requireDryRun(args)
-
-    local catalog = LrApplication.activeCatalog()
     local sourceSettings
 
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
@@ -1264,14 +1385,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         sourceSettings = source:getDevelopSettings()
     end)
 
-    local toApply = sourceSettings
-    if args.settings then
-        toApply = {}
-        for _, key in ipairs(args.settings) do
-            toApply[key] = sourceSettings[key]
-        end
-        toApply = withIncrementalWhiteBalance(toApply)
-    end
+    local toApply = copyValues(sourceSettings, args.settings)
     if type(toApply.MaskGroupBasedCorrections) == "table" and #toApply.MaskGroupBasedCorrections > 0 then
         local safe, reason = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, source)
         if not safe then
@@ -1279,18 +1393,53 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 .. " Name the settings to copy with settings to leave masks out.", 0)
         end
     end
-    toApply = AIMaskData.withoutComputedData(toApply)
-    if not args.settings then toApply.orientation = nil end
+    return {
+        source = source,
+        selector = { source_id = tostring(source.localIdentifier), settings = args.settings },
+        settings = function() return copyValues(source:getDevelopSettings(), args.settings) end,
+        values = toApply,
+        apply = function(photo)
+            local applied = photo:applyDevelopSettings(toApply, "Copy Develop Settings")
+            if applied ~= false then Revision.wrote(photo, toApply, ALLOWED_DEVELOP_SETTING_LOOKUP) end
+            return applied
+        end,
+    }
+end
+
+function DevelopHandler.resumeOperation(args, context)
+    local catalog = LrApplication.activeCatalog()
+    return BatchReceipt.run(catalog, args, context, {
+        plan = function(action, selector)
+            if action == "apply_develop_preset" then return presetPlan(selector) end
+            if action == "copy_develop_settings" then return copyPlan(catalog, selector) end
+            error("Unknown batch action", 0)
+        end,
+        resolve = function(ids)
+            return resolveDevelopTargets(catalog, requirePhotoIdArray(ids, "targets", MAX_BULK_PHOTO_IDS), false)
+        end,
+        updateAI = updateAI,
+        verifyAI = verifyAIUpdates,
+        withoutVolatileIds = withoutVolatileIds,
+    })
+end
+
+function DevelopHandler.copyDevelopSettings(args, context)
+    if args.idempotency_key then
+        args.batch_action = "copy_develop_settings"
+        return DevelopHandler.resumeOperation(args, context)
+    end
+    args.target_ids = requirePhotoIdArray(args.target_ids, "target_ids", MAX_BULK_PHOTO_IDS)
+    local catalog = LrApplication.activeCatalog()
+    local plan = copyPlan(catalog, args)
+    local toApply = plan.values
 
     local resolved = resolveDevelopTargets(catalog, args.target_ids, args.dry_run)
     if args.dry_run then
         return previewDevelopSettings(catalog, resolved, toApply)
     end
 
-    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, AIMaskData.scan(toApply).count, context,
-        function(photo)
-            photo:applyDevelopSettings(toApply, "Copy Develop Settings")
-        end)
+    local batch = applyDevelopBatch(catalog, "Copy Develop Settings", resolved, AIMaskData.scan(toApply).count,
+        context, plan.apply)
 
     Log.info(string.format("Copied develop settings from %s to %d photos (AI masks recomputed: %d, failed: %d)%s",
         args.source_id, #batch.applied, batch.aiUpdated, #batch.aiFailed, batch.complete and "" or ", cancelled"))
@@ -1373,6 +1522,7 @@ function DevelopHandler.matchPhotoStyle(args)
                 end)
                 catalog:withWriteAccessDo('Match Photo Style', function()
                     entry.photo:applyDevelopSettings(settings)
+                    Revision.wrote(entry.photo, settings)
                 end)
                 results[#results + 1] = {
                     photo_id = tostring(entry.id), snapshot = snapshot, settings_changed = changed,
@@ -1394,7 +1544,7 @@ end
 
 -- Per-photo settings for many photos: every item is checked before the one
 -- write gate opens, so a bad item writes nothing.
-local function setDevelopSettingsBatch(args)
+local function resolveSettingsBatch(args)
     if args.photo_id ~= nil or args.settings ~= nil then
         error("Provide photo_id and settings, or items, not both")
     end
@@ -1406,6 +1556,8 @@ local function setDevelopSettingsBatch(args)
     for _ in pairs(items) do count = count + 1 end
     if count ~= #items then error("items must be an array") end
 
+    local checked = require 'CheckedDevelop'
+    local inspect = checked.validate(args, items)
     local ids, seen = {}, {}
     for i, item in ipairs(items) do
         if type(item) ~= "table" then error(itemName(i) .. " must be an object") end
@@ -1427,16 +1579,67 @@ local function setDevelopSettingsBatch(args)
             local key = tostring(entry.photo.localIdentifier)
             if byPhoto[key] then error(itemName(i) .. " names the same photo as " .. itemName(byPhoto[key])) end
             byPhoto[key] = i
-            photos[#photos + 1] = { photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings) }
+            photos[#photos + 1] = {
+                photo = entry.photo, settings = withIncrementalWhiteBalance(items[i].settings),
+                expected = items[i].expected_revision,
+            }
         else
             missing[#missing + 1] = tostring(entry.id)
         end
     end
 
+    return catalog, photos, missing, inspect
+end
+
+local function resolveReview(request)
+    if request.items then
+        if request.ai_photo_ids then error("Choose settings or AI updates") end
+        for _, item in ipairs(request.items) do requireLocalId(item.photo_id) end
+        return resolveSettingsBatch({ items = request.items, dry_run = true })
+    end
+    local ids = request.ai_photo_ids
+    if type(ids) ~= "table" or #ids < 1 or #ids > 100 then error("Provide 1 to 100 IDs") end
+    local seen = {}
+    for _, id in ipairs(ids) do
+        requireLocalId(id)
+        if seen[id] then error("Duplicate AI target") end
+        seen[id] = true
+    end
+    local catalog = LrApplication.activeCatalog()
+    local targets, missing = {}, {}
+    for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, ids)) do
+        if entry.photo then
+            targets[#targets + 1] = { photo = entry.photo, ai = { update = updateAI, verify = confirmAI } }
+        else
+            missing[#missing + 1] = tostring(entry.id)
+        end
+    end
+    return catalog, targets, missing
+end
+
+function DevelopHandler.previewBatch(args, context)
+    return require('BatchReview').preview(args, context, resolveReview)
+end
+
+function DevelopHandler.approveBatch(args, context)
+    if args.decision ~= "approve" then error("Explicit approval required") end
+    local function apply()
+        return require('BatchReview').apply(args.proposal, context, resolveReview)
+    end
+    if args.proposal.request.ai_photo_ids then
+        return DevelopSession.run("approve_batch", LrApplication.activeCatalog(), false, apply)
+    end
+    return apply()
+end
+
+local function setDevelopSettingsBatch(args, context)
+    local catalog, photos, missing, inspect = resolveSettingsBatch(args)
+    if inspect then return require('CheckedDevelop').run(catalog, photos, missing, args, context) end
     if #photos > 0 then
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do
                 target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
+                Revision.wrote(target.photo, target.settings)
             end
         end)
     end
@@ -1446,10 +1649,13 @@ local function setDevelopSettingsBatch(args)
     return { success = true, applied = #photos, missing = missing }
 end
 
-function DevelopHandler.setDevelopSettings(args)
-    if args.items ~= nil then return setDevelopSettingsBatch(args) end
+function DevelopHandler.setDevelopSettings(args, context)
+    if args.checked ~= nil then args = args.checked end
+    if args.items ~= nil then return setDevelopSettingsBatch(args, context) end
     args.photo_id = requirePhotoId(args.photo_id, "photo_id")
     requireDevelopSettingsObject(args.settings)
+    local checked = require 'CheckedDevelop'
+    local inspect = checked.validate(args, { args })
 
     local catalog = LrApplication.activeCatalog()
     local applied = false
@@ -1459,8 +1665,18 @@ function DevelopHandler.setDevelopSettings(args)
         error("Photo not found: " .. args.photo_id)
     end
 
+    if inspect then
+        local target = { photo = photo, settings = withIncrementalWhiteBalance(args.settings),
+            expected = args.expected_revision }
+        local result = checked.run(catalog, { target }, {}, args, context)
+        result.photo_id = args.photo_id
+        return result
+    end
+
     catalog:withWriteAccessDo("Set Develop Settings", function()
-        photo:applyDevelopSettings(withIncrementalWhiteBalance(args.settings), "Set Develop Settings")
+        local values = withIncrementalWhiteBalance(args.settings)
+        photo:applyDevelopSettings(values, "Set Develop Settings")
+        Revision.wrote(photo, values)
         applied = true
     end)
 
@@ -1531,6 +1747,7 @@ local function restoreCrop(catalog, photo, before)
     local wrote = LrTasks.pcall(function()
         catalog:withWriteAccessDo("Set Crop (restore)", function()
             photo:applyDevelopSettings(before, "Set Crop (restore)")
+            Revision.wrote(photo, before)
         end)
     end)
     return wrote and DevelopSession.waitFor(function()
@@ -1568,7 +1785,9 @@ local function setCropOn(catalog, photo, photoId, left, top, right, bottom, rela
         CropLeft = storedLeft, CropTop = storedTop, CropRight = storedRight, CropBottom = storedBottom, CropAngle = 0,
     }
     catalog:withWriteAccessDo("Set Crop", function()
+        frame.requireCurrent(photo)
         photo:applyDevelopSettings(crop, "Set Crop")
+        Revision.wrote(photo, crop)
     end)
 
     local after, kept
@@ -1718,6 +1937,7 @@ local function denoisePhoto(catalog, photo, amount)
     end
 
     local change = hasDenoise and panel.denoiseState and true or false
+    Revision.controller(photo)
     local ok, err = LrTasks.pcall(function()
         if change then
             LrDevelopController.changeDenoiseAmount(amount)
@@ -1901,6 +2121,7 @@ local function changeProcessVersion(catalog, photo, version, state)
             ok, err = LrTasks.pcall(function()
                 catalog:withWriteAccessDo("Change Process Version", function()
                     photo:applyDevelopSettings({ ProcessVersion = rawVersions[version] })
+                    Revision.invalidate(photo)
                 end)
             end)
             confirmed = ok and DevelopSession.waitFor(function()

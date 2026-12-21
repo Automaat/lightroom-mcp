@@ -4,7 +4,7 @@
 
 Upstream repository: `https://github.com/Automaat/lightroom-mcp`
 
-Detect available tools at runtime because main can differ from the installed release. Enable `LIGHTROOM_MCP_TOOLSETS=develop` in the MCP server environment for this workflow, or `develop,masks` for local masks (`all` enables both). In the desktop bundle, set **Enabled toolsets**. Restart the server after changing the setting; the default exposes only core catalog and metadata tools.
+Detect available tools at runtime because main can differ from the installed release. Enable `LIGHTROOM_MCP_TOOLSETS=develop` in the MCP server environment for this workflow, or `develop,masks` for local masks. The `all` option enables every group, including future additions. In the desktop bundle, set **Enabled toolsets**. Restart the server after changing the setting. The default exposes only core catalog and metadata tools.
 
 ## Why it helps
 
@@ -15,7 +15,7 @@ The integration adds the missing feedback loop:
 - `get_photo_preview`, `get_photo_previews` and `get_photo_stats`: inspect cached JPEGs and measurements for culling.
 - `set_develop_settings`: apply bounded global/HSL/detail settings.
 - `create_develop_snapshot`, `list_develop_snapshots`, `apply_develop_snapshot`, and `delete_develop_snapshot`: save and restore a photo's Develop state and manage its snapshots.
-- `export_photos`: render the actual Lightroom result for visual comparison.
+- `export_photos`: render the actual Lightroom result for visual comparison. When available, request `include_manifest: true` for up to 100 inputs. Keep the returned `catalog_id` and `manifest` together for local proofing. Pair only `exported` rows by UUID and final path. Leave uncertain mappings unverified.
 - `copy_develop_settings`: apply an approved subset to a cluster.
 - `get_develop_preset`: read exact historical preset settings.
 - `compare_develop_presets`: diff an approved look and a versioned candidate.
@@ -30,9 +30,17 @@ The integration adds the missing feedback loop:
 
 This improves setting selection. It does not by itself create a canonical preset XMP.
 
+## Adjustment examples
+
+Use the approved photo ID and a mask ID from `list_masks`. Check the tool list first. Apply only the requested change and verify each pass.
+
+- For `set_develop_settings`, a `settings` example is `{"Exposure2012": 0.5, "SaturationAdjustmentOrange": -10}`. A separate curve pass can use `{"ToneCurvePV2012": [0, 0, 64, 48, 192, 210, 255, 255]}`.
+- For `set_mask_adjustments`, an `adjustments` example is `{"local_Exposure": 0.5, "local_Shadows": -20}`.
+- For `set_mask_curves`, a `curves` example is `{"main": [0, 0, 128, 140, 255, 255]}`. Read the flat array as alternating input and output values.
+
 ## Current gaps
 
-- Export returns a destination and count, not exact output filenames. Export one representative per unique folder and inspect the new file.
+- For older versions without an export manifest, export one representative per unique folder and inspect the new file.
 - No virtual-copy, undo, or reset tool.
 - Adobe's SDK creates plugin-managed presets that are hidden from the Develop panel. Use versioned names and export/import the accepted file, or create a visible canonical preset through Lightroom's UI.
 - A preset can be exported only when Lightroom exposes a backing file. Built-in presets can lack one, and the backing format is determined by Lightroom.

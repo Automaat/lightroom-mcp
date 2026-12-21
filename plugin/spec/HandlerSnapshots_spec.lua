@@ -60,6 +60,7 @@ describe('develop snapshots', function()
         end
         helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
         package.loaded.HandlerSnapshots = nil
+        package.loaded.DevelopRevision = nil
         handler = require 'HandlerSnapshots'
     end)
     after_each(function() package.loaded.DevelopSession = originalSession end)

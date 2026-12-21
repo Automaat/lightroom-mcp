@@ -30,7 +30,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: server/package-lock.json
 
@@ -48,6 +48,15 @@ jobs:
 
       - name: Test
         run: npm run test:coverage -- --ci --reporters=default
+
+      - name: Test offline inference without optional packages
+        run: node scripts/test-packaged-inference.mjs dist/index.js
+
+      - name: Test culling board in Chrome
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run test:board
+        env:
+          CULLING_BROWSER_CHANNEL: chrome
 
       - name: Live kit tests
         working-directory: .
@@ -70,7 +79,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.15.0'
+          node-version: '26.15.1'
 
       - name: Assert all version sources agree
         run: node scripts/bump-version.mjs --check

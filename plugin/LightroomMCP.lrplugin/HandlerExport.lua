@@ -8,9 +8,11 @@ local LrTasks = import 'LrTasks'
 local JSON = require 'JSON'
 local KeywordTree = require 'KeywordTree'
 local PhotoLookup = require 'PhotoLookup'
+local PhotoSources = require 'PhotoSources'
 local Log = require 'Log'
 local ExportPresets = require 'ExportPresets'
 local ExportSettings = require 'ExportSettings'
+local ExportManifest = require 'ExportManifest'
 
 local ExportHandler = {}
 
@@ -189,9 +191,46 @@ local function exportRunning(now)
         and now - currentRun.lastPhotoAt < (currentRun.staleAfter or STALE_PHOTO_SECONDS)
 end
 
+-- Legacy aggregate reporting assigns unidentifiable renditions to an unused
+-- slot. Never use that fallback to identify a proof.
+local function countGroup(group, outcomes, skip, failed)
+    local inGroup, rendered = {}, {}
+    for _, photo in ipairs(group) do inGroup[tostring(photo.localIdentifier)] = true end
+    for _, outcome in ipairs(outcomes) do
+        local key = outcome.id
+        if not inGroup[key] or rendered[key] then
+            key = tostring(group[1].localIdentifier)
+            for _, photo in ipairs(group) do
+                local id = tostring(photo.localIdentifier)
+                if not rendered[id] then key = id break end
+            end
+        end
+        rendered[key] = true
+        if outcome.reason then failed[#failed + 1] = { id = key, reason = outcome.reason } end
+    end
+    local skipped = 0
+    for _, photo in ipairs(group) do
+        local key = tostring(photo.localIdentifier)
+        if not rendered[key] then
+            if skip then
+                skipped = skipped + 1
+            else
+                failed[#failed + 1] = { id = key, reason = "Lightroom rendered no file" }
+            end
+        end
+    end
+    return skipped
+end
+
 local function runExport(args, context, run)
     if not args.photo_ids or #args.photo_ids == 0 then
         error("photo_ids is required")
+    end
+    if args.include_manifest ~= nil and type(args.include_manifest) ~= "boolean" then
+        error("include_manifest must be a boolean")
+    end
+    if args.include_manifest and #args.photo_ids > 100 then
+        error("include_manifest accepts at most 100 photo_ids")
     end
 
     local preset
@@ -270,7 +309,8 @@ local function runExport(args, context, run)
     -- its own catalog access during rendering.
     local photosToExport = {}
     local missingIds = {}
-    for _, entry in ipairs(PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)) do
+    local entries = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
+    for _, entry in ipairs(entries) do
         if entry.photo then
             table.insert(photosToExport, entry.photo)
         else
@@ -281,6 +321,7 @@ local function runExport(args, context, run)
     if #photosToExport == 0 then
         error("No photos found to export")
     end
+    local manifest = args.include_manifest and ExportManifest.new(catalog, entries, photosToExport) or nil
 
     local presetFolder
     if not destination and exportSettings.LR_export_destinationType == 'specificFolder' then
@@ -355,45 +396,31 @@ local function runExport(args, context, run)
                 exportSettings = groupSettings,
             }
             exportSession:doExportOnCurrentTask()
-            local inGroup = {}
-            for _, groupPhoto in ipairs(group) do inGroup[tostring(groupPhoto.localIdentifier)] = true end
-            local rendered = {}
+            local outcomes = {}
             for _, rendition in exportSession:renditions() do
                 -- Matched by id, not object identity: a skipped photo has no
                 -- rendition, so the session's order does not name the photo.
                 local key = rendition.photo and tostring(rendition.photo.localIdentifier)
-                if not key or not inGroup[key] or rendered[key] then
-                    key = nil
-                    for _, groupPhoto in ipairs(group) do
-                        local id = tostring(groupPhoto.localIdentifier)
-                        if not rendered[id] then key = id break end
-                    end
-                end
-                key = key or tostring(group[1].localIdentifier)
-                rendered[key] = true
                 local ok, pathOrMessage = rendition:waitForRender()
-                if ok and LrFileUtils.exists(pathOrMessage) then
+                local exists = ok and type(pathOrMessage) == "string" and LrFileUtils.exists(pathOrMessage)
+                local reason
+                if exists and (not manifest or exists == "file") then
                     exportedCount = exportedCount + 1
                     if context and #group > 1 then context:report(exportedCount, #photosToExport, name) end
                 else
-                    failed[#failed + 1] = {
-                        id = key,
-                        reason = ok and "Lightroom wrote no file" or tostring(pathOrMessage),
-                    }
+                    reason = ok and "Lightroom wrote no file" or tostring(pathOrMessage)
                 end
+                outcomes[#outcomes + 1] = { id = key, path = pathOrMessage, reason = reason }
             end
-            for _, groupPhoto in ipairs(group) do
-                local key = tostring(groupPhoto.localIdentifier)
-                if not rendered[key] then
-                    if collisionHandling == 'skip' then
-                        skippedCount = skippedCount + 1
-                    else
-                        failed[#failed + 1] = { id = key, reason = "Lightroom rendered no file" }
-                    end
-                end
+            if manifest then
+                skippedCount = skippedCount + ExportManifest.finishGroup(manifest, index, #group,
+                    outcomes, collisionHandling == 'skip', failed, LrFileUtils)
+            else
+                skippedCount = skippedCount + countGroup(group, outcomes, collisionHandling == 'skip', failed)
             end
         else
-            for _, groupPhoto in ipairs(group) do
+            for i, groupPhoto in ipairs(group) do
+                if manifest then manifest.targets[index + i - 1].status = "failed" end
                 failed[#failed + 1] = { id = tostring(groupPhoto.localIdentifier), reason = settingsError }
             end
         end
@@ -408,6 +435,9 @@ local function runExport(args, context, run)
     return {
         success = #failed == 0,
         exported = exportedCount,
+        catalog_id = manifest and manifest.catalogId,
+        manifest = manifest and manifest.rows,
+        unmatched_renditions = manifest and manifest.unmatched,
         skipped = skippedCount,
         failed = #failed > 0 and failed or nil,
         missing = missingIds,
@@ -440,7 +470,7 @@ end
 -- loading thumb" for over 10 minutes or offer only a full-size preview, while
 -- an export renders the current settings at once (live on LrC 16.0.1). Shares
 -- export_photos' lock, since parallel export sessions write nothing.
-function ExportHandler.renderJpeg(photo, edge)
+function ExportHandler.renderJpeg(photo, edge, cleanup)
     local now = LrDate.currentTime()
     if exportRunning(now) then
         error("export_photos is running, so the photo cannot be rendered now", 0)
@@ -485,6 +515,10 @@ function ExportHandler.renderJpeg(photo, edge)
     if currentRun == run then currentRun = nil end
     if written then LrTasks.pcall(LrFileUtils.delete, written) end
     LrTasks.pcall(LrFileUtils.delete, folder)
+    if cleanup then
+        local checked, exists = LrTasks.pcall(LrFileUtils.exists, folder)
+        if not checked or exists then cleanup.render_folder = folder end
+    end
     if not ok then error(result, 0) end
     return result
 end
@@ -642,10 +676,11 @@ function ExportHandler.exportPhotoMetadata(args)
     -- UI thread and deadlocks inside it on Windows (#124/#134).
     local photos = {}
     local missingIds = {}
+    local scope = "photo_ids"
     if args.photo_ids then
         photos, missingIds = uniquePhotos(catalog, args.photo_ids)
     else
-        photos = catalog:getTargetPhotos() or {}
+        photos, scope = PhotoSources.targets(catalog)
         if #photos > MAX_METADATA_PHOTOS then
             error(string.format("%d photos are selected (or in the filmstrip); export at most %d "
                 .. "at a time by selecting fewer or passing photo_ids", #photos, MAX_METADATA_PHOTOS))
@@ -726,6 +761,7 @@ function ExportHandler.exportPhotoMetadata(args)
     return {
         success = true,
         exported = #records,
+        scope = scope,
         destination = destination,
         missing = missingIds,
     }

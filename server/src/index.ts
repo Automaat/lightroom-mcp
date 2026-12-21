@@ -16,6 +16,8 @@ import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } f
 import { Bridge, type Leader } from "./bridge.js";
 import { brokerPath } from "./broker.js";
 import { parseCli, helpText } from "./cli.js";
+import { verifyExport } from "./verify-export.js";
+import { inferImage } from "./local-inference.js";
 import { VERSION } from "./version.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { ConnectionLossDeadline } from "./connection-loss.js";
@@ -33,10 +35,14 @@ import {
   lightroomModulesDir,
 } from "./install-plugin.js";
 
-// The plug-in stops these at a chunk boundary on cancel (CatalogWrite.lua),
+// The plug-in stops these between chunks or individual photos on cancel,
 // so a timed-out call is cancelled. Others are left to finish: an export
 // cancelled on timeout would drop the remaining_ids its late reply carries.
-const CHUNKED_WRITE_ACTIONS = new Set(["set_keywords", "set_location", "set_gps", "set_metadata"]);
+const CHUNKED_WRITE_ACTIONS = new Set([
+  "approve_batch",
+  "set_keywords", "set_location", "set_gps", "set_metadata", "apply_metadata_preset",
+  "build_smart_previews", "remove_smart_previews", "rotate_photos", "compare_edits",
+]);
 const WRITE_ACTIONS = new Set(TOOL_CONTRACTS.filter((tool) => !tool.annotations.readOnlyHint).map((tool) => tool.name));
 // Keep this interval in sync with HEARTBEAT_INTERVAL_SECONDS in
 // PluginInfoProvider.lua. See heartbeat.ts for what this drives.
@@ -82,6 +88,34 @@ async function main() {
   }
   if (cli.command === "install-plugin") {
     runInstallPlugin();
+    return;
+  }
+  if (cli.command === "infer-image") {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    process.on("SIGINT", cancel);
+    process.on("SIGTERM", cancel);
+    try {
+      const report = await inferImage({
+        ...cli, allowProcessing: true, python: process.env.LIGHTROOM_MCP_INFERENCE_PYTHON,
+      }, controller.signal);
+      process.stdout.write(JSON.stringify(report) + "\n");
+      process.exitCode = report.ok ? 0 : 1;
+    } finally {
+      process.off("SIGINT", cancel);
+      process.off("SIGTERM", cancel);
+    }
+    return;
+  }
+  if (cli.command === "verify-export") {
+    try {
+      const report = verifyExport(cli.manifest);
+      process.stdout.write(JSON.stringify(report) + "\n");
+      process.exitCode = report.ok ? 0 : 1;
+    } catch {
+      console.error("Cannot read export manifest. Check the file, rows and expectations.");
+      process.exitCode = 2;
+    }
     return;
   }
 
@@ -165,7 +199,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
     timeoutMs: requestTimeoutMs,
     actionTimeoutsMs: actionTimeoutsMs(requestTimeoutMs, PING_TIMEOUT_MS),
     isWriteAction: (action) => WRITE_ACTIONS.has(action),
-    cancelsOnTimeout: (action) => CHUNKED_WRITE_ACTIONS.has(action),
+    cancelsOnTimeout: (action) => action === "audit_catalog" || action === "preview_batch" || CHUNKED_WRITE_ACTIONS.has(action),
   });
   const liveness = new PluginLiveness();
   const unresponsive = new UnresponsiveReporter({
@@ -244,6 +278,7 @@ function startLeader(REQUEST_PORT: number, RESPONSE_PORT: number, requestTimeout
 
   const callTool = createCallToolHandler({
     dispatcher,
+    connectionGeneration: () => liveness.connectionGeneration(),
     isReady: () => socketsConnected() && liveness.isUsable(),
     notReadyMessage: () => {
       if (socketsConnected()) return unresponsive.current();

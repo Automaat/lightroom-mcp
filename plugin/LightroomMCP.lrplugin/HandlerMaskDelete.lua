@@ -5,6 +5,7 @@ local LrTasks = import 'LrTasks'
 local DevelopSession = require 'DevelopSession'
 local Log = require 'Log'
 local PhotoLookup = require 'PhotoLookup'
+local Revision = require 'DevelopRevision'
 
 local MaskDeleteHandler = {}
 
@@ -422,6 +423,7 @@ local function deleteEmptyMasks(args)
         local groupsBefore = countGroups(catalog, photos)
         catalog:withWriteAccessDo("Delete Empty Masks", function()
             catalog:deleteAllEmptyMasks(photos)
+            for _, photo in ipairs(photos) do Revision.invalidate(photo) end
         end)
         local groupsAfter = countGroups(catalog, photos)
         for _, photo in ipairs(photos) do

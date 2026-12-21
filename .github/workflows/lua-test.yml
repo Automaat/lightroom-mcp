@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - 'plugin/**'
+      - 'tests/e2e/live/RenderProbe.lua'
       - '.busted'
       - '.github/workflows/lua-test.yml'
   pull_request:
     branches: [main]
     paths:
       - 'plugin/**'
+      - 'tests/e2e/live/RenderProbe.lua'
       - '.busted'
       - '.github/workflows/lua-test.yml'
 

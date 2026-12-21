@@ -1,36 +1,56 @@
 import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import jpeg from 'jpeg-js';
 import { createMcpServer } from '../src/create-server.js';
 import { parseToolsets } from '../src/toolsets.js';
 import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
 import { publishedInputSchema } from '../src/list-tools-handler.js';
-import type { CallOptions, PluginResponse } from '../src/dispatcher.js';
+import { Dispatcher, type CallOptions, type PluginResponse } from '../src/dispatcher.js';
 import type { ToolCaller } from '../src/broker.js';
 import type { ToolResponse } from '../src/tool-handler.js';
 import { parseAllowedCatalogs } from '../src/catalog-guard.js';
 import path from 'node:path';
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
+  update_visual_index: 'destructive',
+  suggest_photo_metadata: 'read-only',
+  apply_photo_suggestions: 'destructive',
+  search_immich: 'read-only',
+  search_visual_index: 'read-only',
+  suggest_corrections: 'read-only',
   search_photos: 'read-only',
   get_selected_photos: 'read-only',
+  resolve_photo_uuids: 'read-only',
   get_photo_metadata: 'read-only',
   summarize_develop_settings: 'read-only',
   get_photo_preview: 'read-only',
   get_photo_previews: 'read-only',
+  get_culling_board: 'read-only',
   get_photo_stats: 'read-only',
   find_duplicate_groups: 'read-only',
   set_gps: 'destructive',
   set_location: 'destructive',
   set_metadata: 'destructive',
+  list_metadata_presets: 'read-only',
+  apply_metadata_preset: 'destructive',
   set_ai_metadata: 'destructive',
   get_ai_metadata: 'read-only',
   get_catalog_info: 'read-only',
+  get_operation_status: 'read-only',
   list_folders: 'read-only',
   get_folder_photos: 'read-only',
   resolve_photo_ids: 'read-only',
   list_collections: 'read-only',
+  get_publish_status: 'read-only',
+  preview_favorites: 'read-only',
+  create_favorites_collection: 'additive',
+  audit_catalog: 'read-only',
   create_collection: 'additive',
   create_smart_collection: 'additive',
+  get_smart_collection_rules: 'read-only',
+  set_smart_collection_rules: 'destructive',
+  rename_collection: 'destructive',
+  move_collection: 'destructive',
   add_to_collection: 'additive',
   get_collection_photos: 'read-only',
   remove_from_collection: 'destructive',
@@ -44,6 +64,9 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_rating_and_flag: 'destructive',
   undo_last_step: 'destructive',
   remove_photos_from_catalog: 'destructive',
+  build_smart_previews: 'additive',
+  remove_smart_previews: 'destructive',
+  rotate_photos: 'destructive',
   set_color_label: 'destructive',
   import_photos: 'additive',
   export_photos: 'destructive',
@@ -57,8 +80,14 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   export_develop_settings: 'destructive',
   apply_develop_preset: 'destructive',
   copy_develop_settings: 'destructive',
+  resume_operation: 'destructive',
   match_photo_style: 'destructive',
+  compare_edits: 'destructive',
+  preview_batch: 'read-only',
+  approve_batch: 'destructive',
   set_develop_settings: 'destructive',
+  get_point_colors: 'read-only',
+  edit_point_colors: 'destructive',
   get_lens_blur: 'read-only',
   set_lens_blur: 'destructive',
   get_develop_range: 'read-only',
@@ -86,6 +115,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   delete_masks: 'destructive',
   set_mask_adjustments: 'destructive',
   get_mask: 'read-only',
+  set_mask_visibility: 'destructive',
   invert_mask: 'destructive',
   create_mask: 'additive',
   create_mask_batch: 'additive',
@@ -211,14 +241,16 @@ describe('read-only mode', () => {
   });
 });
 
-async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean } = {}): Promise<Pair> {
+async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean; protocolVersion?: string; receiptSecret?: string } = {}): Promise<Pair> {
   const server = createMcpServer({
     isReady: () => opts.ready ?? true,
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: null })),
     },
-  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false });
-  const client = new Client({ name: 'test-client', version: '1.0.0' });
+  }, { toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false, receiptSecret: opts.receiptSecret });
+  const client = new Client({ name: 'test-client', version: '1.0.0' }, {
+    supportedProtocolVersions: opts.protocolVersion ? [opts.protocolVersion] : undefined,
+  });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return { server, client };
@@ -226,6 +258,79 @@ async function connect(opts: { ready?: boolean; call?: CallFn; toolsets?: string
 
 describe('createMcpServer', () => {
   let pair: Pair | null = null;
+
+  it('keeps checked Develop arguments out of legacy writes and scopes the operation receipt', async () => {
+    const wire: Record<string, unknown>[] = [];
+    pair = await connect({ toolsets: 'develop', call: async (_name, args) => {
+      wire.push(args as Record<string, unknown>);
+      return { id: '1', result: {} };
+    } });
+    const name = 'set_develop_settings';
+    const item = { photo_id: 1, settings: { Exposure2012: 1 } };
+    const operation_id = 'e'.repeat(32);
+    const batch = { items: [{ ...item, expected_revision: 'f'.repeat(64) }] };
+    for (const args of [item, { ...item, dry_run: true }, { ...batch, operation_id },
+      { ...item, pre_edit_snapshot: true }, { ...item, verify: true }]) {
+      expect((await pair.client.callTool({ name, arguments: args })).isError).toBeFalsy();
+    }
+    await pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } });
+    expect(wire[0]).toEqual(item);
+    for (const args of wire.slice(1, 5)) {
+      expect(Object.keys(args).sort()).toEqual(['checked', 'operation_id']);
+      expect(args.operation_id).toMatch(/^[a-f0-9]{32}$/);
+    }
+    expect(wire[1].checked).toEqual({ ...item, dry_run: true });
+    expect(wire[2].checked).toEqual(batch);
+    expect(wire[2].operation_id).not.toEqual(operation_id);
+    expect(wire[5].operation_id).toEqual(wire[2].operation_id);
+  });
+
+  it('binds receipts to the initiating client across restarts and uses a distinct wire action', async () => {
+    const identity = { catalog_id: 'c'.repeat(64), idempotency_key: 'd'.repeat(64) };
+    const wire: Record<string, unknown>[] = [];
+    for (const [index, secret] of ['a', 'a', 'b'].entries()) {
+      pair = await connect({ toolsets: 'develop', receiptSecret: secret.repeat(64), call: async (name, args) => {
+        expect(name).toBe('resume_operation');
+        wire.push(args as Record<string, unknown>);
+        return { id: '1', result: { complete: true } };
+      } });
+      const request = index === 0
+        ? { name: 'copy_develop_settings', arguments: { ...identity, source_id: 1, target_ids: [2], pre_edit_snapshot: true } }
+        : { name: 'resume_operation', arguments: identity };
+      expect((await pair.client.callTool(request)).isError).toBeFalsy();
+      await pair.client.close();
+      await pair.server.close();
+      pair = null;
+    }
+    expect(wire[0]).toMatchObject({ batch_action: 'copy_develop_settings', pre_edit_snapshot: true });
+    expect(wire[1]).not.toHaveProperty('batch_action');
+    const keys = wire.map((args) => String(args.idempotency_key));
+    expect(keys[0]).not.toBe(identity.idempotency_key);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[1]).not.toBe(keys[2]);
+    expect(keys[1].slice(0, 32)).toBe(keys[2].slice(0, 32));
+    expect(wire[0].operation_id).not.toBe(wire[1].operation_id);
+  });
+
+  it('rejects unscoped receipts, invalid combinations and forged resume payloads before dispatch', async () => {
+    const call = jest.fn<CallFn>();
+    const identity = { catalog_id: 'c'.repeat(64), idempotency_key: 'd'.repeat(64) };
+    pair = await connect({ toolsets: 'develop', receiptSecret: '', call });
+    expect((await pair.client.callTool({ name: 'resume_operation', arguments: identity })).isError).toBe(true);
+    await pair.client.close();
+    await pair.server.close();
+    pair = await connect({ toolsets: 'develop', receiptSecret: 'b'.repeat(64), call });
+    for (const extra of [{ pre_edit_snapshot: true }, { ...identity, dry_run: true }, { idempotency_key: 'x' }]) {
+      const reply = await pair.client.callTool({
+        name: 'apply_develop_preset', arguments: { photo_ids: [1], preset_uuid: 'test', ...extra },
+      });
+      expect(reply.isError).toBe(true);
+    }
+    expect((await pair.client.callTool({
+      name: 'resume_operation', arguments: { ...identity, batch_action: 'copy_develop_settings' },
+    })).isError).toBe(true);
+    expect(call).not.toHaveBeenCalled();
+  });
 
   it('returns static shared instructions to the client on initialize', async () => {
     pair = await connect();
@@ -299,8 +404,8 @@ describe('createMcpServer', () => {
   describe('toolset selection', () => {
     const coreNames = [
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
-      'get_photo_previews', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
-      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'list_folders',
+      'get_photo_previews', 'get_culling_board', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
+      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'get_operation_status', 'list_folders',
       'get_folder_photos', 'resolve_photo_ids', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'delete_collection_set',
@@ -316,10 +421,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 66, ['core', 'develop']],
-      ['masks', 52, ['core', 'masks']],
-      ['develop,masks', 81, ['core', 'develop', 'masks']],
-      ['all', 81, ['core', 'develop', 'masks']],
+      ['develop', 74, ['core', 'develop']],
+      ['masks', 55, ['core', 'masks']],
+      ['develop,masks', 90, ['core', 'develop', 'masks']],
+      ['all', 110, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -329,11 +434,22 @@ describe('createMcpServer', () => {
       expect(first.tools.map((tool) => tool.name)).toEqual(contracts.map((tool) => tool.name));
       first.tools.forEach((tool, index) => {
         expect(tool.description).toBe(contracts[index].description);
-        expect(tool.inputSchema).toEqual(publishedInputSchema(contracts[index].inputSchema));
+        const schema = structuredClone(publishedInputSchema(contracts[index].inputSchema));
+        if (tool.name === 'find_duplicate_groups' && toolsets !== 'all') delete schema.properties?.local_focus;
+        expect(tool.inputSchema).toEqual(schema);
       });
       expect(TOOL_CONTRACTS).toEqual(privateContracts);
       expect(JSON.stringify(await pair.client.listTools())).toBe(JSON.stringify(first));
       expect(pair.client.getServerCapabilities()?.tools).not.toHaveProperty('listChanged');
+    });
+
+    it('requires analysis for local burst focus even on direct calls', async () => {
+      pair = await connect({});
+      const result = await pair.client.callTool({ name: 'find_duplicate_groups', arguments: {
+        photo_ids: [1, 2], rank_keepers: true, local_focus: { mode: 'eyes', catalog_id: 'a'.repeat(64), allow_processing: true },
+      } });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('analysis') }]);
     });
 
     it.each([
@@ -426,6 +542,7 @@ describe('createMcpServer', () => {
     } }, { onprogress: (value) => progress.push(value) }));
 
     expect(progress).toEqual([
+      { progress: 0, message: expect.stringMatching(/^operation_id=[0-9a-f]{32}$/) },
       { progress: 1, total: 2, message: 'a.jpg' },
       { progress: 2, total: 2, message: 'b.jpg' },
     ]);
@@ -447,29 +564,87 @@ describe('createMcpServer', () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ exported: 2 });
   });
 
-  it('forwards client cancel to the running dispatcher request', async () => {
+  it('never counts an operation ID as a Lens Blur setting or suggests recovery before dispatch', async () => {
+    const call = jest.fn<CallFn>();
+    pair = await connect({ toolsets: 'develop', call });
+    for (const args of [{}, { operation_id: 'a'.repeat(32) }, { amount: 500 }]) {
+      const reply = asToolResult(await pair.client.callTool({
+        name: 'set_lens_blur', arguments: { photo_id: 5, ...args },
+      }));
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0].text).toContain('Invalid arguments');
+      expect(reply.content[0].text).not.toContain('get_operation_status');
+    }
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('does not suggest a lookup when the plug-in was not connected', async () => {
+    pair = await connect({ toolsets: 'develop', ready: false });
+    const reply = asToolResult(await pair.client.callTool({
+      name: 'set_lens_blur', arguments: { photo_id: 5, amount: 50 },
+    }));
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0].text).not.toContain('get_operation_status');
+  });
+
+  it('returns a lookup ID on timeout even without progress and accepts a late result without replay', async () => {
+    const sent: { id: string; action: string; params: { operation_id: string } }[] = [];
+    const dispatcher = new Dispatcher({
+      send: (line) => { sent.push(JSON.parse(line) as typeof sent[number]); return true; },
+      getToken: () => 'secret', timeoutMs: 20, isWriteAction: (action) => action === 'apply_develop_preset',
+      log: () => {},
+    });
+    pair = await connect({ toolsets: 'develop', call: dispatcher.call.bind(dispatcher) });
+    const result = asToolResult(await pair.client.callTool({
+      name: 'apply_develop_preset', arguments: { photo_ids: [5], preset_name: 'AI' },
+    }));
+    expect(result.content[0].text).toContain('timeout');
+    const operation_id = /operation_id=([0-9a-f]{32})/.exec(result.content[0].text)?.[1];
+    expect(operation_id).toBeDefined();
+    dispatcher.handleResponseLine(JSON.stringify({ id: sent[0].id, result: { applied: 1 } }));
+    const lookup = pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sent.map((r) => r.action)).toEqual(['apply_develop_preset', 'get_operation_status']);
+    expect(sent[1].params.operation_id).toEqual(sent[0].params.operation_id);
+    dispatcher.handleResponseLine(JSON.stringify({ id: sent[1].id, result: { status: 'completed', result: { applied: 1 } } }));
+    expect(JSON.stringify(await lookup)).toContain('completed');
+  });
+
+  it('announces an ID before cancellation and recovers both lists after the client drops the reply', async () => {
     let entered: () => void = () => {};
     const started = new Promise<void>((resolve) => { entered = resolve; });
     let cancelled: () => void = () => {};
     const stopped = new Promise<void>((resolve) => { cancelled = resolve; });
-    pair = await connect({ call: async (_action, _params, _timeout, options) => {
+    let written: string | undefined;
+    const partial = { complete: false, pending_ai_ids: [1], remaining_ids: ['2'] };
+    pair = await connect({ toolsets: 'develop', call: async (action, params, _timeout, options) => {
+      const key = (params as { operation_id: string }).operation_id;
+      if (action === 'get_operation_status') {
+        expect(key).toBe(written);
+        return { id: '2', result: { status: 'partial', result: partial } };
+      }
+      written = key;
       entered();
       await new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => {
         cancelled(); resolve();
       }, { once: true }));
-      return { id: '1', result: { complete: false } };
+      return { id: '1', result: partial };
     } });
     const controller = new AbortController();
-    const pending = pair.client.callTool({ name: 'export_photos', arguments: {
-      photo_ids: ['1', '2'], destination: '/out',
-    } }, { signal: controller.signal });
+    let operation_id: string | undefined;
+    const pending = pair.client.callTool({ name: 'copy_develop_settings', arguments: {
+      target_ids: ['1', '2'], source_id: '3',
+    } }, { signal: controller.signal, onprogress: ({ message }) => { operation_id = message?.split('=')[1]; } });
     const rejection = expect(pending).rejects.toThrow();
 
     await started;
+    expect(operation_id).toMatch(/^[a-f0-9]{32}$/);
     controller.abort();
 
     await stopped;
     await rejection;
+    const recovered = asToolResult(await pair.client.callTool({ name: 'get_operation_status', arguments: { operation_id } }));
+    expect(JSON.parse(recovered.content[0].text)).toEqual({ status: 'partial', result: partial });
   });
 
   describe('ListTools', () => {
@@ -486,16 +661,16 @@ describe('createMcpServer', () => {
         expect({ name: tool.name, annotations: tool.annotations }).toEqual({
           name: tool.name,
           annotations: classification === 'read-only'
-            ? { readOnlyHint: true, openWorldHint: false }
+            ? { readOnlyHint: true, openWorldHint: tool.name === 'search_immich' }
             : { readOnlyHint: false, destructiveHint: classification === 'destructive', openWorldHint: false },
         });
       }
     });
 
-    it('returns all 81 tools', async () => {
+    it('returns all 110 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(81);
+      expect(tools).toHaveLength(110);
     });
 
     it('includes search_photos and set_develop_settings', async () => {
@@ -525,6 +700,7 @@ describe('createMcpServer', () => {
     const result = await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 914 } });
 
     expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({ photo_id: 914, bytes: 3 });
     expect(result.content).toEqual([
       { type: 'text', text: '{"photo_id":914,"bytes":3}' },
       { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' },
@@ -539,6 +715,10 @@ describe('createMcpServer', () => {
     } }) });
     const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: { photo_ids: [1, 2, 3] } });
     expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({
+      complete: true, remaining_ids: [],
+      previews: [1, 2, 3].map(id => ({ requested_id: id, photo_id: id, image_index: id })),
+    });
     expect(result.content).toEqual([
       { type: 'text', text: JSON.stringify({ complete: true, remaining_ids: [],
         previews: [1, 2, 3].map(id => ({ requested_id: id, photo_id: id, image_index: id })) }) },
@@ -546,11 +726,87 @@ describe('createMcpServer', () => {
     ]);
   });
 
+  it('returns a single numbered sheet in read-only mode and keeps the option server-side', async () => {
+    const data = jpeg.encode({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 192) }).data.toString('base64');
+    const call = jest.fn<CallFn>().mockResolvedValue({ id: '1', result: {
+      complete: false, remaining_ids: [7], previews: [
+        { requested_id: 7, photo_id: 7, freshness: 'unknown', image: { mime_type: 'image/jpeg', data } },
+        { requested_id: '/missing', error: 'Photo not found' },
+      ],
+    } });
+    pair = await connect({ readOnly: true, call });
+    const args = { photo_ids: [7, '/missing', 7], size: 128, contact_sheet: true };
+    const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: args });
+    expect(call.mock.calls[0][1]).toEqual({ photo_ids: args.photo_ids, size: 128 });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      complete: false, remaining_ids: [7], tiles: [
+        { tile: 1, requested_id: 7, photo_id: 7, freshness: 'unknown' },
+        { tile: 2, requested_id: '/missing', error: 'Photo not found' },
+        { tile: 3, requested_id: 7, error: expect.any(String) },
+      ],
+    });
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify(result.structuredContent) },
+      { type: 'image', data: expect.any(String), mimeType: 'image/jpeg' },
+    ]);
+    expect(JSON.stringify(result.structuredContent)).not.toContain(data);
+    const refused = await pair.client.callTool({ name: 'get_photo_previews', arguments: { ...args, save_to: '/tmp/x' } });
+    expect(refused.isError).toBe(true);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('indexes only returned images in a partial batch and keeps failures and remaining IDs', async () => {
+    const error = { requested_id: 1, error: 'missing photo' };
+    const data = 'QUJD'.repeat(100_000);
+    pair = await connect({ call: async () => ({ id: '1', result: {
+      complete: false, remaining_ids: [3],
+      previews: [error, { requested_id: 2, photo_id: 2, image: { mime_type: 'image/jpeg', data } }],
+    } }) });
+    const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: { photo_ids: [1, 2, 3] } });
+    const metadata = {
+      complete: false, remaining_ids: [3],
+      previews: [error, { requested_id: 2, photo_id: 2, image_index: 1 }],
+    };
+    expect(result.structuredContent).toEqual(metadata);
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify(metadata) },
+      { type: 'image', data, mimeType: 'image/jpeg' },
+    ]);
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    expect(bytes(result) - bytes({ content: result.content })).toBe(bytes(metadata) + Buffer.byteLength(',"structuredContent":'));
+  });
+
+  it.each(['2025-03-26', '2025-06-18'])('preserves preview compatibility on MCP %s', async protocolVersion => {
+    pair = await connect({ protocolVersion, call: async () => ({
+      id: '1', result: { photo_id: 1, image: { mime_type: 'image/jpeg', data: 'QUJD' } },
+    }) });
+    expect(pair.server.getNegotiatedProtocolVersion()).toBe(protocolVersion);
+    const result = await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 1 } });
+    expect(result.content).toEqual([
+      { type: 'text', text: '{"photo_id":1}' },
+      { type: 'image', data: 'QUJD', mimeType: 'image/jpeg' },
+    ]);
+    if (protocolVersion === '2025-03-26') expect(result).not.toHaveProperty('structuredContent');
+    else expect(result.structuredContent).toEqual({ photo_id: 1 });
+  });
+
+  it.each([null, 0, 'text', false, [1, 2]] as unknown[])('keeps non-object result %j text-only', async value => {
+    pair = await connect({ call: async () => ({ id: '1', result: value }) });
+    const result = await pair.client.callTool({ name: 'list_collections' });
+    expect(result).not.toHaveProperty('structuredContent');
+    expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(value) }]);
+  });
+
   it('serves the bundled skill prompt with its workflow references', async () => {
     pair = await connect({ ready: false });
     expect(pair.client.getServerCapabilities()).toMatchObject({ prompts: {}, tools: {} });
     const { prompts } = await pair.client.listPrompts();
-    expect(prompts).toHaveLength(1);
+    expect(prompts.map(prompt => prompt.name)).toEqual([
+      'raw-photo-lightroom-preset', 'photo-culling', 'catalog-cleanup', 'photo-keywording',
+      'client-proofing', 'export-quality-control',
+      'wedding-workflow', 'real-estate-editing', 'reference-style-matching',
+    ]);
     expect(prompts[0].name).toBe('raw-photo-lightroom-preset');
     const result = await pair.client.getPrompt({ name: prompts[0].name });
     expect(result.messages).toEqual([{
@@ -560,6 +816,9 @@ describe('createMcpServer', () => {
     expect(result.messages[0].content).toMatchObject({
       text: expect.stringContaining('# RAW-First Lightroom Workflow v2'),
     });
+    const curve = '[0, 0, 64, 48, 192, 210, 255, 255]';
+    expect(result.messages[0].content).toMatchObject({ text: expect.stringContaining(curve) });
+    expect(JSON.stringify(TOOL_CONTRACTS)).not.toContain(curve);
   });
 
   it('rejects an unknown skill prompt', async () => {
@@ -599,11 +858,12 @@ describe('createMcpServer', () => {
       expect(captured).toEqual({ action: 'search_photos', params: { rating: 5 } });
     });
 
-    it('returns pretty-printed JSON text on success', async () => {
+    it('returns the same object as structured data and JSON text on success', async () => {
       const data = { count: 2, items: ['a', 'b'] };
       pair = await connect({ call: async () => ({ id: '1', result: data }) });
       const result = asToolResult(await pair.client.callTool({ name: 'get_selected_photos', arguments: {} }));
       expect(result.isError).toBeFalsy();
+      expect(result).toHaveProperty('structuredContent', data);
       expect(JSON.parse(result.content[0].text)).toEqual(data);
     });
 
@@ -626,6 +886,7 @@ describe('createMcpServer', () => {
       pair = await connect({ call: async () => ({ id: '1', error: 'No catalog open' }) });
       const result = asToolResult(await pair.client.callTool({ name: 'list_collections', arguments: {} }));
       expect(result.isError).toBe(true);
+      expect(result).not.toHaveProperty('structuredContent');
       expect(result.content[0].text).toBe('Error: No catalog open');
     });
 
@@ -687,6 +948,23 @@ describe('LIGHTROOM_MCP_ALLOWED_CATALOGS', () => {
   }
 
   const rating = { name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } };
+
+  it('audits outside allowed catalogs but guards both review collection writes', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Other/catalog.lrcat'));
+    expect((await client.callTool({ name: 'audit_catalog' })).isError).toBeFalsy();
+    expect((await client.callTool({ name: 'create_collection', arguments: { name: 'Review' } })).isError).toBe(true);
+    expect((await client.callTool({
+      name: 'add_to_collection', arguments: { collection_name: 'Review', photo_ids: [1] },
+    })).isError).toBe(true);
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['audit_catalog', 'get_catalog_info', 'get_catalog_info']);
+  });
+
+  it('checks the caller catalog rules before forwarding a status lookup', async () => {
+    const { client, callTool } = await follower(async () => infoReply('/Other/catalog.lrcat'));
+    const reply = await client.callTool({ name: 'get_operation_status', arguments: { operation_id: 'a'.repeat(32) } });
+    expect(reply.isError).toBe(true);
+    expect(callTool.mock.calls.map(([name]) => name)).toEqual(['get_catalog_info']);
+  });
 
   it('refuses every write tool when the open catalog does not match', async () => {
     const { client, callTool } = await follower(async () => infoReply('/Users/me/Pictures/Real.lrcat'));

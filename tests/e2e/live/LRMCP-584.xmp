@@ -1,0 +1,10 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:PresetType="Normal" crs:UUID="5C8E7775B04C4D94AA2420D29B750584"
+    crs:SupportsColor="True" crs:SupportsMonochrome="True"
+    crs:ProcessVersion="15.4" crs:Exposure2012="+1.25" crs:HasSettings="True">
+   <crs:Name><rdf:Alt><rdf:li xml:lang="x-default">LRMCP-584</rdf:li></rdf:Alt></crs:Name>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>

@@ -19,6 +19,10 @@ end
 -- Pure helper namespaces every spec gets unless it installs its own. lower is
 -- ASCII-only here; Lightroom's folds Unicode.
 local defaultImports = {
+    LrFileUtils = {},
+    LrDigest = { SHA256 = { digest = function(path)
+        return string.rep(path == "/private/test.lrcat" and "a" or "b", 64), "binary"
+    end } },
     LrStringUtils = { lower = string.lower },
     LrTasks = { pcall = pcall },
     LrDate = { currentTime = function() return 0 end },
@@ -57,7 +61,7 @@ end
 local VALID_METADATA_KEYS = {}
 for _, key in ipairs({
     -- File / catalog
-    "fileName", "fileSize", "fileFormat", "path", "dimensions",
+    "fileName", "fileSize", "fileFormat", "path", "dimensions", "smartPreviewInfo",
     "rating", "colorNameForLabel", "pickStatus", "keywords",
     "uuid", "isVirtualCopy", "isExported", "croppedDimensions", "dateTimeOriginalISO8601",
     "masterPhoto", "virtualCopies", "orientation", "lastEditTime", "editCount",
@@ -392,7 +396,14 @@ function M.fakeCatalog(opts)
     end
 
     return {
+        getPath = function() return opts.path or "/private/test.lrcat" end,
         getAllPhotos = function() markQuery() return photos end,
+        findPhotoByUuid = function(_, uuid)
+            markQuery()
+            for _, photo in ipairs(photos) do
+                if photo:getRawMetadata("uuid") == uuid then return photo end
+            end
+        end,
         getPhotoByLocalId = function(_, id)
             markQuery()
             for _, photo in ipairs(photos) do
@@ -400,7 +411,10 @@ function M.fakeCatalog(opts)
             end
             return M.fakePhoto({ id = id, __dangling = true })
         end,
+        getTargetPhoto = function() markQuery() return opts.targetPhoto end,
         getTargetPhotos = function() markQuery() return opts.targetPhotos or photos end,
+        getActiveSources = function() markQuery() return opts.activeSources or {} end,
+        getCurrentViewFilter = function() markQuery() return opts.viewFilter, opts.viewPreset end,
         findPhotoByPath = function(_, path, caseSensitive)
             markQuery()
             for _, photo in ipairs(photos) do
@@ -539,6 +553,10 @@ function M.fakeCatalog(opts)
             if collection then
                 collection.isSmartCollection = function() return true end
                 collection.getSearchDescription = function() return searchDesc end
+                collection.setSearchDescription = function(_, desc)
+                    if not insideWriteAccess then error("setSearchDescription outside withWriteAccessDo") end
+                    searchDesc = desc
+                end
                 setsCreatedInWrite[collection] = true
                 for _, method in ipairs({ "getName", "isSmartCollection", "getPhotos", "getSearchDescription" }) do
                     local original = collection[method]

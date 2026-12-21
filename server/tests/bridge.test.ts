@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { createMcpServer } from '../src/create-server.js';
 import { Bridge, NO_OWNER_MESSAGE, unreachableOwnerMessage, type Leader } from '../src/bridge.js';
 import { BrokerClient, BrokerServer, MAX_FRAME_BYTES, OWNER_LOST_MESSAGE, brokerPath, signNonce, type ToolCaller } from '../src/broker.js';
 import { acquireInstanceLock, LockHeldError, type InstanceLock } from '../src/instance-lock.js';
@@ -78,7 +80,7 @@ describe('broker', () => {
   });
 
   async function serve(
-    callTool: (name: string, args: unknown) => Promise<ToolResponse>,
+    callTool: ToolCaller,
     token = 't',
     log: (msg: string) => void = () => {},
   ) {
@@ -95,6 +97,44 @@ describe('broker', () => {
     closers.push(() => client.close());
     return client;
   }
+
+  it('recovers after owner loss only for the originating MCP caller, without resending the write', async () => {
+    let written: string | undefined;
+    let writes = 0;
+    const plugin: ToolCaller = async (name, args) => {
+      const key = (args as { operation_id: string }).operation_id;
+      if (name === 'get_operation_status') {
+        return ok(JSON.stringify({ status: key === written ? 'completed' : 'unknown' }));
+      }
+      writes++;
+      written = key;
+      return new Promise(() => {});
+    };
+    const first = await serve(plugin);
+    let broker = await connect(first.p);
+    const caller = async (readOnly: boolean) => {
+      const server = createMcpServer({ callTool: (...args) => broker.callTool(...args) }, { readOnly });
+      const client = new Client({ name: 'recovery', version: '1' });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(a), client.connect(b)]);
+      closers.push(() => { void client.close(); void server.close(); });
+      return client;
+    };
+    const client = await caller(false);
+    const operation_id = 'e'.repeat(32);
+    const write = client.callTool({ name: 'export_photos', arguments: { photo_ids: [42], destination: '/out', operation_id } });
+    await waitFor(() => written !== undefined);
+    expect(written).not.toEqual(operation_id);
+    first.server.close();
+    expect(JSON.stringify(await write)).toContain(operation_id);
+    broker = await connect((await serve(plugin)).p);
+    const lookup = { name: 'get_operation_status', arguments: { operation_id } };
+    expect(JSON.stringify(await client.callTool(lookup))).toContain('completed');
+    for (const readOnly of [false, true]) {
+      expect(JSON.stringify(await (await caller(readOnly)).callTool(lookup))).toContain('unknown');
+    }
+    expect(writes).toBe(1);
+  });
 
   async function rawHandshake(p: string, token: string) {
     const sock = net.createConnection(p);
@@ -118,6 +158,15 @@ describe('broker', () => {
     return { sock, hello, lines };
   }
 
+  it('requests comparison frames only for followers that opt in', async () => {
+    const { p } = await serve(async (_name, _args, options) =>
+      ok(options?.includeComparison ? 'frames' : 'sheet'));
+    const client = await connect(p);
+    expect(text(await client.callTool('compare_edits', {}))).toBe('sheet');
+    expect(text(await client.callTool('compare_edits', {}, { includeComparison: true }))).toBe('frames');
+    expect(text(await client.callTool('compare_edits', {}))).toBe('sheet');
+  });
+
   it('forwards tool calls and returns the owner response', async () => {
     const { p } = await serve(async (name, args) => ok(`${name}:${JSON.stringify(args)}`));
     const client = await connect(p);
@@ -129,6 +178,26 @@ describe('broker', () => {
 
     expect(text(a)).toBe('get_selection:{}');
     expect(text(b)).toBe('search_photos:{"query":"x"}');
+  });
+
+  it('adds structured metadata after broker forwarding and leaves errors alone', async () => {
+    const metadata = { photo_id: 1, path: '/saved/1.jpg' };
+    const reply = ok(JSON.stringify(metadata));
+    const { p } = await serve(async name => name === 'get_photo_preview' ? reply : { ...reply, isError: true });
+    const broker = await connect(p);
+    const server = createMcpServer({ callTool: (name, args, options) => broker.callTool(name, args, options) });
+    const client = new Client({ name: 'broker-test', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      const request = { name: 'get_photo_preview', arguments: { photo_id: 1, save_to: '/saved' } };
+      expect(await broker.callTool(request.name, request.arguments)).toEqual(reply);
+      expect(await client.callTool(request)).toEqual({ ...reply, structuredContent: metadata });
+      expect(await client.callTool({ name: 'list_collections' })).toEqual({ ...reply, isError: true });
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 
   it('returns an error instead of dropping the connection for an oversized reply', async () => {

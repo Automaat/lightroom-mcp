@@ -40,6 +40,8 @@ globals:
     property: read-only
   LrDevelopAdjustment:
     property: read-only
+  LrDigest:
+    property: read-only
   LrDialogs:
     property: read-only
   LrErrors:

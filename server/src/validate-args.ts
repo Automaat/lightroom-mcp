@@ -1,5 +1,6 @@
 import { Ajv, type ValidateFunction } from "ajv";
 import type { PreviewArgs } from "./preview-region.js";
+import type { PhotoStatsArgs } from "./photo-stats.js";
 import {
   deleteMasksValidationSchema,
   developSettingKeysValidationSchema,
@@ -22,6 +23,18 @@ import { PREVIEW_SIZE_ERROR } from "./preview-sizes.js";
 // every number field, so no schema needs a Number.MAX_VALUE maximum for it.
 const ajv = new Ajv({ strict: false, strictNumbers: true, allErrors: true });
 
+const lookup = ajv.compile({
+  type: "object", additionalProperties: false, required: ["catalog_id", "paths"],
+  properties: {
+    catalog_id: { type: "string", pattern: "^[0-9a-f]{64}$" },
+    paths: { type: "array", maxItems: 100, items: { type: "string", minLength: 1, maxLength: 4096 } },
+  },
+});
+
+export function validateImmichLookup(args: unknown): string | null {
+  return lookup(args) ? null : "Invalid local Immich lookup";
+}
+
 const validators = new Map<string, ValidateFunction>(
   TOOL_CONTRACTS.map((contract) => {
     // Published schemas share values; dispatch still enforces each key's type.
@@ -34,16 +47,17 @@ const validators = new Map<string, ValidateFunction>(
           : null;
     const properties: Record<string, object> = { ...contract.inputSchema.properties, ...(settings ? { settings } : {}) };
     if (contract.name === "create_develop_preset") properties.values = developSettingsValidationSchema;
-    if (contract.name === "set_develop_settings") {
-      const items = properties.items as { items: { properties: object } };
-      properties.items = {
+    if (contract.name === "set_develop_settings" || contract.name === "preview_batch" || contract.name === "compare_edits") {
+      const key = contract.name === "compare_edits" ? "variants" : "items";
+      const items = properties[key] as { items: { properties: object } };
+      properties[key] = {
         ...items,
-        items: { ...items.items, properties: { ...items.items.properties, settings } },
+        items: { ...items.items, properties: { ...items.items.properties, settings: developSettingsValidationSchema } },
       };
     }
     const schema = contract.name === "delete_masks"
       ? { ...contract.inputSchema, ...deleteMasksValidationSchema }
-      : settings
+      : settings || contract.name === "preview_batch" || contract.name === "compare_edits"
         ? { ...contract.inputSchema, properties }
         : contract.inputSchema;
     return [contract.name, ajv.compile(schema)];
@@ -135,12 +149,28 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "preview_favorites" && !params.manifest && !params.folder_path) {
+      return "Invalid arguments for preview_favorites: supply a manifest or folder_path";
+    }
+    if (name === "export_photos" && params.include_manifest === true
+      && Array.isArray(params.photo_ids) && params.photo_ids.length > 100) {
+      return "Invalid arguments for export_photos: include_manifest accepts at most 100 photo_ids";
+    }
+    if (name === "set_lens_blur" && !Object.keys(params).some((key) => key !== "photo_id" && key !== "operation_id")) {
+      return "Invalid arguments for set_lens_blur: provide at least one Lens Blur value";
+    }
+    if (name === "get_publish_status" && params.collection_id !== undefined && params.service_id === undefined) {
+      return "Invalid arguments for get_publish_status: collection_id requires service_id";
+    }
     if (name === "set_rating_and_flag" && params.rating === undefined && params.flag === undefined) {
       return `Invalid arguments for ${name}: rating or flag is required`;
     }
     if (name === "set_develop_settings"
       && (params.items !== undefined) === (params.photo_id !== undefined || params.settings !== undefined)) {
       return `Invalid arguments for ${name}: provide photo_id and settings, or items, not both`;
+    }
+    if (name === "set_develop_settings" && params.items !== undefined && params.expected_revision !== undefined) {
+      return "Invalid arguments for set_develop_settings: put expected_revision on each item";
     }
     if (name === "set_develop_settings" && params.items === undefined
       && (params.photo_id === undefined || params.settings === undefined)) {
@@ -163,13 +193,28 @@ export function validateToolArgs(name: string, args: unknown): string | null {
         return `Invalid arguments for ${name}: photo_id and guides are both required without items`;
       }
     }
-    if (name === "get_photo_metadata"
+    if ((name === "get_photo_metadata" || name === "update_ai_settings")
       && (params.photo_id !== undefined) === (params.photo_ids !== undefined)) {
       return `Invalid arguments for ${name}: provide exactly one of photo_id or photo_ids`;
     }
     if (["create_gradient_mask", "create_brush_mask", "create_range_mask"].includes(name)
       && params.mask_id !== undefined && params.adjustments !== undefined) {
       return `Invalid arguments for ${name}: adjustments cannot be used with mask_id`;
+    }
+    if (name === "compare_edits") {
+      const labels = ((params.variants ?? []) as { label: string }[]).map(v => v.label.trim().toLowerCase());
+      if (new Set(["baseline", ...labels]).size !== labels.length + 1) {
+        return "Invalid arguments for compare_edits: labels must be unique and cannot be Baseline";
+      }
+    }
+    if (name === "get_photo_stats" || name === "compare_edits") {
+      const { regions = [] } = args as PhotoStatsArgs;
+      if (new Set(regions.map(region => region.name.trim())).size !== regions.length) {
+        return `Invalid arguments for ${name}: region names must be unique`;
+      }
+      if (regions.some(region => region.x + region.width > 1 || region.y + region.height > 1)) {
+        return `Invalid arguments for ${name}: regions must fit within the rendered frame`;
+      }
     }
     if (name === "get_photo_preview") {
       const region = (args as PreviewArgs).region;

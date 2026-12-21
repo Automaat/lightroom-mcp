@@ -4,6 +4,42 @@ import { createCallToolHandler } from '../src/tool-handler.js';
 import type { Dispatcher } from '../src/dispatcher.js';
 
 describe('validateToolArgs', () => {
+  it('accepts revision reads and catalog-bound batches of 1–100 UUIDs', () => {
+    for (const [name, args] of [
+      ['search_photos', {}], ['get_selected_photos', {}], ['get_photo_metadata', { photo_id: 1 }],
+    ] as const) {
+      expect(validateToolArgs(name, { ...args, include_revision: true, include_path: false })).toBeNull();
+      expect(validateToolArgs(name, { ...args, include_revision: 'true' })).toContain('include_revision');
+    }
+    const catalog_id = 'a'.repeat(64);
+    const uuid = 'fe40a3ef-cb76-485f-88b6-59eb56a3681d';
+    const name = 'resolve_photo_uuids';
+    expect(validateToolArgs(name, { catalog_id, uuids: Array(100).fill(uuid) })).toBeNull();
+    for (const digest of [catalog_id.toUpperCase(), 'aA'.repeat(32)]) {
+      expect(validateToolArgs(name, { catalog_id: digest, uuids: [uuid] })).toBeNull();
+    }
+    for (const args of [
+      { catalog_id: 'g'.repeat(64), uuids: [uuid] }, { catalog_id: catalog_id + 'a', uuids: [uuid] },
+      { uuids: [uuid] }, { catalog_id }, { catalog_id, uuids: [] }, { catalog_id, uuids: [42] },
+      { catalog_id, uuids: Array(101).fill(uuid) }, { catalog_id, uuids: ['/private/photo'] },
+      { catalog_id: 'wrong', uuids: [uuid] }, { catalog_id, uuids: [uuid], include_path: true },
+    ]) expect(validateToolArgs(name, args)).not.toBeNull();
+  });
+
+  it('requires an explicit quarter turn and 1–100 rotation targets', () => {
+    const photo_ids = [1, '/photo.jpg', '1'];
+    for (const direction of ['left', 'right']) {
+      expect(validateToolArgs('rotate_photos', { photo_ids, direction })).toBeNull();
+    }
+    for (const args of [
+      { photo_ids }, { photo_ids, direction: 'flip' }, { direction: 'left' },
+      { photo_ids: [], direction: 'right' }, { photo_ids: Array(101).fill(1), direction: 'left' },
+      { photo_ids, direction: 'right', angle: 90 },
+    ]) {
+      expect(validateToolArgs('rotate_photos', args)).not.toBeNull();
+    }
+  });
+
   it('reports a single photo_id type clause', () => {
     expect(validateToolArgs('get_photo_metadata', { photo_id: true })).toBe(
       'Invalid arguments for get_photo_metadata: photo_id must be string or number',
@@ -47,6 +83,20 @@ describe('validateToolArgs', () => {
       expect(dispatch).not.toHaveBeenCalled();
     });
   });
+  it('requires explicit Smart Preview targets and confirmation for removal', () => {
+    const photo_ids = [1, '/photo.jpg'];
+    expect(validateToolArgs('get_photo_metadata', { photo_ids, sections: ['availability'] })).toBeNull();
+    expect(validateToolArgs('build_smart_previews', { photo_ids })).toBeNull();
+    expect(validateToolArgs('remove_smart_previews', { photo_ids, confirm: true })).toBeNull();
+    for (const confirm of [undefined, false, 'true', 1]) {
+      expect(validateToolArgs('remove_smart_previews', { photo_ids, confirm })).toContain('confirm');
+    }
+    for (const ids of [[], Array(101).fill(1), ['']]) {
+      expect(validateToolArgs('build_smart_previews', { photo_ids: ids })).toContain('photo_ids');
+      expect(validateToolArgs('remove_smart_previews', { photo_ids: ids, confirm: true })).toContain('photo_ids');
+    }
+  });
+
   describe('get_photo_metadata batches', () => {
     it('accepts mixed selectors, repeats and the cap with shared sections', () => {
       for (const photo_ids of [[914, '/a.jpg', 914], Array.from({ length: 100 }, (_, i) => i + 1)]) {
@@ -71,6 +121,16 @@ describe('validateToolArgs', () => {
   });
 
   describe('set_develop_settings items', () => {
+    it('validates preview and per-photo guards before any dispatch', () => {
+      const item = { photo_id: 1, settings: { Exposure2012: 0.25 } };
+      for (const args of [
+        { ...item, verify: 1 }, { ...item, dry_run: 'true' }, { ...item, pre_edit_snapshot: 1 },
+        { ...item, expected_revision: 'bad' }, { items: [item], expected_revision: 'a'.repeat(64) },
+        { items: [{ ...item, expected_revision: 42 }] },
+        { dry_run: true, items: [{ ...item, settings: { MaskGroupBasedCorrections: [] } }] },
+      ]) expect(validateToolArgs('set_develop_settings', args)).not.toBeNull();
+    });
+
     it('accepts per-photo settings up to the cap', () => {
       const items = Array.from({ length: 100 }, (_, i) => ({ photo_id: i + 1, settings: { Exposure2012: 0.5 } }));
       expect(validateToolArgs('set_develop_settings', { items })).toBeNull();
@@ -686,6 +746,16 @@ describe('validateToolArgs', () => {
 
   });
 
+  it('requires a desired visibility and scopes optional components to a mask', () => {
+    const valid = { photo_id: 914, mask_id: 'm', hidden: false };
+    expect(validateToolArgs('set_mask_visibility', valid)).toBeNull();
+    expect(validateToolArgs('set_mask_visibility', { ...valid, tool_id: 't', hidden: true })).toBeNull();
+    expect(validateToolArgs('set_mask_visibility', { photo_id: 914, mask_id: 'm' })).toContain('hidden');
+    for (const [key, value] of Object.entries({ hidden: 'false', mask_id: '', tool_id: '', extra: 1 })) {
+      expect(validateToolArgs('set_mask_visibility', { ...valid, [key]: value })).toContain(key);
+    }
+  });
+
   it('requires a photo, a mask id and a mode for invert_mask', () => {
     const valid = { photo_id: 914, mask_id: 'abc', mode: 'in_place' };
     expect(validateToolArgs('invert_mask', valid)).toBeNull();
@@ -785,6 +855,17 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_mask_curves', { photo_id: 914, curves: { main: [0, 0, 255, 255] } })).toContain('mask_id');
   });
 
+  it('separates global Point Color requests from mask edits', () => {
+    const photo = { photo_id: 1 };
+    const args = { ...photo, action: 'update', index: 1, swatch: { HueShift: 0.3 } };
+    expect(validateToolArgs('get_point_colors', photo)).toBeNull();
+    expect(validateToolArgs('edit_point_colors', args)).toBeNull();
+    expect(validateToolArgs('edit_point_colors', { ...args, mask_id: 'a' })).not.toBeNull();
+    expect(validateToolArgs('edit_point_colors', { ...args, swatch: { HueShift: 2 } })).toContain('HueShift');
+    expect(validateToolArgs('edit_point_colors', { ...args, index: 9 })).toContain('index');
+    expect(validateToolArgs('edit_mask_point_colors', args)).toContain('mask_id');
+  });
+
   it('validates edit_mask_point_colors actions, indexes and swatch fields', () => {
     const base = { photo_id: 914, mask_id: 'm-1' };
     const swatch = { SrcHue: 1.5, SrcSat: 0.4, SrcLum: 0.6, HueShift: -0.2 };
@@ -873,6 +954,22 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('export_photo_metadata', { destination: '/u/zdjęcia 東京.json' })).toBeNull();
   });
 
+  it('requires scoped favorites and an explicit, unique approved selection', () => {
+    const target = { name: 'Proofs', catalog_id: 'a'.repeat(64) };
+    const preview = { ...target, filenames: '"A, B.jpg",C.jpg' };
+    const manifest = [{ status: 'exported', id: '1', uuid: 'photo-1', path: '/proofs/A, B.jpg', bytes: 42 }];
+    expect(validateToolArgs('preview_favorites', preview)).toContain('folder_path');
+    expect(validateToolArgs('preview_favorites', { ...preview, manifest })).toBeNull();
+    expect(validateToolArgs('preview_favorites', { ...preview, folder_path: '/shoot' })).toBeNull();
+    expect(validateToolArgs('preview_favorites', { ...preview, manifest, approved_photo_ids: [1] })).toBeTruthy();
+    const create = { ...target, preview_id: 'selection' };
+    expect(validateToolArgs('create_favorites_collection', { ...create, approved_photo_ids: [1] })).toBeNull();
+    for (const approved_photo_ids of [undefined, [], [1, 1], ['/path'], [0], [1.5]]) {
+      expect(validateToolArgs('create_favorites_collection', { ...create, approved_photo_ids })).toBeTruthy();
+    }
+    expect(validateToolArgs('create_favorites_collection', { ...target, approved_photo_ids: [1] })).toBeTruthy();
+  });
+
   it('bounds resolve_photo_ids file names', () => {
     const names = (n: number) => Array.from({ length: n }, (_, i) => `IMG_${i}.JPG`);
 
@@ -930,6 +1027,34 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('get_photo_preview', { photo_id: 914, size: 2048 })).toBeNull();
     expect(validateToolArgs('get_photo_preview', { photo_id: 914, size: 4096 })).toContain('size');
     expect(validateToolArgs('get_photo_preview', { photo_id: 914, size: '1024' })).toContain('size');
+  });
+
+  it('requires explicit photo IDs and one metadata preset selector', () => {
+    const apply = (args: Record<string, unknown>) => validateToolArgs('apply_metadata_preset', args);
+    const photo_ids = [42, '/a.jpg'];
+    expect(apply({ photo_ids, preset_name: 'Studio' })).toBeNull();
+    expect(apply({ photo_ids, preset_id: '/Studio.lrtemplate' })).toBeNull();
+    expect(apply({ photo_ids })).not.toBeNull();
+    expect(apply({ photo_ids, preset_id: 'a', preset_name: 'Studio' })).not.toBeNull();
+    expect(apply({ photo_ids, preset_name: ' ' })).not.toBeNull();
+    expect(apply({ photo_ids: [], preset_name: 'Studio' })).not.toBeNull();
+    expect(apply({ preset_id: 'a' })).not.toBeNull();
+    expect(validateToolArgs('list_metadata_presets', { path: '/Studio.lrtemplate' })).not.toBeNull();
+  });
+
+  it('import_photos accepts only UUID selectors for import presets', () => {
+    const validate = (args: Record<string, unknown>) =>
+      validateToolArgs('import_photos', { source_path: '/shoot', ...args });
+    const metadata_preset_uuid = '7636F391-6AAA-4010-91CB-E6A8DE564583';
+    const develop_preset_uuid = '19eb7aa99044abcb7e4f1a8e1ba3ef97';
+    expect(validate({})).toBeNull();
+    expect(validate({ metadata_preset_uuid, develop_preset_uuid, separate_jpegs: true })).toBeNull();
+    for (const key of ['metadata_preset_uuid', 'develop_preset_uuid']) {
+      for (const value of [false, null, '', 'Studio', '/preset.lrtemplate', 'x'.repeat(32), 'a'.repeat(31)]) {
+        expect(validate({ [key]: value })).not.toBeNull();
+      }
+    }
+    expect(validate({ preset_name: 'Studio' })).not.toBeNull();
   });
 
   it('set_metadata accepts text and rejects other types or unknown fields', () => {
@@ -1017,6 +1142,23 @@ describe('tool handler argument validation', () => {
       valid: [{ photo_ids: [914], score: 42 }, { photo_ids: [914], reason: '' },
         { photo_ids: [914], score: '', reason: 'clear score' }],
       invalid: [{ photo_ids: [914] }, { photo_ids: [914], score: 101 }, { photo_ids: [914], reason: false }] },
+    { name: 'get_smart_collection_rules',
+      valid: [{ collection_name: 'Trips / City' }],
+      invalid: [{}, { collection_name: ' ' }, { collection_name: 'City', rating: 1 }] },
+    { name: 'set_smart_collection_rules',
+      valid: [{ collection_name: 'City', filters: { rating: 0, edited: false } },
+        { collection_name: 'Trips / City', filters: { keywords: ['Trip', 'City'], color_label: 'red' } }],
+      invalid: [{ filters: { rating: 1 } }, { collection_name: 'City' },
+        ...[{}, { rating: 1.5 }, { rating: 1, limit: 50 }, { flag: 'yes' }, { filename: ' ' },
+          { keywords: [''] }, { iso: 0 }, { combine: 'union' }].map(filters => ({ collection_name: 'City', filters }))] },
+    { name: 'rename_collection',
+      valid: [{ collection_name: 'Trips / City', new_name: 'Old town' }],
+      invalid: [{ collection_name: 'City' }, { new_name: 'City' }, { collection_name: ' ', new_name: 'X' },
+        ...['', ' ', 'New / City', ' Name', 'City/'].map(new_name => ({ collection_name: 'City', new_name }))] },
+    { name: 'move_collection',
+      valid: [{ collection_name: 'City', parent: 'Trips / 2026' }, { collection_name: 'A / B', to_root: true }],
+      invalid: [{ parent: 'Trips' }, { collection_name: 'City' }, { collection_name: 'City', parent: ' ' },
+        { collection_name: 'City', to_root: false }, { collection_name: 'City', parent: 'Trips', to_root: true }] },
     { name: 'create_smart_collection',
       valid: [{ name: 'Rated', rating: 3 }, { name: 'Camera', camera: 'Camera', edited: false }],
       invalid: [{ name: 'Empty' }, { name: 'Bad', rating: 6 }, { name: 'Bad', edited: 'true' }] },
@@ -1143,10 +1285,14 @@ describe('batch and filter arguments', () => {
   });
 });
 
-it('requires one unambiguous local ID to update AI settings', () => {
+it('requires exactly one explicit, bounded set of local IDs to update AI settings', () => {
   expect(validateToolArgs('update_ai_settings', { photo_id: 42, dry_run: true })).toBeNull();
   expect(validateToolArgs('update_ai_settings', { photo_id: 42 })).toBeNull();
-  for (const bad of [{}, { photo_ids: [42] }, { photo_id: '/photo.raw' }, { photo_id: '42' },
+  expect(validateToolArgs('update_ai_settings', { photo_ids: [42, 42, 2147483647], dry_run: true })).toBeNull();
+  expect(validateToolArgs('update_ai_settings', { photo_ids: Array(100).fill(1) })).toBeNull();
+  for (const bad of [{}, { photo_ids: [] }, { photo_id: 1, photo_ids: [42] }, { photo_ids: Array(101).fill(1) },
+    ...[0, 1.5, 2147483648, '42', '/photo.raw', null].map(id => ({ photo_ids: [42, id] })),
+    { photo_id: '/photo.raw' }, { photo_id: '42' },
     { photo_id: -1 }, { photo_id: 1.5 }, { photo_id: 0 }, { photo_id: 42, dry_run: 'yes' },
     { photo_id: 42, all: true }]) {
     expect(validateToolArgs('update_ai_settings', bad)).not.toBeNull();

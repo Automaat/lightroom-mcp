@@ -1,6 +1,7 @@
 import type { JSONObject, Tool } from "@modelcontextprotocol/server";
 import type { Toolset } from "./toolsets.js";
 import { PREVIEW_SIZES } from "./preview-sizes.js";
+import { actionTimeoutsMs } from "./action-timeouts.js";
 
 type InputSchema = Tool["inputSchema"];
 
@@ -11,7 +12,7 @@ export interface ToolContract {
   annotations: {
     readOnlyHint: boolean;
     destructiveHint?: boolean;
-    openWorldHint: false;
+    openWorldHint: boolean;
   };
   description: string;
   luaHandler: string;
@@ -29,6 +30,7 @@ const MAX_SETTINGS_BATCH_ITEMS = 100;
 const MAX_RESOLVE_FILE_NAMES = 5000;
 const MAX_DEVELOP_EXPORT_PHOTO_IDS = 3000;
 const MAX_DEVELOP_EXPORT_KEYS = 500;
+const aiPhotoId = { type: "integer", minimum: 1, maximum: 2147483647 } as const;
 
 // Keep the client schema flat while enforcing exclusive selectors before dispatch.
 export const deleteMasksValidationSchema = {
@@ -97,8 +99,14 @@ const MASK_ADJUSTMENT_PROPERTIES = {
   noise: maskAdjustmentSlider(-100, 100, "Noise reduction"),
 };
 
-const cachedPreviewInfo = "Edits can lag for minutes (rendered_by=cache, freshness=unknown). "
-  + "Check requested_size, width/height and undersized.";
+const regionCoordinates = {
+  x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  y: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  width: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+  height: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+};
+
+const cachedPreviewInfo = "Cache can lag minutes (freshness=unknown). Check requested_size vs width/height and undersized.";
 
 const previewSaveTo = (what: string) => ({
   type: "string",
@@ -135,8 +143,8 @@ const normalizedPoint = (description: string) => ({
   type: "object",
   additionalProperties: false,
   properties: {
-    x: { type: "number", minimum: 0, maximum: 1, description: "Horizontal position, 0 = left edge, 1 = right edge" },
-    y: { type: "number", minimum: 0, maximum: 1, description: "Vertical position, 0 = top edge, 1 = bottom edge" },
+    x: { type: "number", minimum: 0, maximum: 1, description: "0 left, 1 right" },
+    y: { type: "number", minimum: 0, maximum: 1, description: "0 top, 1 bottom" },
   },
   required: ["x", "y"],
   description,
@@ -163,7 +171,7 @@ const gradientGeometryProperties = {
     minimum: -360,
     maximum: 360,
     description:
-      "Radial only: clockwise rotation in degrees around the center, in the photo's pixel space (default 0). Lightroom keeps a turn past 45 degrees as the same ellipse with width and height swapped and the rotation turned back by 90 degrees, so results report that form",
+      "Radial only, clockwise degrees around the center in pixel space (default 0). Lightroom normalizes turns past 45° by swapping axes and shifting 90°.",
   },
   feather: {
     type: "number",
@@ -184,7 +192,7 @@ const brushStrokeProperties = {
     minItems: 1,
     maxItems: 50,
     description:
-      "Strokes to paint, in order. Each stroke is a path of points; Lightroom fills dabs along the path. A stroke adds paint unless it sets erase, which removes the paint earlier strokes of the same brush left under it",
+      "Ordered paths of points. Lightroom stamps dabs along each path.",
     items: {
       type: "object",
       additionalProperties: false,
@@ -200,13 +208,13 @@ const brushStrokeProperties = {
           type: "number",
           exclusiveMinimum: 0,
           maximum: 1,
-          description: "Brush size as a fraction of the longer edge of the image (default 0.14, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather 100: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it",
+          description: "Radius at feather 100 as a fraction of the longer edge (default 0.14). Lower feather stores a smaller radius for the same brush size.",
         },
         feather: {
           type: "number",
           minimum: 0,
           maximum: 100,
-          description: "Edge softness like Lightroom's Feather slider: 0 is a hard edge, 100 the default soft brush. Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)",
+          description: "Lightroom Feather, from 0 (hard) to 100 (soft, default). Intermediate values are interpolated.",
         },
         density: {
           type: "number",
@@ -216,7 +224,7 @@ const brushStrokeProperties = {
         },
         erase: {
           type: "boolean",
-          description: "Erase instead of add (default false): the stroke removes the paint that earlier strokes of the same brush left under it. It is stored as a stroke with density 0, so it cannot erase a different brush or mask, and a stroke over unpainted area changes nothing",
+          description: "Remove earlier paint from this brush only (default false). Stored as density 0.",
         },
         flow: {
           type: "number",
@@ -397,7 +405,7 @@ const maskCurveProperties = Object.fromEntries(
     channel,
     maskCurveSchema(
       channel === "main"
-        ? "Flat input/output pairs for the RGB (luminance) curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]"
+        ? "Flat input/output pairs for the RGB (luminance) curve"
         : `Flat input/output pairs for the ${channel} channel curve`,
     ),
   ]),
@@ -410,30 +418,50 @@ const swatchNumber = (description: string, minimum: number, maximum: number) => 
   description,
 });
 
-const swatchRange = (description: string) => ({
+const swatchEdge = { type: "number", minimum: 0, maximum: 1 };
+const swatchRange = {
   type: "object",
   additionalProperties: false,
   properties: {
-    LowerNone: swatchNumber("Outer left limit", 0, 1),
-    LowerFull: swatchNumber("Inner left limit", 0, 1),
-    UpperFull: swatchNumber("Inner right limit", 0, 1),
-    UpperNone: swatchNumber("Outer right limit", 0, 1),
+    LowerNone: swatchEdge,
+    LowerFull: swatchEdge,
+    UpperFull: swatchEdge,
+    UpperNone: swatchEdge,
   },
   required: ["LowerNone", "LowerFull", "UpperFull", "UpperNone"],
-  description,
-});
+};
 
 const pointColorSwatchProperties = {
-  SrcHue: swatchNumber("Source color hue, 0 to 6", 0, 6),
-  SrcSat: swatchNumber("Source color saturation, 0 to 1", 0, 1),
-  SrcLum: swatchNumber("Source color luminance, 0 to 1", 0, 1),
-  HueShift: swatchNumber("Hue shift, -1 to 1 (default 0)", -1, 1),
-  SatScale: swatchNumber("Saturation shift, -1 to 1 (default 0)", -1, 1),
-  LumScale: swatchNumber("Luminance shift, -1 to 1 (default 0)", -1, 1),
-  RangeAmount: swatchNumber("Range amount, 0 to 1 (default 0.5)", 0, 1),
-  HueRange: swatchRange("Hue range limits, each 0 to 1"),
-  SatRange: swatchRange("Saturation range limits, each 0 to 1"),
-  LumRange: swatchRange("Luminance range limits, each 0 to 1"),
+  SrcHue: swatchNumber("Source hue", 0, 6),
+  SrcSat: swatchNumber("Source saturation", 0, 1),
+  SrcLum: swatchNumber("Source luminance", 0, 1),
+  HueShift: swatchNumber("Hue shift (default 0)", -1, 1),
+  SatScale: swatchNumber("Saturation shift (default 0)", -1, 1),
+  LumScale: swatchNumber("Luminance shift (default 0)", -1, 1),
+  RangeAmount: swatchNumber("Range amount (default 0.5)", 0, 1),
+  HueRange: swatchRange,
+  SatRange: swatchRange,
+  LumRange: swatchRange,
+};
+
+const pointColorEditProperties = {
+  action: {
+    type: "string",
+    enum: ["add", "update", "delete", "clear"],
+  },
+  index: {
+    type: "integer",
+    minimum: 1,
+    maximum: 8,
+    description: "Swatch number, from 1; required for update and delete",
+  },
+  swatch: {
+    type: "object",
+    additionalProperties: false,
+    minProperties: 1,
+    properties: pointColorSwatchProperties,
+    description: "Add needs SrcHue, SrcSat and SrcLum. Update takes any subset. Range edges run from outer (None) to inner (Full) limits.",
+  },
 };
 
 const stringArray = (description: string, maxItems?: number) => ({
@@ -502,7 +530,7 @@ const pointCurveDevelopSettingValueSchema = {
   maxItems: POINT_CURVE_MAX_PAIRS * 2,
   anyOf: evenLengthSchemas,
   description:
-    "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 32 pairs, so its length is always even. Inputs must be strictly increasing and the curve must start at input 0 and end at input 255.",
+    "Flat input/output pairs (2-32 pairs of integers 0-255, length always even). Inputs must increase strictly from 0 to 255.",
 };
 
 // Published without the 31 even-length alternatives: the description states
@@ -530,6 +558,11 @@ export const developSettingsValidationSchema = {
 export const developSettingKeysValidationSchema = {
   type: "array",
   items: { type: "string", enum: [...DEVELOP_SETTING_KEYS] },
+};
+
+const importPresetUuid = {
+  type: "string",
+  pattern: "^(?:[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$",
 };
 
 // Export dialog settings accepted by export_photos.settings, spelled as in an
@@ -631,7 +664,201 @@ const searchFilterProperties = {
   folder: { type: "string", minLength: 1, pattern: "\\S", description: "Folder text, including parent folders shown in Lightroom's Folders panel (contains all words)" },
 };
 
+const collectionNameSchema = {
+  type: "string",
+  description: "Path from list_collections (exact match wins) or unique bare name",
+};
+
+const nonBlankCollectionName = { ...collectionNameSchema, pattern: "\\S" };
+const replacementFilters = {
+  ...searchFilterProperties,
+  filename: { type: "string", pattern: "\\S" },
+  keywords: { type: "array", minItems: 1, items: { type: "string", pattern: "\\S" } },
+  rating: { type: "integer", minimum: 0, maximum: 5 },
+};
+
+const includePathSchema = {
+  type: "boolean",
+  description: "Include each photo's file path (default false)",
+};
+
+const photoPageProperties = {
+  include_path: includePathSchema,
+  include_revision: { type: "boolean", description: "Add catalog_id, uuid, lastEditTime and editCount" },
+  limit: { type: "number", minimum: 0, default: 100 },
+  offset: { type: "number", minimum: 0, default: 0 },
+};
+
+const operationId = { type: "string", pattern: "^[0-9a-f]{32}$" } as const;
+const expectedRevision = {
+  type: "string", pattern: "^[0-9a-fA-F]{64}$",
+} as const;
+
+export function checkedDevelopWrite(args: Record<string, unknown>): boolean {
+  return args.dry_run === true || args.verify === true || args.pre_edit_snapshot === true
+    || "expected_revision" in args || (Array.isArray(args.items) && args.items.some(
+      (item: unknown) => typeof item === "object" && item !== null && "expected_revision" in item,
+    ));
+}
+
+const receiptIdentity = {
+  idempotency_key: {
+    type: "string", pattern: "^[0-9a-f]{64}$",
+    description: "Random 64 lowercase hex digits per batch. Requires catalog_id and a stable, private LIGHTROOM_MCP_RECEIPT_SECRET per client. Repeat only with the same arguments or use resume_operation.",
+  },
+  catalog_id: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Expected catalog from include_revision." },
+} as const;
+const batchReceipt = {
+  ...receiptIdentity,
+  pre_edit_snapshot: { type: "boolean", description: "Create a Develop snapshot per target before editing. Requires idempotency_key. Receipt options cannot be used with dry_run." },
+} as const;
+
+const namedRegions = {
+  type: "array", minItems: 1, maxItems: 8,
+  description: "Unique names, normalized top-left rectangles after crop/rotation (x right, y down, round outward). RGB clipping fractions, Lab mean a*/b* cast, mean lightness and chroma (sRGB D65), native JPEG sharpness (null if too small).",
+  items: {
+    type: "object", additionalProperties: false,
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
+      ...regionCoordinates,
+    },
+    required: ["name", "x", "y", "width", "height"],
+  },
+};
+
+const visualUuid = { type: "string", pattern: "^[a-zA-Z0-9-]+$", maxLength: 128 };
+const visualConsent = { type: "boolean", const: true, description: "Require explicit permission for local indexing or search." };
+
 export const TOOL_CONTRACTS: ToolContract[] = [
+  {
+    name: "suggest_photo_metadata",
+    toolset: "analysis",
+    title: "Preview local photo suggestions",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerAiMetadata.previewSuggestions",
+    description: "With permission, preview CLIP species and aesthetic rank for indexed photos. Show confidence. Aesthetics do not measure focus.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "allow_processing", "uuids"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: { type: "boolean", const: true },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        species: {
+          type: "array", minItems: 1, maxItems: 8, uniqueItems: true,
+          items: { type: "string", minLength: 1, maxLength: 256 },
+          description: "Existing parent-first keyword paths (Birds|Mallard). Leaf names are the candidate species.",
+        },
+      },
+    },
+  },
+  {
+    name: "apply_photo_suggestions",
+    toolset: "analysis",
+    title: "Apply selected photo suggestions",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerAiMetadata.applySuggestions",
+    description: "Apply existing keywords and private scores once. Require explicit user approval for each field.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["catalog_id", "proposal_id", "approve", "selections"],
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        proposal_id: { type: "string", pattern: "^[0-9a-f]{32}$" },
+        approve: { type: "boolean", const: true },
+        selections: {
+          description: "Echo selected changes from suggest_photo_metadata. Omit unapproved keyword or score. Scores require empty private AI fields.",
+          type: "array", minItems: 1, maxItems: 16, items: {
+            type: "object", additionalProperties: false, required: ["uuid", "id"],
+            properties: {
+              uuid: visualUuid, id: { type: "integer", minimum: 1 },
+              lastEditTime: { type: "number" }, editCount: { type: "number" },
+              keyword: { type: "string", minLength: 1, maxLength: 256 },
+              score: { type: "integer", minimum: 0, maximum: 100 },
+            },
+            anyOf: [{ required: ["keyword"] }, { required: ["score"] }],
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "suggest_corrections",
+    toolset: "analysis",
+    title: "Inspect dust and alignment",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.correctionPreview",
+    description: "Overlay dust and alignment.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        uuid: visualUuid,
+        allow_processing: {
+          type: "boolean", const: true,
+          description: "Require permission for one cached JPEG. Dust is advisory only. Verify the current frame and get separate approval before any correction.",
+        },
+      },
+      required: ["catalog_id", "uuid", "allow_processing"],
+    },
+  },
+  {
+    name: "update_visual_index",
+    toolset: "analysis",
+    title: "Update local CLIP index",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.indexPreview",
+    description: "Refresh or delete approved UUIDs in the local CLIP index.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        action: { type: "string", enum: ["refresh", "delete"] },
+        uuids: { type: "array", items: visualUuid, uniqueItems: true, minItems: 1, maxItems: 16 },
+        force: { type: "boolean", description: "Refresh even unchanged revisions after Lightroom rebuilds cached previews." },
+      },
+      required: ["catalog_id", "allow_processing", "action", "uuids"],
+    },
+  },
+  {
+    name: "search_immich",
+    toolset: "analysis",
+    title: "Search a configured Immich library",
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    luaHandler: "HandlerFolders.matchOriginals",
+    description: "Match Immich hits locally.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        query: { type: "string", pattern: "\\S", maxLength: 512 },
+        allow_remote: { type: "boolean", const: true, description: "User approved sending this query to the configured Immich server. Show ambiguities and get separate explicit approval before any catalog changes." },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
+      },
+      required: ["catalog_id", "query", "allow_remote"],
+    },
+  },
+  {
+    name: "search_visual_index",
+    toolset: "analysis",
+    title: "Search local CLIP index",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.searchPhotos",
+    description: "Rank pages of 500 by text or indexed UUID.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        catalog_id: receiptIdentity.catalog_id,
+        allow_processing: visualConsent,
+        text: { type: "string", pattern: "\\S", maxLength: 512 },
+        reference_uuid: visualUuid,
+        filters: { type: "object", additionalProperties: false, properties: searchFilterProperties },
+        offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Use next_offset until null. Merge page results by descending score." },
+        top_k: { type: "integer", minimum: 1, maximum: 100, default: 10 },
+      },
+      required: ["catalog_id", "allow_processing"],
+      oneOf: [{ required: ["text"] }, { required: ["reference_uuid"] }],
+    },
+  },
   {
     name: "search_photos",
     toolset: "core",
@@ -640,15 +867,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSearch.searchPhotos",
     description:
-      "Search photos using intersecting Library filters (paginated, default limit 100): filename, keywords, rating, capture date, camera, lens, ISO, focal length, flag, color label, edited status, file type and folder. Provide at least one filter to improve performance on large catalogs.",
+      "Search by intersecting Library filters. Use a filter to avoid scanning the whole catalog.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
+        ...photoPageProperties,
         ...searchFilterProperties,
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
       },
     },
   },
@@ -658,14 +883,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get selected photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerSelection.getSelectedPhotos",
-    description: "Get currently selected photos in Lightroom (or filmstrip if no selection). Paginated, default limit 100.",
+    description: "List photos with scope (selection or filmstrip), count and active_photo_id when selected.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
+        ...photoPageProperties,
+        include_view: { type: "boolean", description: "Add active_sources and supported view_filter fields including search text. Use limit 0 for no rows. Folder paths require include_path." },
       },
     },
   },
@@ -676,7 +900,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerStyleSummary.summarize",
     description:
-      "Summarize numeric Develop settings of photos rated at least min_rating, grouped by camera model and ISO band (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count and per-key median/min/max (SDK names) per group, plus scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint and nonfinite, nonnumeric or all-zero settings. Keys fill up to 6000 characters per group alphabetically; settings_omitted counts the rest. Read-only.",
+      "Develop stats for rating >= min_rating by camera and ISO (1-400, 401-1600, 1601-6400, 6401+, unknown). exported_only requires raw isExported true. Returns count, SDK key median/min/max and scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint, nonfinite, nonnumeric and all-zero settings. Alphabetical keys up to 6000 characters per group; settings_omitted counts the rest.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -699,6 +923,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        include_revision: photoPageProperties.include_revision,
+        include_path: { type: "boolean", description: "Default off with revisions, otherwise on" },
         photo_id: photoIdSchema("One photo ID or file path; supply photo_id or photo_ids, never both"),
         photo_ids: {
           ...photoIdArray("1 to 100 photo IDs or file paths; returns photos in request order and missing identifiers separately. Repeated identifiers produce repeated entries."),
@@ -706,8 +932,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         sections: {
           type: "array",
-          items: { type: "string", enum: ["developSettings", "masks"] },
-          description: "Optional sections per photo; omitted or empty adds none. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
+          items: { type: "string", enum: ["developSettings", "masks", "availability"] },
+          description: "availability gives original (path) and lightroomHint online/offline/unknown, smartPreview and optional smartPreviewInfo. No export guarantee. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
         },
         develop_groups: {
           type: "array",
@@ -719,6 +945,77 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "resolve_photo_uuids",
+    toolset: "workflow",
+    title: "Resolve photo UUIDs",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerSearch.resolvePhotoUuids",
+    description: "Send catalog_id and exact UUIDs saved with include_revision. Returns photos in input order including repeats, each with id and revision or missing=true. Rejects another catalog.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        catalog_id: { type: "string", pattern: "^[a-fA-F0-9]{64}$" },
+        uuids: {
+          type: "array", minItems: 1, maxItems: 100,
+          items: { type: "string", pattern: "^[a-zA-Z0-9-]{1,128}$" },
+        },
+      },
+      required: ["catalog_id", "uuids"],
+    },
+  },
+  {
+    name: "build_smart_previews",
+    toolset: "workflow",
+    title: "Build Smart Previews",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    luaHandler: "HandlerSmartPreviews.build",
+    description: "Build offline editing copies. Ordered results by id: created, existed, offline, unknown, unsupported_video, missing, duplicate, failed or not_attempted (cancelled).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_ids: { ...photoIdArray("Photo IDs or paths"), maxItems: 100 } },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "remove_smart_previews",
+    toolset: "workflow",
+    title: "Remove Smart Previews",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerSmartPreviews.remove",
+    description: "Discard offline editing copies, keeping originals. Ordered results by id: deleted, absent, unknown, unsupported_video, missing, duplicate, failed or not_attempted (cancelled).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or paths"), maxItems: 100 },
+        confirm: { type: "boolean", enum: [true], description: "Consent to losing offline access" },
+      },
+      required: ["photo_ids", "confirm"],
+    },
+  },
+  {
+    name: "rotate_photos",
+    toolset: "workflow",
+    title: "Rotate photos (Lightroom 11.4+)",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerRotation.rotate",
+    description: "Rotate each distinct photo 90° once.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          ...photoIdArray("IDs or paths. Results in order: rotated (before/after orientation), duplicate, missing, unsupported_video, failed or not_attempted (cancelled)."),
+          maxItems: 100,
+        },
+        direction: { type: "string", enum: ["left", "right"], description: "Relative turn. Check the preview before retrying." },
+      },
+      required: ["photo_ids", "direction"],
+    },
+  },
+  {
     name: "get_photo_preview",
     toolset: "core",
     alwaysLoad: true,
@@ -727,7 +1024,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     luaHandler: "HandlerPreview.getPhotoPreview",
     description:
       "Lightroom JPEG (raw supported). " + cachedPreviewInfo
-      + " region crops after Develop crop/rotation (normalized x/y/width/height, top-left origin, x right, y down). width/height/bytes describe output, source_width/source_height the uncropped preview.",
+      + " Output width/height/bytes, source_width/source_height before region crop.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -743,13 +1040,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         region: {
           type: "object",
           additionalProperties: false,
-          description: "Rectangle within the rendered preview, including its develop crop and displayed orientation. Pixel bounds round outward. Region calls request a larger source by dividing size by the longest normalized side, capped at 2048; requested_size reports that source request.",
-          properties: {
-            x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
-            y: { type: "number", minimum: 0, exclusiveMaximum: 1 },
-            width: { type: "number", exclusiveMinimum: 0, maximum: 1 },
-            height: { type: "number", exclusiveMinimum: 0, maximum: 1 },
-          },
+          description: "Normalized top-left rectangle after Develop crop/rotation, x right, y down. Rounds outward. Source requested_size = size / max(width,height), capped at 2048.",
+          properties: regionCoordinates,
           required: ["x", "y", "width", "height"],
         },
         render: {
@@ -769,18 +1061,38 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoPreviews",
     description:
-      "Cull 1–20 ordered JPEG thumbnails. " + cachedPreviewInfo
-      + " Each requested_id gets a photo_id and 1-based image_index or an error. Default 256, max edge 2000px, total 8 MiB. After 20 s retry remaining_ids when complete=false. Catalog unchanged.",
+      "Cull ordered JPEGs. " + cachedPreviewInfo
+      + " Each requested_id gets photo_id and 1-based image_index or error. Max 2000px, 8 MiB total. Retry remaining_ids if complete=false after 20 s.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: {
           type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 20,
-          description: "Between 1 and 20 IDs or paths, in image order",
         },
-        size: { type: "number", minimum: 64, maximum: 2048, description: "Target long edge (64–2048, default 256)" },
-        save_to: previewSaveTo("returns saved paths instead of images"),
+        size: { type: "number", minimum: 64, maximum: 2048, description: "Source long edge (default 256)" },
+        contact_sheet: {
+          type: "boolean",
+          description: "One JPEG grid. tiles maps 1-based tile to requested_id. Errors and remaining_ids stay blank.",
+        },
+        save_to: previewSaveTo("returns paths or a grid path"),
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_culling_board",
+    toolset: "core",
+    title: "Review a culling board",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPreview.getCullingBoard",
+    description: "Compare cached previews on a numbered contact sheet. Pass suggested_keeper_ids from duplicate ranking. Retry remaining_ids. Ask before flagging.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 20 },
+        suggested_keeper_ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 20 },
       },
       required: ["photo_ids"],
     },
@@ -792,14 +1104,27 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.findDuplicateGroups",
     description:
-      "Group near-duplicates and bursts among up to 100 photos by 64-bit dHash of current JPEG previews and raw capture time; every pair in a group must meet both thresholds (inclusive). Groups keep input order and omit singletons and repeated photos. Similarity is approximate and does not rank frames. photos gives raw capture_time in Lightroom seconds (no timezone normalization). Nothing is cached or changed. At 25 s returns partial groups, complete=false and remaining_ids; photos without a preview or capture time are unprocessed with reasons. Retry remaining IDs with the originals to grow groups.",
+      "Every pair meets inclusive JPEG dHash and capture time limits. Default groups in input order. For ranked pages pass continuation, keeping more_pages true until last. Retry remaining_ids after 25s. Review complete groups via get_photo_previews contact_sheet:true. Preserve flags and ratings. Ask before changes.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 100, description: "Between 1 and 100 IDs or paths" },
-        time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Maximum capture gap in seconds (default 5)" },
-        max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Maximum differing dHash bits (default 10)" },
+        photo_ids: { type: "array", items: photoIdSchema("Photo ID or file path"), minItems: 1, maxItems: 100 },
+        time_window_seconds: { type: "number", minimum: 0, maximum: 86400, description: "Default 5" },
+        max_hamming_distance: { type: "integer", minimum: 0, maximum: 64, description: "Default 10 bits" },
+        rank_keepers: { type: "boolean", description: "Suggest keepers by preview sharpness and clipping. Incomplete groups and ties need review." },
+        local_focus: {
+          type: "object", additionalProperties: false,
+          description: "With rank_keepers, repeat on each page. Independent offline estimates on cached JPEGs, separate from Lightroom Assisted Culling. Inspect candidate focus regions with get_photo_preview. Never identify people or act on uncertain results.",
+          properties: {
+            catalog_id: receiptIdentity.catalog_id,
+            mode: { type: "string", enum: ["subject", "eyes"] },
+            allow_processing: { type: "boolean", const: true, description: "Require explicit permission to process these photos locally." },
+          },
+          required: ["catalog_id", "mode", "allow_processing"],
+        },
+        more_pages: { type: "boolean" },
+        continuation: { type: "string", minLength: 1, description: "Ranked token, 5 min, 500 inputs, fixed thresholds" },
       },
       required: ["photo_ids"],
     },
@@ -811,18 +1136,18 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerPreview.getPhotoStats",
     description:
-      "Measure 1–20 JPEG previews, result/error per ID. " + cachedPreviewInfo
-      + " histogram has 64 normalized Rec.709 luma bins (0-255, four levels/bin), mean_luminance same scale, shadow_fraction <=1, highlight_fraction >=254. sharpness is four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews). Higher means sharper. Raw clipping and full-resolution focus remain unknown. Catalog unchanged.",
+      "8-bit JPEG stats/error per ID. " + cachedPreviewInfo
+      + " Rec.709 luma (0-255): 64-bin normalized histogram, mean_luminance, shadow_fraction <=1, highlight_fraction >=254. Sharpness: Laplacian variance at 512px. HDR headroom, RAW clipping and full-size focus unknown.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        regions: namedRegions,
         photo_ids: {
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
           minItems: 1,
           maxItems: 20,
-          description: "Between 1 and 20 photo IDs or file paths, in result order",
         },
       },
       required: ["photo_ids"],
@@ -840,7 +1165,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         latitude: {
           type: "number",
           minimum: -90,
@@ -879,7 +1204,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         sublocation: {
           type: "string",
           description: "Sublocation: a venue, landmark or neighbourhood (e.g. 'Sydney Opera House')",
@@ -907,7 +1232,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         title: { type: "string", description: "Title" },
         caption: { type: "string", description: "Caption (IPTC description)" },
         headline: { type: "string", description: "Headline" },
@@ -923,18 +1248,47 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "list_metadata_presets",
+    toolset: "workflow",
+    title: "List metadata presets",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadataPresets.listMetadataPresets",
+    description: "List Lightroom metadata presets by name and id (UUID or path) for apply_metadata_preset.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "apply_metadata_preset",
+    toolset: "workflow",
+    title: "Apply metadata preset",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadataPresets.applyMetadataPreset",
+    description:
+      "Apply a preset from list_metadata_presets by exact id or unambiguous exact name. Can replace or clear fields. Returns preset, applied count, missing IDs and cancelled if stopped between chunks.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Photo IDs or paths, deduplicated"),
+        preset_id: { type: "string", pattern: "\\S" },
+        preset_name: { type: "string", pattern: "\\S" },
+      },
+      required: ["photo_ids"],
+      oneOf: [{ required: ["preset_id"] }, { required: ["preset_name"] }],
+    },
+  },
+  {
     name: "set_ai_metadata",
     toolset: "core",
     title: "Set AI metadata",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.setAiMetadata",
     description:
-      "Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from 0 to 100; reason is at most 1024 characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata.",
+      "Set private catalog AI score, reason or both. Omit to keep, send empty string to clear. Leaves IPTC, XMP, keywords and exports unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         score: { oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { const: "" }] },
         reason: { type: "string", maxLength: 1024 },
       },
@@ -949,12 +1303,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerAiMetadata.getAiMetadata",
     description:
-      "Read private per-photo AI scores and reasons in one batch (up to 1000 IDs or paths). Returns photos with photo_id, numeric score and reason; unset fields are omitted. Missing IDs are reported separately.",
+      "Read private AI score and reason by photo_id. Omits unset fields and lists missing IDs separately.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { photo_ids: photoIdArray("Array of photo IDs or file paths") },
+      properties: { photo_ids: photoIdArray("Photo IDs or file paths") },
       required: ["photo_ids"],
+    },
+  },
+  {
+    name: "audit_catalog",
+    toolset: "analysis",
+    title: "Audit catalog",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerAudit.auditCatalog",
+    description:
+      "Check originals, Smart Previews, AI masks, duplicate filenames, rights, alt text, GPS presence and unpublished edits. Check coverage and unsupported reads. Page by scan_id and next_offset. Only on explicit request, use create_collection then add_to_collection with affected_ids in the same catalog.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        scan_id: { type: "string", minLength: 1, description: "Four shared scans, expires after 10 idle minutes" },
+        offset: { type: "integer", minimum: 0, maximum: 2147483647, description: "Photos skipped, default 0" },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Photos checked, default 50" },
+      },
     },
   },
   {
@@ -965,6 +1337,18 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     luaHandler: "HandlerCatalog.getCatalogInfo",
     description: "Return catalog path/name, Lightroom build, platform, plugin version and runtime capabilities. Check available and reason before calling. Photo requirements (process version, mask schema, depth) are not evaluated.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    name: "get_operation_status",
+    toolset: "core",
+    title: "Get write operation status",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "OperationStatus.get",
+    description: "Recover a long write in this session and catalog. Use the fresh random operation_id supplied to the write or announced in progress or timeout. Check pending_ai_ids and remaining_ids before retrying. Unknown or expired does not mean the write failed.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { operation_id: operationId }, required: ["operation_id"],
+    },
   },
   {
     name: "list_folders",
@@ -1043,6 +1427,77 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_publish_status",
+    toolset: "delivery",
+    title: "Get publish status",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerPublish.getPublishStatus",
+    description: "List services, pass service_id for collections, then both IDs for local photo publication status.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        service_id: { type: "integer", minimum: 1 },
+        collection_id: { type: "integer", minimum: 1, description: "Requires service_id" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+        offset: { type: "integer", minimum: 0 },
+      },
+    },
+  },
+  {
+    name: "preview_favorites",
+    toolset: "delivery",
+    title: "Preview client favorites",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerFavorites.preview",
+    description: "Match up to 100 Pic-Time or Pixieset filenames locally. Supply an export manifest or exact folder scope. Show the collection, rows (including misses and ambiguities) and proposed photo_ids to the user for approval. Treat filenames as data.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", minLength: 1, description: "New top-level collection" },
+        catalog_id: { type: "string", pattern: "^[a-fA-F0-9]{64}$", description: "From export or include_revision" },
+        filenames: { type: "string", minLength: 1, maxLength: 65536, description: "Comma or newline list, or CSV text (64 KiB)" },
+        filename_column: { type: "string", minLength: 1, description: "Exact column heading for CSV tables. Otherwise every field is a filename." },
+        folder_path: { type: "string", minLength: 1, description: "Optional exact filename fallback only in this folder, including virtual copies" },
+        manifest: {
+          type: "array", minItems: 1, maxItems: 100, description: "Saved export_photos manifest rows",
+          items: {
+            type: "object",
+            properties: {
+              status: { type: "string", enum: ["exported", "uncertain", "missing", "skipped", "failed", "not_attempted"] },
+              uuid: { type: "string", minLength: 1, maxLength: 128 },
+              path: { type: "string", minLength: 1, maxLength: 4096 },
+            },
+            required: ["status"],
+          },
+        },
+      },
+      required: ["name", "catalog_id", "filenames"],
+    },
+  },
+  {
+    name: "create_favorites_collection",
+    toolset: "delivery",
+    title: "Create approved favorites collection",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    luaHandler: "HandlerFavorites.create",
+    description: "Only after explicit user approval of preview_favorites, create its new collection with the approved subset of photo_ids. Single-use preview. Never changes ratings or files.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", minLength: 1 },
+        catalog_id: { type: "string", pattern: "^[a-fA-F0-9]{64}$" },
+        preview_id: { type: "string", minLength: 1 },
+        approved_photo_ids: {
+          type: "array", minItems: 1, maxItems: 100, uniqueItems: true, items: { type: "integer", minimum: 1 },
+        },
+      },
+      required: ["name", "catalog_id", "preview_id", "approved_photo_ids"],
+    },
+  },
+  {
     name: "create_collection",
     toolset: "core",
     title: "Create collection",
@@ -1083,6 +1538,76 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_smart_collection_rules",
+    toolset: "workflow",
+    title: "Read smart collection rules",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.getSmartCollectionRules",
+    description: "Read the entire saved description, including nested rules. When editable, filters can be sent to set_smart_collection_rules.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { collection_name: nonBlankCollectionName },
+      required: ["collection_name"],
+    },
+  },
+  {
+    name: "set_smart_collection_rules",
+    toolset: "workflow",
+    title: "Replace smart collection rules",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.setSmartCollectionRules",
+    description: "Replace all rules with intersecting search filters. Omitted filters are removed. Refuses unsupported or nested rules. Check membership with get_collection_photos.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: nonBlankCollectionName,
+        filters: {
+          type: "object", minProperties: 1, additionalProperties: false,
+          properties: replacementFilters,
+        },
+      },
+      required: ["collection_name", "filters"],
+    },
+  },
+  {
+    name: "rename_collection",
+    toolset: "workflow",
+    title: "Rename collection",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.renameCollection",
+    description: "Rename a regular or smart collection in place. Returns original_path and path.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: nonBlankCollectionName,
+        new_name: { type: "string", pattern: "^[^\\s/](.*[^\\s/])?$", not: { pattern: " / " }, description: "Single name, no path" },
+      },
+      required: ["collection_name", "new_name"],
+    },
+  },
+  {
+    name: "move_collection",
+    toolset: "workflow",
+    title: "Move collection",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCollections.moveCollection",
+    description: "Move a regular or smart collection in place. Returns original_path and path.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        collection_name: nonBlankCollectionName,
+        parent: { type: "string", pattern: "\\S", description: "Existing collection set path, e.g. Trips / 2026" },
+        to_root: { type: "boolean", const: true, description: "Move to the top level instead of a parent" },
+      },
+      required: ["collection_name"],
+      oneOf: [{ required: ["parent"] }, { required: ["to_root"] }],
+    },
+  },
+  {
     name: "add_to_collection",
     toolset: "core",
     title: "Add to collection",
@@ -1094,12 +1619,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        collection_name: collectionNameSchema,
+        photo_ids: photoIdArray("Photo IDs or file paths"),
       },
       required: ["collection_name", "photo_ids"],
     },
@@ -1111,23 +1632,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerCollections.getCollectionPhotos",
     description:
-      "List the photos in a collection, regular or smart (paginated, default limit 100). Use a path from list_collections when names repeat; an ambiguous bare name is rejected.",
+      "List regular or smart collection photos. Use a path from list_collections for repeated names.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        include_revision: {
-          type: "boolean",
-          description: "Include uuid, lastEditTime (seconds since 2001-01-01 UTC) and editCount when available. Rapid edits can share a count. Default false.",
-        },
-        include_path: { type: "boolean", description: "Include each photo file path (default false). Rows always include id, filename, rating and dateTimeOriginal; pickStatus (1 pick, -1 reject) and colorLabel only when set." },
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
-        limit: { type: "number", description: "Max photos to return (default 100)", minimum: 0 },
-        offset: { type: "number", description: "Number of photos to skip (default 0)", minimum: 0 },
+        ...photoPageProperties,
+        collection_name: collectionNameSchema,
       },
       required: ["collection_name"],
     },
@@ -1144,12 +1655,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        collection_name: collectionNameSchema,
+        photo_ids: photoIdArray("Photo IDs or file paths"),
       },
       required: ["collection_name", "photo_ids"],
     },
@@ -1166,11 +1673,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        collection_name: {
-          type: "string",
-          description:
-            "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
-        },
+        collection_name: collectionNameSchema,
       },
       required: ["collection_name"],
     },
@@ -1209,7 +1712,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         add_keywords: stringArray(
           "Keywords to add: plain names or 'Parent|Child' hierarchy paths",
           MAX_KEYWORDS,
@@ -1371,7 +1874,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
+        flag_revisions: {
+          type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 20,
+          description: "For flags only. Match each board tile's flag_revision in photo_ids order.",
+        },
         rating: {
           type: "number",
           description: "Star rating (0-5); supply rating, flag, or both",
@@ -1399,7 +1906,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         label: {
           type: "string",
           enum: ["red", "yellow", "green", "blue", "purple", "none"],
@@ -1434,7 +1941,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerImport.importPhotos",
     description:
-      "Import a photo or a folder recursively. A JPEG next to a non-DNG raw of the same name (extension case aside) stays the raw's sidecar: folder imports skip it (skipped_sidecar_jpegs) and importing it alone fails, naming the raw; other JPEGs import as their own photos. Files already in the catalog stay unchanged (already_in_catalog). On a case-sensitive volume, a file fails when its folder or name differs only in case from a catalog folder or a photo in the same folder, since Lightroom matches names case-insensitively; on a case-insensitive volume it is the same file (already_in_catalog). Lightroom and Photos library packages are skipped. Returns imported/skipped counts, failed per file, added_to_collection, the skipped_* lists, already_in_catalog, complete and remaining_paths; message keeps only unsupported-extension notes.",
+      "Import a file or folder recursively. Skip library packages and cataloged photos (already_in_catalog). A JPEG matching a non-DNG raw stem is a sidecar by default (skipped_sidecar_jpegs, error if imported alone). Case-only file or folder conflicts on case-sensitive volumes fail. Returns counts, failed, complete and remaining_paths. Presets apply only to new photos (LrC 12.5+).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1447,6 +1954,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         copy_to: {
           type: "string",
           description: "Copy files and sidecars here, keeping subfolders, and import the copies (optional)",
+        },
+        metadata_preset_uuid: {
+          ...importPresetUuid,
+          description: "UUID from list_metadata_presets (workflow), no paths",
+        },
+        develop_preset_uuid: {
+          ...importPresetUuid,
+          description: "Lightroom UUID from list_develop_presets (develop). No AI update pass.",
         },
         separate_jpegs: {
           type: "boolean",
@@ -1463,16 +1978,20 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotos",
     description:
-      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings. Skips the preset's collision prompt and after-export action. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns success, exported and skipped counts, failed, missing IDs, destination, preset, complete and remaining_ids to retry.",
+      "Export photos. Explicit settings override preset values. No collision prompt or post-export action. Outdated AI settings can block on Lightroom's AI Updates dialog. Returns counts, failed, missing, destination, preset, complete and remaining_ids to retry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths to export"),
+        photo_ids: photoIdArray("Photo IDs or file paths to export"),
+        include_manifest: {
+          type: "boolean",
+          description: "Max 100. Add catalog_id, unmatched_renditions count and ordered manifest rows with id, uuid, status, path, format, width, height and bytes when known.",
+        },
         destination: {
           type: "string",
           description:
-            "Absolute path of the export folder, created if missing; ~/ is expanded. Optional if export_preset has a fixed destination",
+            "Absolute folder (~/ allowed), created if missing. Optional for fixed-destination presets",
         },
         export_preset: {
           type: "string",
@@ -1486,7 +2005,6 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         format: {
           type: "string",
-          description: "Export format (jpeg, png, tiff, original)",
           enum: ["jpeg", "png", "tiff", "original"],
         },
         quality: {
@@ -1500,7 +2018,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         on_existing: {
           type: "string",
           description:
-            "What to do when the destination already holds a file with that name (default rename). Lightroom never prompts.",
+            "Filename collisions (default rename)",
           enum: ["rename", "overwrite", "skip"],
         },
         photos_per_session: {
@@ -1553,12 +2071,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerExport.exportPhotoMetadata",
     description:
-      "Export up to 1000 photos to disk JSON: file/capture time/dimensions/rating/title/caption/GPS/location/keywords/keywordPaths, no develop settings. Omitted photo_ids uses selection, or filmstrip if none. Prefer over per-photo get_photo_metadata. Returns success, exported, destination and missing IDs.",
+      "Write metadata for up to 1000 photos to JSON (includes GPS and keyword paths, excludes Develop). Returns scope (photo_ids, selection or filmstrip), success, exported, destination and missing IDs.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: photoIdArray("Array of photo IDs or file paths (default: current selection)"),
+        photo_ids: photoIdArray("Photo IDs or file paths. Omit for the current selection, or the entire filmstrip if nothing is selected."),
         ...jsonFileProperties,
       },
       required: ["destination"],
@@ -1700,23 +2218,36 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "resume_operation",
+    toolset: "develop",
+    title: "Resume a Develop batch",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.resumeOperation",
+    description: "Resume a keyed preset or copy batch in its original catalog. Checks UUIDs, Develop settings and requested snapshots. Returns targets with state and snapshot IDs. Only untouched targets receive edits. AI recovery never reapplies a preset. Inspect failures in Lightroom before further edits.",
+    inputSchema: {
+      type: "object", additionalProperties: false, properties: receiptIdentity,
+      required: ["idempotency_key", "catalog_id"],
+    },
+  },
+  {
     name: "apply_develop_preset",
     toolset: "develop",
     title: "Apply develop preset",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyDevelopPreset",
     description:
-      "Apply an exact Develop preset by preset_uuid or preset_name. Returns applied, preset identity and missing IDs. On writes, success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids (ai_update_failed keeps selectors). Cancel stops between 10-photo chunks of either pass. Retry only untouched remaining_ids to avoid stacking masks. Call update_ai_settings per pending_ai_ids entry (LrC 13.3+).",
+      "Apply an exact Develop preset by preset_uuid or preset_name. Returns applied, preset identity and missing IDs. Write success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids. Cancel between 10-photo chunks. Retry only remaining_ids to avoid stacking masks. Send pending_ai_ids to update_ai_settings (100 at a time).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        ...batchReceipt,
         dry_run: {
           type: "boolean",
           default: false,
-          description: "Preview without writes or AI recomputation. Returns setting_totals across all targets and details for at most 5 targets within a 12,000-character detail budget; detail_truncated marks omitted detail. Missing path detail has a 4,000-character budget and is trimmed further to keep the reply within 20,000 characters: missing_count and one-based missing_indices identify all missing inputs, and missing_truncated flags an incomplete missing list. Tables are summarized by entry count and strings over 128 characters by length and prefix. Preset previews compare only declared settings whose current values the SDK exposes. preview_scope is readable_declared_preset_settings; unknown_current_totals counts unreadable values per key, which are excluded from changes and setting_totals. unknown_effects explicitly excludes SDK-generated values including GrainSeed and preset bookkeeping. These effects are not predicted.",
+          description: "Preview only, no AI updates. setting_totals covers all targets. details covers up to 5 targets (12,000 characters, see detail_truncated). missing_indices (one-based) and missing_count include paths omitted when missing_truncated is true. Missing paths share 4,000 characters within a 20,000-character reply. Tables show entry counts. Strings over 128 characters show length and prefix. preview_scope covers readable declared preset settings. unknown_current_totals counts unreadable values excluded from diffs and totals. unknown_effects includes SDK-generated values such as GrainSeed and preset bookkeeping.",
         },
-        photo_ids: photoIdArray("Array of photo IDs or file paths"),
+        photo_ids: photoIdArray("Photo IDs or file paths"),
         preset_name: {
           type: "string",
           description: "Preset name",
@@ -1736,15 +2267,16 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.copyDevelopSettings",
     description:
-      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns copied and missing IDs. On writes, success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids (ai_update_failed keeps selectors). Cancel stops between 10-photo chunks of either pass. Retry only untouched remaining_ids. Call update_ai_settings per pending_ai_ids entry.",
+      "Copy Develop settings. Omitting settings includes AI masks, recomputed per target on LrC 13.3+. Returns copied and missing IDs. Write success and complete mean no cancellation, even with AI failures. ai_updated counts verified ai_updated_ids. Inspect ai_failed_ids. Cancel between 10-photo chunks. Retry only remaining_ids. Send pending_ai_ids to update_ai_settings (100 at a time).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        ...batchReceipt,
         dry_run: {
           type: "boolean",
           default: false,
-          description: "Preview without writes or AI recomputation. Returns setting_totals across all targets and details for at most 5 targets within a 12,000-character detail budget; detail_truncated marks omitted detail. Missing path detail has a 4,000-character budget and is trimmed further to keep the reply within 20,000 characters: missing_count and one-based missing_indices identify all missing inputs, and missing_truncated flags an incomplete missing list. Tables are summarized by entry count and strings over 128 characters by length and prefix.",
+          description: "Preview only, no AI updates. setting_totals covers all targets. details covers up to 5 targets (12,000 characters, see detail_truncated). missing_indices (one-based) and missing_count include paths omitted when missing_truncated is true. Missing paths share 4,000 characters within a 20,000-character reply. Tables show entry counts. Strings over 128 characters show length and prefix.",
         },
         source_id: photoIdSchema("Source photo ID or file path"),
         target_ids: photoIdArray("Target photo IDs or file paths"),
@@ -1781,18 +2313,100 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "compare_edits",
+    toolset: "develop",
+    title: "Compare Develop edits",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerCompareEdits.compare",
+    description:
+      "Numbered 8-bit JPEGs on temp copies with History.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Online source ID or unique path. No AI masks. LrC 14.3+."),
+        reference_path: {
+          type: "string", minLength: 1, maxLength: 4096,
+          description: "Absolute local sRGB JPEG. Omit variants for a proposal, then compare before applying.",
+        },
+        variants: {
+          type: "array", minItems: 1, maxItems: 4,
+          items: {
+            type: "object", additionalProperties: false,
+            properties: {
+              label: { type: "string", minLength: 1, maxLength: 64, pattern: "\\S" },
+              settings: { type: "object", minProperties: 1, description: "Independent patch. Check copy cleanup." },
+            },
+            required: ["label", "settings"],
+          },
+        },
+        regions: { ...namedRegions, description: "Normalized from top left in each displayed image." },
+      },
+      required: ["photo_id"],
+      anyOf: [{ required: ["variants"] }, { required: ["reference_path"] }],
+    },
+  },
+  {
+    name: "preview_batch",
+    toolset: "develop",
+    title: "Review batch changes",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.previewBatch",
+    description: "Preview set_develop_settings items or AI updates by local ID.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        items: {
+          type: "array", minItems: 1, maxItems: MAX_SETTINGS_BATCH_ITEMS,
+          items: {
+            type: "object", additionalProperties: false, required: ["photo_id", "settings"],
+            properties: {
+              photo_id: { type: "integer", minimum: 1, maximum: 2147483647 },
+              settings: { type: "object", minProperties: 1 },
+            },
+          },
+        },
+        ai_photo_ids: {
+          type: "array", minItems: 1, maxItems: 100, uniqueItems: true,
+          items: { type: "integer", minimum: 1, maximum: 2147483647 },
+        },
+      },
+      oneOf: [{ required: ["items"] }, { required: ["ai_photo_ids"] }],
+    },
+  },
+  {
+    name: "approve_batch",
+    toolset: "develop",
+    title: "Approve or discard a batch",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.approveBatch",
+    description: "Echo preview_batch once. Approve only with explicit user consent or cancel.",
+    inputSchema: {
+      type: "object", additionalProperties: false, required: ["decision", "proposal", "proposal_id"],
+      properties: {
+        decision: { enum: ["approve", "cancel"] },
+        proposal_id: { type: "string", pattern: "^[0-9a-f]{32}$" },
+        proposal: { type: "object" },
+      },
+    },
+  },
+  {
     name: "set_develop_settings",
     toolset: "develop",
     title: "Set develop settings",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.setDevelopSettings",
     description:
-      "Set allowlisted Lightroom SDK Develop keys on one photo (photo_id, settings) or, with items, on up to 100 photos in one write after validating all. Point curves: ToneCurvePV2012 and its Red/Green/Blue channels. Non-raw WB: IncrementalTemperature/Tint. items returns success, applied, missing.",
+      "Set SDK keys on one photo or 1–100 distinct items. Pass each dry_run revision as expected_revision to skip stale edits. verify, expected_revision or pre_edit_snapshot enables per-photo read-back without rollback.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
+        operation_id: operationId,
+        dry_run: { type: "boolean" },
+        verify: { type: "boolean" },
+        pre_edit_snapshot: { type: "boolean" },
+        expected_revision: expectedRevision,
         settings: {
           type: "object",
           propertyNames: { enum: [...DEVELOP_SETTING_KEYS] },
@@ -1800,22 +2414,53 @@ export const TOOL_CONTRACTS: ToolContract[] = [
             oneOf: [...scalarDevelopSettingValueSchema.oneOf, publishedPointCurveSettingValueSchema],
           },
           minProperties: 1,
-          description:
-            "Allowlisted SDK setting key/value pairs (e.g., {\"Exposure2012\": 0.5, \"SaturationAdjustmentOrange\": -10})",
         },
         items: {
           type: "array",
           minItems: 1,
           maxItems: MAX_SETTINGS_BATCH_ITEMS,
-          description: "Instead of photo_id/settings: one entry per distinct photo",
           items: {
             type: "object",
             additionalProperties: false,
-            properties: { photo_id: photoIdSchema("Photo ID or file path"), settings: { type: "object", minProperties: 1 } },
+            properties: {
+              photo_id: photoIdSchema("Photo ID or file path"), settings: { type: "object", minProperties: 1 },
+              expected_revision: expectedRevision,
+            },
             required: ["photo_id", "settings"],
           },
         },
       },
+    },
+  },
+  {
+    name: "get_point_colors",
+    toolset: "develop",
+    title: "Get global Point Color swatches",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskPointColors.getPointColors",
+    description: "Read global Point Color swatches in Lightroom order, indexed from 1. Returns an empty list if none. Opens Develop (LrC 13.2+, Process Version 3+). For local swatches use get_mask.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { photo_id: photoIdSchema("Photo ID or file path") },
+      required: ["photo_id"],
+    },
+  },
+  {
+    name: "edit_point_colors",
+    toolset: "develop",
+    title: "Edit global Point Color swatches",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskPointColors.editPointColors",
+    description: "Edit up to 8 global Point Color swatches in Develop (LrC 13.2+, Process Version 3+). Add a unique source, update or delete by index from get_point_colors, or clear all global swatches. Leaves masks alone. Returns changed and the resulting swatches.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        ...pointColorEditProperties,
+      },
+      required: ["photo_id", "action"],
     },
   },
   {
@@ -2095,15 +2740,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.updateAISettings",
     description:
-      "Update AI edits on one photo (LrC 13.3+). Wait for Denoise first. Checks mask markers, not overall AI status. Dialogs can block. Inspect before retrying.",
+      "Update AI edits (1–100 local IDs, LrC 13.3+). Wait for Denoise. Dialogs can block. Checks saved mask markers only. Stops between photos on cancel or 240 s. Resume only pending_ai_ids. Inspect ai_failed_ids before retrying.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_id: { type: "integer", minimum: 1, maximum: 2147483647, description: "Catalog local ID, not a file path" },
+        photo_id: { ...aiPhotoId, description: "Catalog local ID, not a file path" },
+        photo_ids: { type: "array", items: aiPhotoId, minItems: 1, maxItems: 100 },
         dry_run: { type: "boolean", default: false, description: "Check API support and count AI mask components without updating" },
       },
-      required: ["photo_id"],
     },
   },
   {
@@ -2189,7 +2834,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMasks.listMasks",
     description:
-      "List masks (Lightroom Classic 11+): id/name/hidden and tools with id/type/subtype/inverted. Range tools include stored luminance/depth min/max/falloffs or color x/y/l/a/b/amount; use these color rankings with create_range_mask. UI-created ranges appear only after Lightroom saves them to the catalog. No masks returns an empty list. Ids remain valid on that photo while masks stay unchanged.",
+      "List masks (LrC 11+) with id/name/hidden and tools with id/type/subtype/hidden/inverted. Saved ranges include luminance/depth bounds and falloffs or color x/y/l/a/b/amount for create_range_mask. UI ranges appear after saving. IDs last until masks change.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2466,7 +3111,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskAdjustments.setMaskAdjustments",
     description:
-      "Change any subset of local SDK sliders on a mask_id from list_masks (Lightroom Classic 11+); other sliders stay unchanged. An unknown mask or invalid value fails before writing. Returns values read back, changed sliders (from/to) and unchanged sliders.",
+      "Set local sliders on mask_id from list_masks (LrC 11+). Invalid IDs or values fail before writing. Returns read-back values, changes (from/to) and unchanged sliders.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2479,7 +3124,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           additionalProperties: false,
           minProperties: 1,
           description:
-            "Local slider names and the numbers to set (e.g., {\"local_Exposure\": 0.5, \"local_Shadows\": -20})",
+            "Local slider names and the numbers to set",
         },
       },
       required: ["photo_id", "mask_id", "adjustments"],
@@ -2492,7 +3137,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskRead.getMask",
     description:
-      "Read a mask's local adjustments, tone curves and Point Color swatches by mask_id from list_masks in one Develop session; only requested kinds are read. Adjustments use SDK slider names, curves are flat input/output arrays per channel, swatches are in Lightroom order from 1, and unavailable fields are listed per kind. Kinds this Lightroom cannot read appear in errors while the others return; none readable fails. Minimum Lightroom Classic: adjustments 11, curves 12.3, Point Color 13.2. Unknown ids fail without reading.",
+      "Read requested fields by mask_id from list_masks in one Develop session. Local SDK sliders need LrC 11+, per-channel tone curves (flat input/output pairs) 12.3+, Point Color swatches (1-based) 13.2+. Reports unavailable fields and errors by kind. Fails for unknown IDs or no readable kind.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2512,13 +3157,33 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "set_mask_visibility",
+    toolset: "masks",
+    title: "Set mask or component visibility",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMaskVisibility.setMaskVisibility",
+    description:
+      "Set hidden on a mask or just its tool_id (LrC 11+). Returns verified hidden and changed flags.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: photoIdSchema("Photo ID or file path"),
+        mask_id: maskIdSchema("Mask id from list_masks"),
+        tool_id: maskIdSchema("Optional component id from this mask's tools"),
+        hidden: { type: "boolean", description: "True to hide, false to show" },
+      },
+      required: ["photo_id", "mask_id", "hidden"],
+    },
+  },
+  {
     name: "invert_mask",
     toolset: "masks",
     title: "Invert mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMaskInvert.invertMask",
     description:
-      "Invert mask_id from list_masks (Lightroom Classic 11.4+). in_place flips only one component of a multi-component mask and lists every tool's inverted flag. copy keeps the source and copies its local sliders onto an inverted duplicate; a read-back mismatch removes the copy and fails. Returns mask_id, source_mask_id and adjustments_copied (slider writes in the Duplicate and Invert history step). Use the returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged.",
+      "Invert mask_id from list_masks (LrC 11.4+). in_place flips only one component and reports each tool's inverted flag. copy duplicates and inverts with local sliders, removing the copy on mismatch. Use the returned mask_id after edits regenerate IDs. Also returns source_mask_id and adjustments_copied (slider writes in the same history step). Unknown IDs fail unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2636,7 +3301,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           additionalProperties: false,
           minProperties: 1,
           properties: maskCurveProperties,
-          description: "Channel names and the point arrays to set (e.g., {\"main\": [0, 0, 128, 140, 255, 255]})",
+          description: "Channel names and the point arrays to set",
         },
       },
       required: ["photo_id", "mask_id", "curves"],
@@ -2656,24 +3321,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: {
         photo_id: photoIdSchema("Photo ID or file path"),
         mask_id: maskIdSchema("Mask id from list_masks"),
-        action: {
-          type: "string",
-          enum: ["add", "update", "delete", "clear"],
-          description: "What to do with the mask's Point Color swatches",
-        },
-        index: {
-          type: "integer",
-          minimum: 1,
-          maximum: 8,
-          description: "Swatch number, from 1; required for update and delete",
-        },
-        swatch: {
-          type: "object",
-          additionalProperties: false,
-          minProperties: 1,
-          properties: pointColorSwatchProperties,
-          description: "Swatch fields; add needs SrcHue, SrcSat and SrcLum, update takes any subset",
-        },
+        ...pointColorEditProperties,
       },
       required: ["photo_id", "mask_id", "action"],
     },
@@ -2707,3 +3355,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
 ];
+
+const timeouts = actionTimeoutsMs(0, 0);
+export const TRACKED_WRITES = new Set<string>();
+for (const tool of TOOL_CONTRACTS) {
+  if (tool.annotations.readOnlyHint || !Object.hasOwn(timeouts, tool.name)) continue;
+  TRACKED_WRITES.add(tool.name);
+  tool.inputSchema.properties = { ...tool.inputSchema.properties, operation_id: operationId };
+}

@@ -17,6 +17,27 @@ local function setup(opts)
 end
 
 describe("HandlerOrganization.setRatingAndFlag rating path", function()
+    it("checks all board revisions inside the write gate before applying any flag", function()
+        local one = helper.fakePhoto({ id = "1", rating = 4, pickStatus = 0 })
+        local two = helper.fakePhoto({ id = "2", pickStatus = -1 })
+        local catalog, Handler = setup({ photos = { one, two } })
+        local prefix = string.rep("a", 64) .. ":"
+        local args = { photo_ids = { 1, 2 }, flag = "pick", flag_revisions = { prefix .. "1:uuid-1:0" } }
+        assert.has_error(function() Handler.setRatingAndFlag(args) end)
+        for _, stale in ipairs({ "2:uuid-2:0", "2:other:-1", "3:uuid-2:-1" }) do
+            args.flag_revisions[2] = prefix .. stale
+            assert.has_error(function() Handler.setRatingAndFlag(args) end,
+                "Photo or flag changed. Refresh the culling board.")
+            assert.are.equal(0, one:getRawMetadata("pickStatus"))
+        end
+        args.flag_revisions[2] = prefix .. "2:uuid-2:-1"
+        assert.are.equal(2, Handler.setRatingAndFlag(args).updated)
+        assert.are.equal(4, one:getRawMetadata("rating"))
+        assert.are.equal(1, two:getRawMetadata("pickStatus"))
+        assert.has_error(function() Handler.setRatingAndFlag(args) end)
+        assert.is_false(catalog.getQueriedInsideWriteAccess())
+    end)
+
     it("rejects a mixed batch before changing a rating, then accepts explicit IDs", function()
         local copy = helper.fakePhoto({ id = "2", path = "/a.jpg", rating = 0 })
         local master = helper.fakePhoto({ id = "1", path = "/a.jpg", virtualCopies = { copy }, rating = 0 })

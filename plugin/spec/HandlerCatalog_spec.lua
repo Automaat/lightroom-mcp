@@ -77,11 +77,13 @@ describe("HandlerCatalog.getCatalogInfo", function()
             assert.are.equal("missing_call", caps[key].reason)
             assert.are.equal("selectMask", caps[key].call)
         end
+        assert.is_true(caps.point_color.available)
+        assert.are.equal("Version 3", caps.point_color.photo_requirements.minimum_process_version_label)
         assert.is_true(caps.lens_blur.available)
         for key, name in pairs({
             spots = "goToRemove", apply_denoise = "changeDenoiseAmount", lens_blur = "setLensBlurBokeh",
             set_process_version = "setProcessVersion", delete_empty_masks = "deleteAllEmptyMasks",
-            mask_point_color = "addPointColorSwatch", remove_photos_from_catalog = "removeFromCatalog",
+            point_color = "getProcessVersion", mask_point_color = "addPointColorSwatch", remove_photos_from_catalog = "removeFromCatalog",
             create_virtual_copies = "createVirtualCopies",
         }) do
             local feature = setup("/c/a.lrcat", version, name).getCatalogInfo().capabilities[key]

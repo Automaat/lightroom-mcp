@@ -5,6 +5,8 @@ local LrTasks = import 'LrTasks'
 
 local MaskState = require 'MaskState'
 local PhotoLookup = require 'PhotoLookup'
+local PhotoSummary = require 'PhotoSummary'
+local ImageFrame = require 'ImageFrame'
 local Log = require 'Log'
 
 local PreviewHandler = {}
@@ -78,7 +80,7 @@ end
 -- applied, so raw files work), base64-encoded for the JSON response. The
 -- server turns `image` into an MCP image block.
 -- offerExport: only get_photo_preview takes render, so only its errors name it.
-local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport)
+local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, offerExport, board, indexed)
     if not args.photo_id then
         error("photo_id is required")
     end
@@ -94,9 +96,9 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
         error('render must be "export"')
     end
 
-    local catalog = LrApplication.activeCatalog()
+    local catalog = indexed and indexed.catalog or board and board.catalog or LrApplication.activeCatalog()
     local lookup = args.render == "export" and PhotoLookup.resolveOneForWrite or PhotoLookup.resolveOne
-    local photo = lookup(catalog, args.photo_id)
+    local photo = indexed and indexed.photo or lookup(catalog, args.photo_id)
     if not photo then
         error("Photo not found: " .. tostring(args.photo_id))
     end
@@ -190,8 +192,17 @@ local function renderPreview(args, batchDeadline, byteLimit, strictDimensions, o
     Log.info(string.format("Rendered preview for photo %s (%sx%s, %d bytes)",
         tostring(args.photo_id), tostring(width), tostring(height), #jpeg))
 
+    local revision, status
+    if board then
+        catalog:withReadAccessDo(function()
+            revision, status = PhotoSummary.flagRevision(board.id, photo)
+        end)
+    end
     return {
         photo_id = photo.localIdentifier,
+        flag_revision = revision,
+        pickStatus = status,
+        suggested_keeper = board and board.keepers[photo.localIdentifier],
         -- The cache exposes no edit revision, even for a full-sized JPEG.
         rendered_by = args.render or "cache",
         freshness = args.render == "export" and "at_render" or "unknown",
@@ -211,7 +222,76 @@ function PreviewHandler.getPhotoPreview(args)
     return renderPreview(args, nil, nil, nil, true)
 end
 
-function PreviewHandler.getPhotoPreviews(args)
+-- Resolve against the same catalog used to request the cached JPEG. A local
+-- photo id from a previous call can already refer to a different catalog.
+local function approvedPhoto(args, uuid)
+    local catalog = LrApplication.activeCatalog()
+    local id = PhotoSummary.catalogId(catalog)
+    if id ~= args.catalog_id or args.allow_processing ~= true or type(uuid) ~= "string" or uuid == "" then
+        error("Expected one approved UUID in the open catalog", 0)
+    end
+    local photo = catalog:findPhotoByUuid(uuid)
+    if not photo or photo:getRawMetadata("uuid") ~= uuid then error("Missing photo", 0) end
+    return catalog, photo
+end
+
+function PreviewHandler.indexPreview(args)
+    if args.action ~= "refresh" or type(args.uuids) ~= "table" or #args.uuids ~= 1 then
+        error("Expected one approved UUID in the open catalog", 0)
+    end
+    local catalog, photo = approvedPhoto(args, args.uuids[1])
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = 256 },
+        nil, nil, nil, false, nil, { catalog = catalog, photo = photo })
+    result.catalog_id, result.uuid = args.catalog_id, args.uuids[1]
+    return result
+end
+
+-- Only an axis-aligned crop has a known inverse from preview to guide space.
+local function guideFrame(photo, orientation)
+    local settings = photo:getDevelopSettings()
+    if not settings then return nil, "Develop settings unavailable" end
+    if (settings.LensProfileEnable or 0) ~= 0 or (settings.LensManualDistortionAmount or 0) ~= 0
+        or settings.LensProfileIsEmbedded == true or settings.LensProfileIsEmbedded == 1 then
+        return nil, "Lens distortion cannot be inverted"
+    end
+    if (settings.CropAngle or 0) ~= 0 then return nil, "Rotated crop" end
+    for _, key in ipairs({ "PerspectiveUpright", "PerspectiveVertical", "PerspectiveHorizontal",
+        "PerspectiveRotate", "PerspectiveAspect", "PerspectiveScale", "PerspectiveX", "PerspectiveY" }) do
+        if settings[key] ~= nil and settings[key] ~= (key == "PerspectiveScale" and 100 or 0) then
+            return nil, "Transform is active"
+        end
+    end
+    local ok, frame = pcall(ImageFrame.fromOrientation, orientation)
+    if not ok then return nil, "Unknown orientation" end
+    local l, t, r, b = frame.rectToDisplayed(settings.CropLeft or 0, settings.CropTop or 0,
+        settings.CropRight or 1, settings.CropBottom or 1)
+    if l < 0 or t < 0 or r > 1 or b > 1 or l >= r or t >= b then return nil, "Invalid crop" end
+    return { left = l, top = t, right = r, bottom = b }
+end
+
+function PreviewHandler.correctionPreview(args)
+    local catalog, photo = approvedPhoto(args, args.uuid)
+    local before = photo:getRawMetadata("lastEditTime")
+    local orientation = photo:getRawMetadata("orientation")
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = 1024 },
+        nil, nil, true, false, nil, { catalog = catalog, photo = photo })
+    catalog:withReadAccessDo(function()
+        if before ~= photo:getRawMetadata("lastEditTime") or orientation ~= photo:getRawMetadata("orientation")
+            or args.uuid ~= photo:getRawMetadata("uuid") then
+            error("Photo changed during preview. Inspect again.", 0)
+        end
+        result.displayed_crop, result.mapping_error = guideFrame(photo, orientation)
+        local dimensions = photo:getRawMetadata("croppedDimensions")
+        if type(dimensions) == "table" then
+            result.cropped_width, result.cropped_height = dimensions.width, dimensions.height
+        end
+    end)
+    result.catalog_id, result.uuid, result.orientation = args.catalog_id, args.uuid, orientation
+    result.lastEditTime = before
+    return result
+end
+
+local function batchPreviews(args, board)
     if type(args.photo_ids) ~= "table" or #args.photo_ids < 1 or #args.photo_ids > 20 then
         error("photo_ids must contain between 1 and 20 photo IDs")
     end
@@ -224,7 +304,8 @@ function PreviewHandler.getPhotoPreviews(args)
             break
         end
         local ok, result = LrTasks.pcall(function()
-            return renderPreview({ photo_id = id, size = args.size or 256 }, deadline, math.min(MAX_BYTES, budget - bytes), true)
+            return renderPreview({ photo_id = id, size = args.size or 256 }, deadline,
+                math.min(MAX_BYTES, budget - bytes), true, false, board)
         end)
         -- A timed-out in-flight request is retried along with the untouched tail.
         if not ok and LrDate.currentTime() >= deadline then
@@ -242,6 +323,17 @@ function PreviewHandler.getPhotoPreviews(args)
     return { previews = previews, complete = #remaining == 0, remaining_ids = remaining, bytes = bytes }
 end
 
+function PreviewHandler.getPhotoPreviews(args)
+    return batchPreviews(args)
+end
+
+function PreviewHandler.getCullingBoard(args)
+    local catalog = LrApplication.activeCatalog()
+    local keepers = {}
+    for _, id in ipairs(args.suggested_keeper_ids or {}) do keepers[id] = true end
+    return batchPreviews(args, { catalog = catalog, id = PhotoSummary.catalogId(catalog), keepers = keepers })
+end
+
 function PreviewHandler.getPhotoStats(args)
     if type(args.photo_ids) ~= "table" or #args.photo_ids ~= 1 then
         error("The server requests one statistics preview at a time")
@@ -254,6 +346,10 @@ function PreviewHandler.findDuplicateGroups(args)
         error("The server requests one duplicate-group preview at a time")
     end
     local catalog = LrApplication.activeCatalog()
+    local focus = args.local_focus
+    if focus and (focus.allow_processing ~= true or focus.catalog_id ~= PhotoSummary.catalogId(catalog)) then
+        error("Local focus requires approval for the open catalog", 0)
+    end
     local photo = PhotoLookup.resolveOne(catalog, args.photo_ids[1])
     if not photo then error("Photo not found: " .. tostring(args.photo_ids[1])) end
     local captureTime
@@ -261,7 +357,9 @@ function PreviewHandler.findDuplicateGroups(args)
         captureTime = photo:getRawMetadata("dateTimeOriginal")
     end)
     if type(captureTime) ~= "number" then error("No raw capture time") end
-    local result = renderPreview({ photo_id = photo.localIdentifier, size = MIN_SIZE })
+    local result = renderPreview({ photo_id = photo.localIdentifier, size = focus and 1024 or MIN_SIZE },
+        nil, nil, nil, false, nil, { catalog = catalog, photo = photo })
+    if focus then result.catalog_id = focus.catalog_id end
     result.capture_time = captureTime
     return result
 end

@@ -14,26 +14,48 @@ import {
 } from '../src/tool-contracts.js';
 
 const EXPECTED_TOOL_NAMES = [
+  'suggest_photo_metadata',
+  'apply_photo_suggestions',
+  'suggest_corrections',
+  'update_visual_index',
+  'search_immich',
+  'search_visual_index',
   'search_photos',
   'get_selected_photos',
+  'resolve_photo_uuids',
   'get_photo_metadata',
+  'build_smart_previews',
+  'remove_smart_previews',
+  'rotate_photos',
   'summarize_develop_settings',
   'get_photo_preview',
   'get_photo_previews',
+  'get_culling_board',
   'get_photo_stats',
   'find_duplicate_groups',
   'set_gps',
   'set_location',
   'set_metadata',
+  'list_metadata_presets',
+  'apply_metadata_preset',
   'set_ai_metadata',
   'get_ai_metadata',
   'get_catalog_info',
+  'audit_catalog',
+  'get_operation_status',
   'list_folders',
   'get_folder_photos',
   'resolve_photo_ids',
   'list_collections',
+  'get_publish_status',
+  'preview_favorites',
+  'create_favorites_collection',
   'create_collection',
   'create_smart_collection',
+  'get_smart_collection_rules',
+  'set_smart_collection_rules',
+  'rename_collection',
+  'move_collection',
   'add_to_collection',
   'get_collection_photos',
   'remove_from_collection',
@@ -60,8 +82,14 @@ const EXPECTED_TOOL_NAMES = [
   'export_develop_settings',
   'apply_develop_preset',
   'copy_develop_settings',
+  'resume_operation',
   'match_photo_style',
+  'compare_edits',
+  'preview_batch',
+  'approve_batch',
   'set_develop_settings',
+  'get_point_colors',
+  'edit_point_colors',
   'get_lens_blur',
   'set_lens_blur',
   'get_develop_range',
@@ -87,6 +115,7 @@ const EXPECTED_TOOL_NAMES = [
   'delete_masks',
   'set_mask_adjustments',
   'get_mask',
+  'set_mask_visibility',
   'invert_mask',
   'create_mask',
   'create_mask_batch',
@@ -114,8 +143,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 81 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(81);
+  it('contains exactly 110 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(110);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -244,13 +273,14 @@ describe('listToolsHandler', () => {
   });
 
   it('returns { tools: TOOL_DEFINITIONS }', () => {
-    const result = listToolsHandler(new Set(['core', 'develop', 'masks']));
+    const result = listToolsHandler(new Set(['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']));
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
   });
 
   it('keeps repeated tool lists byte-identical and in contract order', () => {
-    expect(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks'])))).toBe(JSON.stringify(listToolsHandler(new Set(['core', 'develop', 'masks']))));
-    expect(listToolsHandler(new Set(['core', 'develop', 'masks'])).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
+    const all = new Set(TOOL_CONTRACTS.map(tool => tool.toolset));
+    expect(JSON.stringify(listToolsHandler(all))).toBe(JSON.stringify(listToolsHandler(all)));
+    expect(listToolsHandler(all).tools.map((tool) => tool.name)).toEqual(TOOL_CONTRACTS.map((tool) => tool.name));
   });
 
   it.each(TOOL_DEFINITIONS.filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === true).map((tool) => [tool.name, tool.description] as const))(
@@ -301,6 +331,16 @@ describe('published schema trims', () => {
 });
 
 describe('photo list schemas', () => {
+  it('allows view inspection only on get_selected_photos', () => {
+    const accepts = (name: string, value: unknown) => {
+      const tool = TOOL_DEFINITIONS.find((entry) => entry.name === name)!;
+      return new Ajv({ strict: false }).compile(tool.inputSchema)({ include_view: value, limit: 0 });
+    };
+    expect(accepts('get_selected_photos', true)).toBe(true);
+    expect(accepts('get_selected_photos', 'true')).toBe(false);
+    expect(accepts('search_photos', true)).toBe(false);
+  });
+
   it.each([
     ['search_photos', {}],
     ['get_selected_photos', {}],
@@ -343,6 +383,7 @@ describe('tool required fields', () => {
     ['import_photos', ['source_path']],
     ['export_photos', ['photo_ids']],
     ['export_photo_metadata', ['destination']],
+    ['resolve_photo_uuids', ['catalog_id', 'uuids']],
     ['resolve_photo_ids', ['file_names']],
     ['compare_develop_presets', ['base', 'candidate']],
     ['create_develop_preset', ['preset_name']],
@@ -351,6 +392,8 @@ describe('tool required fields', () => {
     ['apply_develop_preset', ['photo_ids']],
     ['copy_develop_settings', ['source_id', 'target_ids']],
     ['match_photo_style', ['reference_id', 'target_ids']],
+    ['get_point_colors', ['photo_id']],
+    ['edit_point_colors', ['photo_id', 'action']],
     ['get_lens_blur', ['photo_id']],
     ['set_lens_blur', ['photo_id']],
     ['get_develop_range', ['photo_id', 'names']],
@@ -361,7 +404,6 @@ describe('tool required fields', () => {
     ['apply_develop_snapshot', ['photo_id', 'snapshot_id']],
     ['delete_develop_snapshot', ['photo_id', 'snapshot_id']],
     ['reset_develop_adjustments', ['photo_ids', 'confirm']],
-    ['update_ai_settings', ['photo_id']],
     ['apply_denoise', ['photo_ids', 'amount']],
     ['apply_auto_adjustments', ['photo_ids']],
     ['list_masks', ['photo_id']],
@@ -372,6 +414,7 @@ describe('tool required fields', () => {
     ['create_range_mask', ['photo_id', 'type']],
     ['set_mask_adjustments', ['photo_id', 'mask_id', 'adjustments']],
     ['get_mask', ['photo_id', 'mask_id']],
+    ['set_mask_visibility', ['photo_id', 'mask_id', 'hidden']],
     ['invert_mask', ['photo_id', 'mask_id', 'mode']],
     ['create_mask', ['photo_id', 'type']],
     ['create_mask_batch', ['photo_ids', 'type']],
@@ -382,14 +425,26 @@ describe('tool required fields', () => {
     expect(toolRequired(name)).toEqual(required);
   });
 
+  it('bounds audit pages and rejects attempts to write through the audit', () => {
+    const validate = (args: object) => validateToolArgs('audit_catalog', args);
+    expect(validate({})).toBeNull();
+    expect(validate({ limit: 100, offset: 100, scan_id: 'scan' })).toBeNull();
+    for (const args of [{ limit: 0 }, { limit: 101 }, { offset: -1 }, { scan_id: '' }, { create_collection: true }]) {
+      expect(validate(args)).toBeTruthy();
+    }
+  });
+
   it.each([
     'search_photos',
+    'audit_catalog',
     'get_selected_photos',
     'list_collections',
+    'get_publish_status',
     'list_keywords',
     'list_export_presets',
     'list_develop_presets',
     'get_develop_preset',
+    'update_ai_settings',
     'delete_masks',
   ])(
     '%s has no required fields',
@@ -775,11 +830,12 @@ describe('create_smart_collection schema', () => {
   });
 
   it('shares every search filter definition without pagination', () => {
-    const { limit, offset, include_path, ...filters } = search.inputSchema.properties!;
+    const { limit, offset, include_path, include_revision, ...filters } = search.inputSchema.properties!;
     const { name, parent, ...savedFilters } = smart.inputSchema.properties!;
     expect(limit).toBeDefined();
     expect(offset).toBeDefined();
     expect(include_path).toBeDefined();
+    expect(include_revision).toBeDefined();
     expect(name).toBeDefined();
     expect(parent).toBeDefined();
     expect(savedFilters).toEqual(filters);
@@ -819,6 +875,18 @@ describe('Remove spot contracts', () => {
 });
 
 describe('export settings schema', () => {
+  it('limits only opt-in manifests and still requires an export destination or preset', () => {
+    const batch = { photo_ids: Array<string>(101).fill('1'), destination: '/out' };
+    expect(validateToolArgs('export_photos', batch)).toBeNull();
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: false })).toBeNull();
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: true })).toContain('photo_ids');
+    expect(validateToolArgs('export_photos', { ...batch, include_manifest: 'true' })).toContain('include_manifest');
+    expect(validateToolArgs('export_photos', { photo_ids: ['1'], include_manifest: true })).not.toBeNull();
+    expect(validateToolArgs('export_photos', {
+      photo_ids: batch.photo_ids.slice(1), export_preset: 'Proofs', include_manifest: true,
+    })).toBeNull();
+  });
+
   it('matches the settings table the Lua handler validates against', () => {
     const luaPath = path.resolve(process.cwd(), '..', 'plugin', 'LightroomMCP.lrplugin', 'ExportSettings.lua');
     const luaNames = [...fs.readFileSync(luaPath, 'utf8').matchAll(/^ {4}(\w+) = \{ kind =/gm)].map((m) => m[1]);
@@ -843,6 +911,17 @@ describe('export settings schema', () => {
     expect(validateToolArgs('export_photos', { ...base, settings: { format: 'jpeg' } })).toContain('settings.format');
     expect(validateToolArgs('export_photos', { ...base, settings: { tokens: 'a\nb' } })).toContain('settings.tokens');
     expect(validateToolArgs('export_photos', { ...base, settings: {} })).not.toBeNull();
+  });
+
+  it('scopes published collections to a service and accepts only bounded local reads', () => {
+    const validate = (args: object) => validateToolArgs('get_publish_status', args);
+    expect(validate({})).toBeNull();
+    expect(validate({ service_id: 1 })).toBeNull();
+    expect(validate({ service_id: 1, collection_id: 2, limit: 200, offset: 0 })).toBeNull();
+    for (const invalid of [{ collection_id: 2 }, { service_id: 'Gallery' }, { service_id: 0 },
+      { service_id: 1, collection_id: 2.5 }, { limit: 201 }, { offset: -1 }, { publish: true }]) {
+      expect(validate(invalid)).not.toBeNull();
+    }
   });
 
   it('accepts include_settings on list_export_presets', () => {
