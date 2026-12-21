@@ -79,7 +79,11 @@ Pending or unknown AI state stops cleanup writes. Check the module and view
 source separately. Export renders leave History entries on disposable photos.
 Applying exposure during batch creation can leave only an oversized cached
 preview on the second raw. Adjusting it separately gave stable previews on
-16.0.1. A persistent byte-limit or thumbnail-loading error is inconclusive.
+16.0.1. A stable 320 px preview can still be temporary. The runner requests
+512 px, retries undersized baselines and requires matching dimensions before
+comparing AI renders. Persistent mismatches or cache errors are inconclusive.
+Append `--batch-sky` to rerun only that row on two fresh raw copies. Check
+both reported sizes and sky/tree deltas. A focused run covers only that row.
 
 ### Lightroom Classic 16.1.0 on macOS
 

@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ORIENTATIONS } from "./patterns.mjs";
 import { ellipseInside, intersectionOverUnion, regionDeltas } from "./preview.mjs";
 
 export class UnsettledPreview extends Error {}
+
+// Two consecutive fetches can agree on a temporary 320px preview. Never
+// compare different sizes or resize them to make a pixel check pass.
+export async function cachedPixels(fetchStable, before, pause = sleep) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await pause(3500);
+    try {
+      const current = await fetchStable();
+      if (before ? current.w === before.w && current.h === before.h : Math.max(current.w, current.h) >= 512) {
+        return current;
+      }
+    } catch (error) {
+      if (!/error loading thumb|byte limit|did not stabilise/i.test(error.message)) throw error;
+    }
+  }
+  throw new UnsettledPreview();
+}
 
 export async function matrixRequest(session, name, args) {
   const timeoutMs = Math.max(300_000, Number(process.env.LIGHTROOM_MCP_TIMEOUT_MS) || 0) + 30_000;

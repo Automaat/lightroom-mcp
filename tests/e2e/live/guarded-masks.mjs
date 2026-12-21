@@ -6,11 +6,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { storedSettingsRow } from "./lib/catalog-db.mjs";
 import { requireThrowawayCatalog } from "./lib/catalog-guard.mjs";
 import { completeRuntime, runtime } from "./lib/compatibility.mjs";
-import { checkRestoration, maskCases, matrixRequest, radial, renderedChange, UnsettledPreview } from "./lib/guarded-masks.mjs";
+import { cachedPixels, checkRestoration, maskCases, matrixRequest, radial, renderedChange, UnsettledPreview } from "./lib/guarded-masks.mjs";
 import { readCatalogMarker } from "./lib/live-catalog.mjs";
 import { McpSession } from "./lib/mcp.mjs";
 import { classifyOrientation, sampleCorners } from "./lib/patterns.mjs";
-import { decodeJpegBase64, fetchStablePixels, regionDeltas } from "./lib/preview.mjs";
+import { decodeJpegBase64, describeSizes, fetchStablePixels, regionDeltas } from "./lib/preview.mjs";
 
 const session = new McpSession();
 const report = { checks: [] };
@@ -60,18 +60,10 @@ async function remove(photo_id, mask_ids) {
   await tool("delete_masks", { photo_id, mask_ids });
 }
 
-async function pixels(photo_id, ai) {
+async function pixels(photo_id, ai, before) {
   if (ai) {
     stage = "settle cached preview";
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await fetchStablePixels(session, photo_id);
-      } catch (error) {
-        if (!/error loading thumb|byte limit/i.test(error.message)) throw error;
-        if (attempt === 4) throw new UnsettledPreview();
-        await sleep(3500);
-      }
-    }
+    return cachedPixels(() => fetchStablePixels(session, photo_id), before);
   }
   const answer = await request("get_photo_preview", { photo_id, render: "export", size: 512 });
   assert.equal(answer.data.rendered_by, "export");
@@ -188,13 +180,17 @@ async function exercise(row, ids) {
       if (created[index].type) assert.deepEqual(component.range, created[index][created[index].type]);
       assert.ok(components.some((item) => item.id === tool_id));
     }
-    const after = await pixels(photo_id, ai);
+    const after = await pixels(photo_id, ai, before[index]);
     stage = "verify rendered pixels";
-    row.measurements.push(renderedChange(name, before[index], after));
+    const measurement = renderedChange(name, before[index], after);
+    if (ai) measurement.sizes = describeSizes(before[index], after);
+    row.measurements.push(measurement);
   }
 }
 
 async function run() {
+  const args = process.argv.slice(2);
+  if (args.length) assert.deepEqual(args, ["--batch-sky"]);
   catalog = fs.realpathSync(requireThrowawayCatalog());
   const marker = readCatalogMarker(catalog);
   assert.equal(fs.realpathSync(marker.catalogPath), catalog);
@@ -204,6 +200,7 @@ async function run() {
   Object.assign(report, runtime(info));
   assert.ok(completeRuntime(report));
   report.checks = maskCases(report, marker.fixtures);
+  if (args.length) report.checks = report.checks.filter((row) => row.name === "batch_sky");
   for (const row of report.checks) {
     if (row.status) continue;
     if (row.name === "depth_device" && !report.checks.some((check) =>

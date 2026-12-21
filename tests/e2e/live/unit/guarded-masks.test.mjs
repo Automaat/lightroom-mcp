@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runtime } from "../lib/compatibility.mjs";
-import { checkRestoration, maskCases, matrixRequest, renderedChange } from "../lib/guarded-masks.mjs";
+import { cachedPixels, checkRestoration, maskCases, matrixRequest, renderedChange, UnsettledPreview } from "../lib/guarded-masks.mjs";
 
 const fixtures = Object.fromEntries([
   "wide_plain", "ramp256", "chart80", "arw_14bit", "arw_12bit",
@@ -50,6 +50,22 @@ test("unchanged, inverted or uniformly brightened renders cannot pass a linear c
     assert.throws(() => renderedChange("linear", before, after));
   }
   assert.deepEqual(renderedChange("linear", before, image(1, 0)), { inside: 1, outside: 0 });
+});
+
+test("stable interim previews cannot replace a full baseline or a matching AI render", async () => {
+  const interim = { w: 320, h: 213 };
+  const frame = { w: 960, h: 640 };
+  const frames = [interim, frame, interim, { w: 960, h: 639 }, frame];
+  const read = () => frames.shift();
+  const pause = async () => {};
+  const before = await cachedPixels(read, undefined, pause);
+  assert.equal(before, frame);
+  assert.equal(await cachedPixels(read, before, pause), frame);
+  assert.equal(frames.length, 0);
+  let tries = 0;
+  await assert.rejects(cachedPixels(() => { tries++; return interim; }, before, pause), UnsettledPreview);
+  assert.equal(tries, 4);
+  await assert.rejects(cachedPixels(() => { throw new Error("rpc timeout"); }, before, pause), /rpc timeout/);
 });
 
 test("sky masks darken the sky patch and preserve the tree on both raw fixtures", () => {
