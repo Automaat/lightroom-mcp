@@ -27,10 +27,13 @@ end
 
 local function attempt(photo, settings, orientation, guard)
     local request, negative
+    local delivered, thumbnailError = false, nil
     local stage = "thumbnail"
     local ok, result = Tasks.pcall(function()
         guard()
-        request = photo:requestJpegThumbnail(edge, edge, function() end)
+        request = photo:requestJpegThumbnail(edge, edge, function(_, message)
+            delivered, thumbnailError = true, message
+        end)
         guard()
         stage = "negative"
         local info = request.requestSet:loadNegativeInfo(edge, edge)
@@ -58,11 +61,28 @@ local function attempt(photo, settings, orientation, guard)
 
     -- Attempt both releases even if rendering or the first release raised.
     local released = not negative or Tasks.pcall(function() negative:invalidateReference() end)
-    local cancelled = not request or Tasks.pcall(function() request:cancel() end)
-    if not released or not cancelled then
-        return { outcome = "cleanup_failed", stage = stage, released = released, cancelled = cancelled }
+    -- The public request contract only promises a callback. Keep the handle
+    -- alive until it arrives if this request has no cancellation method.
+    local finished, disposition = Tasks.pcall(function()
+        if not request then return "no_request" end
+        if type(request.cancel) == "function" then
+            assert(request:cancel() ~= false, "cancellation refused")
+            return "cancelled"
+        end
+        for _ = 1, 200 do
+            if delivered then break end
+            Tasks.sleep(0.05)
+        end
+        assert(delivered, "thumbnail callback timed out")
+        return "callback"
+    end)
+    if not released or not finished then
+        return { outcome = "cleanup_failed", stage = stage, released = released,
+            requestCleanup = tostring(disposition) }
     end
-    if not ok then return { outcome = "error", stage = stage, reason = tostring(result) } end
+    if not ok then result = { outcome = "error", stage = stage, reason = tostring(result) } end
+    result.requestCleanup = disposition
+    result.thumbnailError = thumbnailError
     return result
 end
 

@@ -27,21 +27,29 @@ local function fixture()
         if f.onRender then f.onRender() end
         return "\255\216mock", f.width or 512, 410
     end
-    function photo:requestJpegThumbnail()
+    function photo:requestJpegThumbnail(_, _, callback)
         step("request")
-        return {
+        f.callback = callback
+        if f.immediate then callback("cached") end
+        local request = {
             requestSet = { loadNegativeInfo = function()
                 step("load")
                 if f.changed then f.marker.catalogPath = "changed" end
                 if not f.cold then return { negative = negative } end
             end },
-            cancel = function() step("cancel") end,
+            cancel = function() step("cancel") return f.cancelResult end,
         }
+        if f.noCancel then request.cancel = nil end
+        return request
     end
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end,
             versionTable = function() return { build = f.build } end },
         LrFileUtils = { readFile = function() return JSON:encode(f.marker) end },
+        LrTasks = { pcall = pcall, sleep = function()
+            f.sleeps = (f.sleeps or 0) + 1
+            if f.onSleep then f.onSleep() end
+        end },
         LrPathUtils = {}, LrLogger = helper.defaultLrLogger(),
         LrStringUtils = { encodeBase64 = function() return "encoded" end },
     })
@@ -51,6 +59,37 @@ local function fixture()
 end
 
 describe("isolated render experiment", function()
+    it("keeps the private result separate from an immediate callback", function()
+        local f = fixture()
+        f.noCancel, f.immediate = true, true
+        local result = f.run({ fixture = "chart" })
+        assert.are.equal("callback", result.requestCleanup)
+        assert.are.equal("candidate", result.outcome)
+        assert.is_nil(f.sleeps)
+    end)
+
+    it("waits for an uncancellable request and records a thumbnail error separately", function()
+        local f = fixture()
+        f.noCancel, f.cold = true, true
+        f.onSleep = function() f.callback(nil, "error loading thumb") end
+        local result = f.run({ fixture = "chart" })
+        assert.are.equal("no_negative", result.outcome)
+        assert.are.equal("error loading thumb", result.thumbnailError)
+        assert.are.equal("callback", result.requestCleanup)
+        assert.are.equal(1, f.sleeps)
+    end)
+
+    it("discards pixels on timeout even when the callback arrives later", function()
+        local f = fixture()
+        f.noCancel = true
+        local result = f.run({ fixture = "chart" })
+        assert.are.equal(200, f.sleeps)
+        f.callback("late")
+        assert.are.equal("cleanup_failed", result.outcome)
+        assert.is_nil(result.jpeg)
+        assert.are.same({ "request", "load", "render", "release" }, f.calls)
+    end)
+
     it("uses saved values or overrides one key in a separate table", function()
         local f = fixture()
         assert.are.equal("candidate", f.run({ fixture = "chart" }).outcome)
@@ -120,6 +159,7 @@ describe("isolated render experiment", function()
         { "width", 513, "error" },
         { "fail", "release", "cleanup_failed" },
         { "fail", "cancel", "cleanup_failed" },
+        { "cancelResult", false, "cleanup_failed" },
     }) do
         it("discards pixels on " .. case[1] .. "=" .. tostring(case[2]), function()
             local f = fixture()
