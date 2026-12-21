@@ -1,11 +1,10 @@
 # Can Lightroom preview a temporary edit in memory?
 
 **Keep the virtual-copy export for [compare_edits](../../../README.md#comparing-edits).**
-No Lightroom version is approved for private rendering. The experiment below
-targets macOS Lightroom Classic 16.0.1 build 202611171809 only. There are no
-private-render observations yet for any of the four cases in [#616](https://github.com/Automaat/lightroom-mcp/issues/616).
-A returned JPEG alone cannot establish which edit it shows or whether
-requesting it changed the source.
+On macOS Lightroom Classic 16.0.1 build 202611171809, the private probe
+returned **no JPEG** for any of the four cases in [#616](https://github.com/Automaat/lightroom-mcp/issues/616).
+Even with an available final-quality negative, rendering failed. No version
+is approved for this path. Keep private calls out of the shipped plug-in.
 
 ## What the interfaces guarantee
 
@@ -54,6 +53,73 @@ Undo ownership was ambiguous. Do not infer an empty Undo stack from copy
 removal. Neither an in-memory MCP test client nor a simulated SDK tests
 Lightroom's negative or its lifetime.
 
+## Live results for #616
+
+We ran [the probe at 7f72e8f](https://github.com/Automaat/lightroom-mcp/blob/7f72e8f877a65d2d64d17e1b0317b93412f522f3/tests/e2e/live/RenderProbe.lua)
+in a marked disposable catalog on the build above. Of 23 attempts including
+repeats, six returned `no_negative` at acquisition. The other 17 passed the
+quality and parameter checks, then `AgCRContext:renderToJPEGBlob` raised
+`dng_error_unknown`. All 23 thumbnail requests finished by callback. It sometimes
+reported `error loading thumb` separately. Render errors also occurred
+with successful callbacks. Times below include the local request round trip.
+
+| Case | Private result | Catalog and History |
+| --- | --- | --- |
+| Saved chart and unmasked ARW | Before visiting Develop, the unselected chart at 0 had no negative (280 ms). Active in Develop it hit the render error (251 ms). At verified +0.5, saved, trial −1, trial +1 and saved again all hit the render error on both files (238–246 ms). | The chart stayed at one Import step until setup. Both files kept their two steps after setup. Neither trial persisted. |
+| Pending chart edit | During SDK tracking the controller read +1 on both sides of the probe. Both saved reads and the render input were −1. The render error took 262 ms round trip, 22 ms inside tracking. No pixels to distinguish the endpoints. | The probe snapshots matched. After releasing tracking, History grew from 5 to 6 by one Exposure step. The no-probe control went from 3 to 4 with the same step. Both settled at +1 with the same stored settings row. |
+| ARW with Sky mask | Global +0.5, local exposure −1, one computed mask with a digest. Render error active in Develop (238 ms), no negative with the chart selected in Library (626 ms). | Same digest, settings and four History entries. `compare_edits` refused the AI mask. |
+| Missing chart, no Smart Preview | At +0.5, render error online (240 ms), no negative offline in Develop or with the ARW selected in Library (242/249 ms), render error on restoring the original (244 ms). | Seven History steps throughout. Comparison refused the missing original. On a repeat the filesystem check showed offline immediately while Lightroom's availability hint caught up on the delayed read. |
+
+Across these trials the saved settings fingerprints, edit counts, last edit
+times and export flags matched inside each probe. Trials without tracking and
+idle controls preserved selection, module, sources, copy IDs, settings and
+History on immediate and delayed reads. After switching away, the two
+database reads agreed. The tracked edit committed on release. These checks
+cannot establish the effect of a successful render or what Undo would do.
+
+### Pixel controls
+
+- On separate disposable chart copies, two 512 × 410 exports at each of
+  −1, +0.5 and +1 matched pixel for pixel within each pair. The master's
+  settings and History stayed unchanged. From −1 to +0.5 the maximum and
+  mean absolute RGB differences were 183 and 60.88 on a 0–255 scale.
+  From +0.5 to +1 they were 57 and 20.54. Center-half luminance increased
+  by 0.23091 and 0.08530 respectively on a 0–1 scale.
+- We repeated the tracking control and probe, reading the Library cache
+  before tracking and after release. Both runs gave the same 1000 × 800
+  pixels at −1 and the same pixels at +1. Between endpoints, maximum and
+  mean absolute RGB differences were 210 and 81.55, and center-half
+  luminance rose by 0.31651. These reads bracket the pending interval.
+- We repeated probes between cache reads after switching modules. On the
+  saved chart, before and after pixels matched at 1000 × 800 in Library
+  and 320 × 256 in Develop. With the original moved aside, the 1000 × 800
+  cache also matched the online and restored reads, even though no negative
+  was available. All six sibling copies kept their stored rows and History.
+- The first four cache calls around the Sky probe failed with
+  `error loading thumb`. On retry, Library returned 6000 × 4000 and Develop
+  320 × 213 for the same 512 px request. Within each module, the maximum
+  absolute RGB difference was zero, including the top and bottom 10% bands.
+  We did not export the AI photo. A stable cache cannot prove freshness.
+
+### First cold attempt and control
+
+Keep the first run at `71214d8` separate. On a freshly imported, unselected
+chart in Library, the old probe stopped at acquisition with `cleanup_failed`.
+It assumed the request supported cancellation. The corrected probe keeps
+the request alive until callback delivery when cancellation is unavailable.
+The settings fingerprint matched inside that first attempt, then changed
+from `70619f8b` to `b8ba0b39` on the next read and stayed there after 5 s.
+The stored row hash changed from `5812dfad` to `8d49df55` (prefixes).
+Exposure and edit count stayed at zero, the export flag stayed false and
+History retained just Import.
+
+After restarting, we imported a byte-identical chart under a new name,
+selected the ARW in Library and repeated the reads without a probe.
+At the initial read, 15 s later, after another 280 ms and again 5 s later,
+both hashes stayed at their original values with one Import step. This
+single control in a new session cannot isolate the cause of the earlier
+change. The corrected probe ran on the already initialized chart.
+
 ## Disposable experiment
 
 [RenderProbe.lua](RenderProbe.lua) is outside the release bundle. It makes
@@ -67,8 +133,10 @@ pixels. Run the [mock specs](../../../plugin/spec/RenderProbe_spec.lua) with
    ports. Back up the installed bundle outside the temporary directory.
    Work only in a new private absolute directory ending in
    `/lrmcp-616-` plus a random alphanumeric suffix. Use the physical ASCII
-   path (`pwd -P`) under Documents, without aliases such as `/var`. The
-   probe compares paths exactly. Clone a verified stopped
+   path (`pwd -P`), preferably under `~/.cache` to avoid Documents access
+   prompts, without aliases such as `/var`. Back up Lightroom preferences
+   before launching the clone. The probe compares paths exactly.
+   Clone a verified stopped
    throwaway catalog as `render616.lrcat` with its matching `.lrcat-data`.
    Require the seed marker's exact catalog path, no lock and no nonempty
    WAL. Rewrite the clone's `lrmcp-live-catalog.json` with its exact
@@ -95,15 +163,18 @@ pixels. Run the [mock specs](../../../plugin/spec/RenderProbe_spec.lua) with
    `get_photo_metadata` using `include_path` and `include_revision`. Add
    `"render616":{"chart":{"id":7,"uuid":"…"},"sky":{"id":8,"uuid":"…"}}`
    to the clone marker using the actual identities.
-4. For each trial capture the initial state and check the catalog over MCP,
-   then close the owned MCP session to free both sockets. Use the same private
-   pair for one authenticated newline-delimited raw request with `id`,
+4. For each trial capture the initial state and check the catalog over MCP.
+   Use one isolated pair of [PluginSocket](../../../server/src/plugin-socket.ts)
+   connections with a shared [Dispatcher](../../../server/src/dispatcher.ts)
+   for both the test MCP server and the raw request. Never open a second
+   client on these ports. The dispatcher sends one authenticated line with `id`,
    `hello` (token), `action: "render616"` and `params: {"fixture":"chart"}`
-   or `{"fixture":"sky"}`. Keep secrets out of logs. Disconnect and resume
-   the isolated MCP session for the final capture. The probe checks build, catalog, marker, path,
+   or `{"fixture":"sky"}`. Keep secrets out of logs. Capture the final
+   state over MCP. The probe checks build, catalog, marker, path,
    master status and UUID. Never change the production dispatch table.
 5. On completion or failure, quit only the owned instance normally, verify
-   exit, restore the explicit backup and verify with `diff -rq`. Remove
+   exit, restore the explicit backup and verify with `diff -rq`. Restore
+   the original preferences and compare with the saved values. Remove
    only owned test artifacts. Stop on cleanup failure.
 
 ### Measurement protocol
@@ -135,17 +206,17 @@ without the probe to detect changes from Lightroom itself.
   saved settings, then add `exposure: -1` and `exposure: 1` separately to
   the probe parameters, then repeat saved settings. Compare all four with
   their respective controls. The final saved image must not inherit a trial.
-- **Pending edit.** Prime at −1. Capture the initial state and finish the
-  MCP checks before dragging. With the raw session prepared, drag the
-  Develop exposure slider toward +1 and hold it while requesting the saved
-  chart without an override. Record the displayed value and returned saved
-  value before releasing. If the task runs only after release or the values
-  have already converged, mark pending unobserved. Compare against both
-  endpoint references. Record any commit during the probe and the History
-  step after release separately. Only the probe snapshots cover the held
-  drag. Reconnect MCP and take the final capture after release.
-  Also try an immediate read after an
-  unverified plug-in write. Count it as pending only with evidence of lag.
+- **Pending edit.** Prime the chart at −1 in Develop. Capture initial state.
+  In a scratch-only handler, verify the active master and module, then use
+  [LrDevelopController](https://lrc.mcor.dev/modules/LrDevelopController.html)
+  to call `startTracking("Exposure2012")` and `setValue("Exposure2012", 1)`.
+  Within the same task read `getValue`, invoke the bound probe on the chart
+  without an override, and read `getValue` again. Use `LrTasks.pcall` so
+  cleanup can verify the target and call `stopTracking(false)` even on
+  error. Only these reads and the probe snapshots cover the held interval.
+  If the values have converged, mark pending unobserved. Take the final MCP
+  and History captures after release. For the control, substitute a single
+  saved settings read for the probe. Compare with both endpoint references.
 - **AI.** On the ARW compute a Sky mask, apply a visible local exposure
   change and verify the digest and mask state. Capture cache pixels after
   settling before and after the probe. Compare the sky and foreground
