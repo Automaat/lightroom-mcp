@@ -33,6 +33,7 @@ describe('photo stats', () => {
     const encoded = image(256, 16, x => x);
     const stats = photoStats(encoded, [frame, { ...frame, name: 'tip', x: 0.999, width: 0.001 }]);
     const [ramp, tip] = stats.regions!;
+    expect(stats.measurement_basis).toMatch(/8-bit JPEG.*HDR.*not measured/);
     expect(ramp).toMatchObject({ width: 256, height: 16, colorfulness: 0 });
     expect(ramp.cast.a).toBeCloseTo(0, 5);
     expect(ramp.cast.b).toBeCloseTo(0, 5);
@@ -116,6 +117,7 @@ describe('photo stats', () => {
     const data = JSON.parse(response.content[0].text) as { results: ReturnType<typeof photoStats>[] };
 
     expect(response.content).toHaveLength(1);
+    expect(data.results[0].measurement_basis).toMatch(/8-bit JPEG.*HDR.*not measured/);
     expect(data.results[0].shadow_fraction).toBe(shadow);
     expect(data.results[0].highlight_fraction).toBe(highlight);
     expect(data.results[0].histogram[bin]).toBe(1);

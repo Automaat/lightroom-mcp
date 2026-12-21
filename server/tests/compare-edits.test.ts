@@ -56,7 +56,8 @@ describe("compare_edits", () => {
     };
     expect(report).toMatchObject({ complete: true, revision: "source", columns: 2, rows: 1, tiles: [
       { tile: 1, label: "Baseline", stats: { regions: [{ name: "Left", width: 16, height: 16 }] } },
-      { tile: 2, label: "Bright", settings: variant.settings, rendered_by: "export" },
+      { tile: 2, label: "Bright", settings: variant.settings, rendered_by: "export",
+        stats: { measurement_basis: expect.stringMatching(/8-bit JPEG.*HDR.*not measured/) } },
     ] });
     expect(report.tiles[1].stats.regions[0].lightness).toBeGreaterThan(report.tiles[0].stats.regions[0].lightness);
   });

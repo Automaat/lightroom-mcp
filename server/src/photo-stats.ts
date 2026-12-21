@@ -118,6 +118,7 @@ export function measurePreview(image: jpeg.RawImageData<Uint8Array>, regions?: N
   }
   return {
     width, height,
+    measurement_basis: "8-bit JPEG pixels only. HDR gain maps and highlight headroom are not measured.",
     histogram: histogram.map((value) => rounded(value / luma.length)),
     mean_luminance: rounded(sum / luma.length),
     shadow_fraction: rounded(shadows / luma.length),
