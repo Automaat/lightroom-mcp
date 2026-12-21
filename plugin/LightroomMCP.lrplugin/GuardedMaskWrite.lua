@@ -513,6 +513,8 @@ function GuardedMaskWrite.apply(catalog, photo, spec)
     local attempted = false
     local function beforeWrite()
         if spec.frame then spec.frame.requireCurrent(photo) end
+        -- A copied pin depends on both photos' orientations until the write.
+        if spec.copySource then spec.copySource.frame.requireCurrent(spec.copySource.photo) end
         attempted = true
     end
     local wrote, writeError = LrTasks.pcall(writeEntries, catalog, photo, spec.description, deepClone(proposed, 0), beforeWrite)

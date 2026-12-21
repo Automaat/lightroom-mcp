@@ -97,14 +97,15 @@ end
 local function resolveCopiedSample(catalog, photo, photoId, frame, request)
     local copy = request.copy
     local sourcePhotoId = copy.photoId or photoId
-    local sourcePhoto, sourceFrame = photo, frame
+    local otherSource
     if copy.photoId ~= nil and copy.photoId ~= photoId then
         local resolved = resolvePhoto(catalog, copy.photoId)
         if resolved.localIdentifier ~= photo.localIdentifier then
-            sourcePhoto = resolved
-            sourceFrame = ImageFrame.forPhoto(catalog, sourcePhoto)
+            otherSource = { photo = resolved, frame = ImageFrame.forPhoto(catalog, resolved) }
         end
     end
+    local sourcePhoto = otherSource and otherSource.photo or photo
+    local sourceFrame = otherSource and otherSource.frame or frame
     local component = sourceComponent(GuardedMaskWrite.readEntries(catalog, sourcePhoto), copy, sourcePhotoId)
     local range, problem = RangeMaskGeometry.copiableColorRange(component)
     if not range then
@@ -114,7 +115,7 @@ local function resolveCopiedSample(catalog, photo, photoId, frame, request)
     local x, y = sourceFrame.toDisplayed(sample.x, sample.y)
     request.range.sample = { x = x, y = y, l = sample.l, a = sample.a, b = sample.b }
     if request.range.amount == nil then request.range.amount = range.amount end
-    return sourcePhotoId
+    return sourcePhotoId, otherSource
 end
 
 local function resultFor(photoId, entries, location, displayed)
@@ -147,9 +148,9 @@ function RangeMaskHandler.createRangeMask(args)
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
     local frame = ImageFrame.forPhoto(catalog, photo)
-    local copiedFrom
+    local copiedFrom, otherSource
     if displayedRequest.copy ~= nil then
-        copiedFrom = resolveCopiedSample(catalog, photo, photoId, frame, displayedRequest)
+        copiedFrom, otherSource = resolveCopiedSample(catalog, photo, photoId, frame, displayedRequest)
     end
     local request = RangeMaskGeometry.toStoredFrame(displayedRequest, frame)
     request.adjustments = adjustments
@@ -163,6 +164,7 @@ function RangeMaskHandler.createRangeMask(args)
         return GuardedMaskWrite.apply(catalog, photo, {
             description = "Create range mask",
             frame = frame,
+            copySource = otherSource,
             build = function(entries)
                 location = addRangeComponent(entries, request)
                 return entries

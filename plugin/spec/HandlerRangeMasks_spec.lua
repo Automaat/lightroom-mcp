@@ -10,7 +10,6 @@ local function errorOf(fn)
     return tostring(err)
 end
 
-
 local function turnInsideWriteGate(photo)
     local read = photo.getRawMetadata
     function photo:getRawMetadata(key)
@@ -582,6 +581,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
                 local read, reads = photo.getRawMetadata, 0
                 function photo:getRawMetadata(key)
                     if key == "orientation" then
+                        if helper.insideWriteGate then return "BC" end
                         reads = reads + 1
                         if reads > 1 then return "BC" end
                     end
@@ -595,6 +595,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
                 end)
 
                 assert.matches("orientation changed", err)
+                assert.are.equal(1, reads)
                 assert.are.equal(0, #stores["1"].writes)
             end)
 
@@ -608,6 +609,38 @@ describe("HandlerRangeMasks.createRangeMask", function()
                 assert.are.equal(RED, written(stores)[2].CorrectionMasks[1].CorrectionRangeMask.PointModels[1])
             end)
         end
+
+        local function assertSourceTurnRefused(turn)
+            local Handler, stores, _, catalog = setup({ photos = {
+                { id = "1" },
+                { id = "2", entries = sourceEntries() },
+            } })
+            turn(catalog:getPhotoByLocalId(2), stores["2"])
+
+            local err = errorOf(function()
+                Handler.createRangeMask(copyRequest({
+                    copy_sample_from = { photo_id = "2", mask_id = "C1", tool_id = "C1T1" },
+                }))
+            end)
+
+            assert.matches("orientation changed", err)
+            assert.are.equal(0, stores["1"].attempts)
+            assert.are.equal(0, stores["2"].attempts)
+        end
+
+        it("refuses a cross-photo copy if the source turns while reading its range", function()
+            assertSourceTurnRefused(function(source, store)
+                local read = source.getRawMetadata
+                function source:getRawMetadata(key)
+                    if key == "orientation" and store.reads > 0 then return "BC" end
+                    return read(self, key)
+                end
+            end)
+        end)
+
+        it("refuses a cross-photo copy if the source turns on entry to the write gate", function()
+            assertSourceTurnRefused(turnInsideWriteGate)
+        end)
 
         it("maps the source pin out of the frame of a rotated source photo", function()
             local Handler, stores = setup({ photos = {
