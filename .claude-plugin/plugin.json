@@ -1,6 +1,6 @@
 {
   "name": "lightroom",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Lightroom Classic tools for culling, catalog cleanup, keywording, RAW presets, client proofing and export quality control.",
   "author": {
     "name": "Marcin Skalski"
