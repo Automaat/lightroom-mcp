@@ -147,14 +147,15 @@ function RangeMaskHandler.createRangeMask(args)
     local frame = ImageFrame.forPhoto(catalog, photo)
     local request = RangeMaskGeometry.toStoredFrame(displayedRequest, frame)
     request.adjustments = adjustments
-    local existing = GuardedMaskWrite.preflight(catalog, photo)
     if request.kind == "depth" then GuardedMaskWrite.requireDepthRangeVersion() end
+    local existing = GuardedMaskWrite.preflight(catalog, photo, request.kind)
     addRangeComponent(existing, request)
 
     local location
     local written = DevelopSession.withPhoto("create_range_mask", catalog, photo, function()
         MaskCreationAdjustments.requireLiveRanges(adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
+            operation = request.kind,
             description = "Create range mask",
             frame = frame,
             build = function(entries)

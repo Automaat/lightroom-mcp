@@ -15,6 +15,7 @@ function version(value) {
 // Even an SDK error or a failed assertion can contain a catalog path.
 export function runtime(info) {
   const capabilities = {};
+  const operations = info.capabilities?.mask_geometry?.verified_operations;
   for (const key of FEATURES) {
     const available = info.capabilities?.[key]?.available;
     if (typeof available === "boolean") capabilities[key] = available;
@@ -23,6 +24,10 @@ export function runtime(info) {
     platform: ["macos", "windows"].includes(info.platform) ? info.platform : "unknown",
     lightroom_version: version(info.lightroom_version),
     plugin_version: version(info.plugin_version),
+    ...(operations !== undefined && {
+      verified_operations: ["gradient", "brush", "luminance", "color", "landscape_sky", "batch_sky", "people"]
+        .filter((name) => Array.isArray(operations) && operations.includes(name)),
+    }),
     capabilities,
   };
 }

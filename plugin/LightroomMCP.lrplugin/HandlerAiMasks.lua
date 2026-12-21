@@ -96,6 +96,7 @@ end
 
 local function removeNewEntries(catalog, photo, keepCount, request, parentId)
     return GuardedMaskWrite.apply(catalog, photo, {
+        operation = request.operation,
         description = "Remove AI masks",
         build = function(entries)
             if request and request.combine then
@@ -169,6 +170,7 @@ local function createAiMasks(toolName, args, request)
 
     local fresh = DevelopSession.run(toolName, catalog, false, function()
         local written = GuardedMaskWrite.apply(catalog, photo, {
+            operation = request.operation,
             description = "Create AI masks",
             build = function(entries) return appendEntries(entries, request) end,
         })
@@ -184,7 +186,7 @@ local function createAiMasks(toolName, args, request)
                 error("AI update failed. Check the combined mask in Develop before retrying: " .. tostring(updateError), 0)
             end
             failAndRemove(catalog, photo, keepCount,
-                "Lightroom could not compute the masks: " .. tostring(updateError))
+                "Lightroom could not compute the masks: " .. tostring(updateError), request)
         end
 
         local computed, failed
@@ -201,7 +203,7 @@ local function createAiMasks(toolName, args, request)
         end
         if #computed ~= expectedCount then
             failAndRemove(catalog, photo, keepCount, string.format(
-                "Lightroom kept %d of the %d requested masks on photo %s", #computed, expectedCount, photoId))
+                "Lightroom kept %d of the %d requested masks on photo %s", #computed, expectedCount, photoId), request)
         end
         if failed ~= "" then
             failAndRemove(catalog, photo, keepCount, missingMessage(request, photoId, failed), request, parentId)
@@ -220,6 +222,7 @@ function AiMaskHandler.createMask(args)
         request = AiMaskParts.parsePeople(args)
     elseif args.type == "landscape" then
         request = AiMaskParts.parseLandscape(args)
+        if #request.specs == 1 and request.specs[1].name == "sky" then request.operation = "landscape_sky" end
     else
         error("type must be people or landscape")
     end

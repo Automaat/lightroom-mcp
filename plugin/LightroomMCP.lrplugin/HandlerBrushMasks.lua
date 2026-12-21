@@ -79,6 +79,7 @@ local function writeWithBrushCrossCheck(catalog, photo, frame, toolName, descrip
     return DevelopSession.withPhoto(toolName, catalog, photo, function()
         MaskCreationAdjustments.requireLiveRanges(adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
+            operation = "brush",
             description = description,
             frame = frame,
             build = build,
@@ -129,7 +130,7 @@ function BrushMaskHandler.createBrushMask(args)
         name = name,
         adjustments = adjustments,
     }
-    addBrush(GuardedMaskWrite.preflight(catalog, photo), request)
+    addBrush(GuardedMaskWrite.preflight(catalog, photo, "brush"), request)
 
     local location
     local written = writeWithBrushCrossCheck(catalog, photo, frame, "create_brush_mask", "Create brush mask",
@@ -172,7 +173,7 @@ function BrushMaskHandler.addBrushStrokes(args)
         toolId = toolId,
         strokes = BrushStrokes.toStoredFrame(strokes, frame),
     }
-    appendToBrush(GuardedMaskWrite.preflight(catalog, photo), request)
+    appendToBrush(GuardedMaskWrite.preflight(catalog, photo, "brush"), request)
 
     local location
     local written = writeWithBrushCrossCheck(catalog, photo, frame, "add_brush_strokes", "Add brush strokes",

@@ -115,7 +115,7 @@ function GradientMaskHandler.createGradientMask(args)
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
     local placement = placementFor(catalog, photo)
-    local existing = GuardedMaskWrite.preflight(catalog, photo)
+    local existing = GuardedMaskWrite.preflight(catalog, photo, "gradient")
     addGradient(existing, request, placement)
 
     local location
@@ -123,6 +123,7 @@ function GradientMaskHandler.createGradientMask(args)
     local written = DevelopSession.withPhoto("create_gradient_mask", catalog, photo, function()
         MaskCreationAdjustments.requireLiveRanges(request.adjustments)
         return GuardedMaskWrite.apply(catalog, photo, {
+            operation = "gradient",
             description = "Create gradient mask",
             frame = placement.frame,
             build = function(entries)
@@ -174,12 +175,13 @@ function GradientMaskHandler.updateGradientMask(args)
     local catalog = LrApplication.activeCatalog()
     local photo = resolvePhoto(catalog, photoId)
     local placement = placementFor(catalog, photo)
-    local existing = GuardedMaskWrite.preflight(catalog, photo)
+    local existing = GuardedMaskWrite.preflight(catalog, photo, "gradient")
     reshapeGradient(existing, request, placement)
 
     local location
     local written = DevelopSession.withPhoto("update_gradient_mask", catalog, photo, function()
         return GuardedMaskWrite.apply(catalog, photo, {
+            operation = "gradient",
             description = "Update gradient mask",
             frame = placement.frame,
             build = function(entries)

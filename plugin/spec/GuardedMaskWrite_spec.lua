@@ -315,20 +315,148 @@ describe("GuardedMaskWrite.apply", function()
         assert.are.equal(1, #state.writes)
     end)
 
-    it("refuses an untested version before reading or writing masks", function()
-        local Guard, catalog, photo, state = setup({ version = { major = 16, minor = 1 } })
-
-        errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
-
+    it("keeps 16.1 geometry and depth unavailable without the exact build and platform", function()
+        local version = { major = 16, minor = 1, revision = 0 }
+        local Guard, catalog, photo, state = setup({
+            version = version, processVersion = "15.4", entries = { correction("Existing", { linearComponent() }) },
+        })
+        for _, depth in ipairs({ false, true }) do
+            local capability = Guard.capability(version, { available = true }, depth)
+            assert.is_false(capability.available)
+            assert.are.equal("untested_version", capability.reason)
+        end
+        local message = errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+        assert.is_truthy(message:find("Lightroom Classic 16.1", 1, true))
+        assert.is_truthy(errorOf(Guard.requireDepthRangeVersion):find("depth range masks", 1, true))
+        assert.are.equal("Existing", state.entries[1].CorrectionName)
         assert.are.equal(0, #state.writes)
     end)
 
-    it("writes on Lightroom Classic 16.0", function()
-        local Guard, catalog, photo, state = setup({ version = { major = 16, minor = 0 } })
+    describe("16.1 macOS certification", function()
+        local mac, win
+        local version = { major = 16, minor = 1, revision = 0, build = 202612111216 }
+        before_each(function()
+            mac, win = _G.MAC_ENV, _G.WIN_ENV
+            _G.MAC_ENV, _G.WIN_ENV = true, false
+        end)
+        after_each(function() _G.MAC_ENV, _G.WIN_ENV = mac, win end)
+
+        it("refuses to rewrite unsupported AI and depth masks anywhere in the array", function()
+            local person = { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 13 }
+            local water = { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 50007 }
+            local depth = { What = "Mask/RangeMask", MaskActive = true,
+                CorrectionRangeMask = { Type = -1, DepthRange = "0 0 1 1" } }
+            for _, component in ipairs({
+                person, water, { What = "Mask/Image" }, { What = "Mask/Image", MaskSubType = 1 },
+                Store.brushComponent({}, { person }), depth,
+            }) do
+                local Guard, catalog, photo, state = setup({
+                    version = version, entries = { correction("Existing", { component }) },
+                })
+                assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "batch_sky") end))
+                local message = errorOf(function()
+                    Guard.apply(catalog, photo, {
+                        operation = "gradient",
+                        build = function(entries)
+                            entries[1].CorrectionMasks[2] = linearComponent()
+                            return entries
+                        end,
+                    })
+                end)
+                assert.matches("not verified", message)
+                assert.are.equal(0, #state.writes)
+            end
+        end)
+
+        it("leaves existing opaque AI masks supported on 15.6 and 16.0", function()
+            local person = { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 13 }
+            for _, host in ipairs({ { major = 15, minor = 6 }, { major = 16, minor = 0 } }) do
+                local Guard, catalog, photo = setup({
+                    version = host, entries = { correction("Existing", { person }) },
+                })
+                assert.are.equal(1, #Guard.preflight(catalog, photo, "gradient"))
+            end
+        end)
+
+        it("preserves a standalone SDK Sky but refuses a component added to it", function()
+            local sky = { What = "Mask/Image", MaskSubType = 2, MaskDigest = "sky" }
+            local Guard, catalog, photo, state = setup({
+                version = version, entries = { correction("Sky", { sky }) },
+            })
+            applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            assert.are.equal("sky", state.entries[1].CorrectionMasks[1].MaskDigest)
+            assert.matches("not verified", errorOf(function()
+                Guard.apply(catalog, photo, {
+                    operation = "brush",
+                    build = function(entries)
+                        entries[1].CorrectionMasks[2] = Store.brushComponent()
+                        return entries
+                    end,
+                })
+            end))
+            assert.are.equal(1, #state.writes)
+        end)
+
+        it("advertises and accepts only the verified operations", function()
+            local Guard, catalog, photo, state = setup({ version = version })
+            local api = { available = true }
+            local cap = Guard.capability(version, api)
+            assert.is_true(cap.available)
+            assert.are.same({ "batch_sky", "brush", "color", "gradient", "landscape_sky", "luminance" },
+                cap.verified_operations)
+            for _, operation in ipairs(cap.verified_operations) do
+                assert.are.same({}, Guard.preflight(catalog, photo, operation))
+            end
+            assert.is_false(Guard.capability(version, api, true).available)
+            assert.is_false(Guard.capability(version, { available = false }).available)
+            assert.matches("depth range masks", errorOf(Guard.requireDepthRangeVersion))
+            assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "depth") end))
+            assert.matches("not verified", errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end))
+            assert.are.equal(0, #state.writes)
+            Guard.apply(catalog, photo, { operation = "gradient", build = appendGradient(linearComponent()) })
+            assert.are.equal(1, #state.writes)
+        end)
+
+        it("refuses other revisions, builds, Windows and unknown hosts", function()
+            local function refused(host)
+                local Guard, catalog, photo = setup({ version = host })
+                assert.is_false(Guard.capability(host, { available = true }).available)
+                assert.matches("not a version", errorOf(function() Guard.preflight(catalog, photo, "gradient") end))
+            end
+            refused({ major = 16, minor = 1, revision = 1, build = version.build })
+            refused({ major = 16, minor = 1, revision = 0, build = version.build + 1 })
+            _G.MAC_ENV, _G.WIN_ENV = false, true
+            refused(version)
+            _G.MAC_ENV, _G.WIN_ENV = nil, nil
+            refused(version)
+        end)
+
+        it("still checks process version and existing mask schema before writing", function()
+            for _, opts in ipairs({
+                { version = version, processVersion = "11.0" },
+                { version = version, entries = { correction("Odd", { { What = "Mask/Mystery" } }) } },
+            }) do
+                local Guard, catalog, photo, state = setup(opts)
+                assert.has_error(function() Guard.preflight(catalog, photo, "gradient") end)
+                assert.are.equal(0, #state.writes)
+            end
+        end)
+    end)
+
+    it("allows 16.0.1 geometry without admitting depth or another process version", function()
+        local version = { major = 16, minor = 0, revision = 1 }
+        local Guard, catalog, photo, state = setup({ version = version })
 
         applyAppend(Guard, catalog, photo, linearComponent())
 
         assert.are.equal(1, #state.writes)
+        assert.is_false(Guard.capability(version, { available = true }, true).available)
+        assert.is_truthy(errorOf(Guard.requireDepthRangeVersion):find("depth range masks", 1, true))
+
+        Guard, catalog, photo, state = setup({ version = version, processVersion = "15.5" })
+        local message = errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+        assert.is_truthy(message:find("process version (15.5)", 1, true))
+        assert.are.equal(0, #state.writes)
     end)
 
     it("refuses a new component with a string where a number belongs, writing nothing", function()
