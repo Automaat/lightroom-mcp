@@ -226,6 +226,22 @@ local function entriesOf(world, photoId)
 end
 
 describe("HandlerMaskBatch.createMaskBatch", function()
+    it("restricts 16.1 Mac batches to Sky before opening the source in Develop", function()
+        local mac = _G.MAC_ENV
+        finally(function() _G.MAC_ENV = mac end)
+        _G.MAC_ENV = true
+        local Handler, world = setup({ version = { major = 16, minor = 1, revision = 0, build = 202612111216 } })
+        local ids = { "1", "2" }
+        for _, kind in ipairs({ "subject", "background" }) do
+            local result = Handler.createMaskBatch({ photo_ids = ids, type = kind })
+            assert.are.equal(2, result.failed)
+            assert.matches("not verified", resultFor(result, "1").reason)
+        end
+        assert.are.same({}, world.calls.created)
+        assert.are.same({}, world.calls.modules)
+        assert.are.equal(2, Handler.createMaskBatch({ photo_ids = ids, type = "sky" }).created)
+    end)
+
     it("keeps other Develop-driving calls out until the targets are done", function()
         local blocked = {}
         local Handler = setup({

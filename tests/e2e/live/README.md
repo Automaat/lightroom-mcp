@@ -81,11 +81,38 @@ Applying exposure during batch creation can leave only an oversized cached
 preview on the second raw. Adjusting it separately gave stable previews on
 16.0.1. A persistent byte-limit or thumbnail-loading error is inconclusive.
 
-**Lightroom Classic 16.1 is untested.** The current plug-in skips guarded
-writes on that host. A skipped matrix cannot certify it. Keep the 15.6 and
-16.0 allowlist and stored ProcessVersion 15.4 until independent live evidence
-covers the new build and schema. Depth remains limited to 15.6. Windows has
-no coverage from this macOS runner.
+### Lightroom Classic 16.1.0 on macOS
+
+Build 202612111216, plug-in 0.31.0 with the candidate guard, stored
+ProcessVersion 15.4. The unchanged plug-in refused the gradient as expected.
+In a marked disposable catalog, a Sky mask created through the Lightroom SDK
+stored a `Mask/Image` in `CorrectionMasks` and a computed `MaskDigest`. The
+candidate preserved the original ID, saved mask and digest when a separate
+linear gradient was added, updated and removed.
+
+The candidate passed 15 rows. The eight orientations brightened at the top
+and stayed unchanged at the bottom. The rotated radial scored 0.952 IoU.
+The brush, luminance and color checks measured +0.357, +0.378 and +0.329
+inside, with no change in their control patches. Landscape Sky and both
+batch Sky renders darkened the sky by 0.228–0.233 with less than 0.002
+change on the tree. Each row restored masks and selection. Separate checks
+compared the active photo, module and active sources around imports and
+mask calls on the isolated plug-in. To repeat them, record the Library
+source and active photo before the run and compare after each case.
+
+Additional checks on fresh fixtures added a linear gradient, brush, luminance
+or copied color component to an existing brush mask. Place a small initial
+dab at (0.98, 0.98) with exposure +2, add the component by mask ID, list both
+tools and compare the same patches as above. The color sample came from a
+second copy of the chart. All four passed. ProcessVersion 11.0 was refused.
+
+`capabilities.mask_geometry.verified_operations` lists the allowed operations
+on this build. People and device depth skipped for missing fixtures. The JPEG
+depth control hit the version guard. Device depth detection remains untested.
+People, multi-category or non-Sky Landscape and non-Sky batch requests were
+refused. Copying settings with masks also stays outside the allowlist. No
+16.1 Windows or other build was verified. The existing 15.6 and 16.0 rules
+are unchanged.
 
 ## Bootstrap
 

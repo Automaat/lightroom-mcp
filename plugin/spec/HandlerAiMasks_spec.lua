@@ -326,6 +326,28 @@ describe("HandlerMaskCreate.createMask people", function()
 end)
 
 describe("HandlerMaskCreate.createMask landscape", function()
+    it("allows only Sky on the verified 16.1 Mac build, including cleanup", function()
+        local mac = _G.MAC_ENV
+        finally(function() _G.MAC_ENV = mac end)
+        _G.MAC_ENV = true
+        local version = { major = 16, minor = 1, revision = 0, build = 202612111216 }
+        local Handler, store = setup({ version = version })
+        for _, args in ipairs({
+            { type = "people", parts = { "entire_person" } },
+            { type = "landscape", categories = { "water" } },
+            { type = "landscape", categories = { "sky", "water" } },
+        }) do
+            args.photo_id = "1"
+            assert.matches("not verified", errorOf(function() Handler.createMask(args) end))
+        end
+        assert.are.equal(0, #store.writes)
+        local sky = { type = "landscape", photo_id = "1", categories = { "sky" } }
+        assert.are.equal("C1", Handler.createMask(sky).mask_id)
+        Handler, store = setup({ version = version, absentCategories = { [50006] = true } })
+        assert.matches("found no sky", errorOf(function() Handler.createMask(sky) end))
+        assert.are.equal(0, #store.entries)
+    end)
+
     it("writes one landscape mask per category and returns the ids", function()
         local Handler, store, calls = setup()
 

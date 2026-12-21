@@ -315,7 +315,7 @@ describe("GuardedMaskWrite.apply", function()
         assert.are.equal(1, #state.writes)
     end)
 
-    it("keeps 16.1 geometry and depth unavailable even with a supported process and mask API", function()
+    it("keeps 16.1 geometry and depth unavailable without the exact build and platform", function()
         local version = { major = 16, minor = 1, revision = 0 }
         local Guard, catalog, photo, state = setup({
             version = version, processVersion = "15.4", entries = { correction("Existing", { linearComponent() }) },
@@ -330,6 +330,61 @@ describe("GuardedMaskWrite.apply", function()
         assert.is_truthy(errorOf(Guard.requireDepthRangeVersion):find("depth range masks", 1, true))
         assert.are.equal("Existing", state.entries[1].CorrectionName)
         assert.are.equal(0, #state.writes)
+    end)
+
+    describe("16.1 macOS certification", function()
+        local mac, win
+        local version = { major = 16, minor = 1, revision = 0, build = 202612111216 }
+        before_each(function()
+            mac, win = _G.MAC_ENV, _G.WIN_ENV
+            _G.MAC_ENV, _G.WIN_ENV = true, false
+        end)
+        after_each(function() _G.MAC_ENV, _G.WIN_ENV = mac, win end)
+
+        it("advertises and accepts only the verified operations", function()
+            local Guard, catalog, photo, state = setup({ version = version })
+            local api = { available = true }
+            local cap = Guard.capability(version, api)
+            assert.is_true(cap.available)
+            assert.are.same({ "batch_sky", "brush", "color", "gradient", "landscape_sky", "luminance" },
+                cap.verified_operations)
+            for _, operation in ipairs(cap.verified_operations) do
+                assert.are.same({}, Guard.preflight(catalog, photo, operation))
+            end
+            assert.is_false(Guard.capability(version, api, true).available)
+            assert.is_false(Guard.capability(version, { available = false }).available)
+            assert.matches("depth range masks", errorOf(Guard.requireDepthRangeVersion))
+            assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "depth") end))
+            assert.matches("not verified", errorOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end))
+            assert.are.equal(0, #state.writes)
+            Guard.apply(catalog, photo, { operation = "gradient", build = appendGradient(linearComponent()) })
+            assert.are.equal(1, #state.writes)
+        end)
+
+        it("refuses other revisions, builds, Windows and unknown hosts", function()
+            local function refused(host)
+                local Guard, catalog, photo = setup({ version = host })
+                assert.is_false(Guard.capability(host, { available = true }).available)
+                assert.matches("not a version", errorOf(function() Guard.preflight(catalog, photo, "gradient") end))
+            end
+            refused({ major = 16, minor = 1, revision = 1, build = version.build })
+            refused({ major = 16, minor = 1, revision = 0, build = version.build + 1 })
+            _G.MAC_ENV, _G.WIN_ENV = false, true
+            refused(version)
+            _G.MAC_ENV, _G.WIN_ENV = nil, nil
+            refused(version)
+        end)
+
+        it("still checks process version and existing mask schema before writing", function()
+            for _, opts in ipairs({
+                { version = version, processVersion = "11.0" },
+                { version = version, entries = { correction("Odd", { { What = "Mask/Mystery" } }) } },
+            }) do
+                local Guard, catalog, photo, state = setup(opts)
+                assert.has_error(function() Guard.preflight(catalog, photo, "gradient") end)
+                assert.are.equal(0, #state.writes)
+            end
+        end)
     end)
 
     it("allows 16.0.1 geometry without admitting depth or another process version", function()

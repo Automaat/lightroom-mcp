@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { runtime } from "../lib/compatibility.mjs";
 import { checkRestoration, maskCases, matrixRequest, renderedChange } from "../lib/guarded-masks.mjs";
 
 const fixtures = Object.fromEntries([
@@ -16,6 +17,16 @@ test("unavailable geometry skips every guarded write, including AI and depth", (
   assert.equal(cases.filter((row) => row.name === "linear").length, 8);
   assert.ok(cases.some((row) => row.name === "batch_sky"));
   assert.doesNotMatch(JSON.stringify(cases), /private/);
+});
+
+test("partial support filters unknown names and refuses unavailable operations even with fixtures", () => {
+  const mask_geometry = { available: true, verified_operations: ["gradient", "landscape_sky", "/private/path"] };
+  const summary = runtime({ capabilities: { mask_geometry } });
+  assert.deepEqual(summary.verified_operations, ["gradient", "landscape_sky"]);
+  const rows = maskCases(summary, { ...fixtures, people_photo: { path: "portrait" } });
+  assert.equal(rows.find((row) => row.name === "people").reason, "operation unavailable");
+  assert.deepEqual([...new Set(rows.filter((row) => !row.status).map((row) => row.name))],
+    ["linear", "radial_update", "landscape", "depth_control"]);
 });
 
 test("depth needs its own capability and fixture, the negative control stays separate", () => {

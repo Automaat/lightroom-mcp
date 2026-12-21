@@ -76,9 +76,9 @@ local function fail(item, reason)
     item.reason = reason
 end
 
-local function failUnsafePhotos(catalog, items)
+local function failUnsafePhotos(catalog, items, operation)
     for _, item in ipairs(items) do
-        local ok, err = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, item.photo)
+        local ok, err = LrTasks.pcall(GuardedMaskWrite.preflight, catalog, item.photo, operation)
         if not ok then fail(item, tostring(err)) end
     end
 end
@@ -154,21 +154,23 @@ local function recomputeAISettings(catalog, photo)
     if not ok then error(tostring(err), 0) end
 end
 
-local function removeAddedMask(catalog, photo, previous)
+local function removeAddedMask(catalog, photo, previous, operation)
     return LrTasks.pcall(GuardedMaskWrite.apply, catalog, photo, {
+        operation = operation,
         description = "Remove failed AI mask",
         build = function() return GuardedMaskWrite.deepClone(previous) end,
     })
 end
 
-local function failureAfterCleanup(catalog, photo, previous, message)
-    local removed = removeAddedMask(catalog, photo, previous)
+local function failureAfterCleanup(catalog, photo, previous, operation, message)
+    local removed = removeAddedMask(catalog, photo, previous, operation)
     if removed then return message end
     return message .. "; the added mask could not be removed, check the photo's masks in Develop"
 end
 
 local function computedMaskOnTarget(catalog, photo, template, request)
     local written = GuardedMaskWrite.apply(catalog, photo, {
+        operation = request.operation,
         description = "Add " .. request.typeName .. " mask",
         build = function(entries)
             entries[#entries + 1] = GuardedMaskWrite.deepClone(template)
@@ -180,7 +182,7 @@ local function computedMaskOnTarget(catalog, photo, template, request)
 
     local recomputed, recomputeError = LrTasks.pcall(recomputeAISettings, catalog, photo)
     if not recomputed then
-        error(failureAfterCleanup(catalog, photo, previous, string.format(
+        error(failureAfterCleanup(catalog, photo, previous, request.operation, string.format(
             "Lightroom could not compute the %s mask: %s", request.typeName, tostring(recomputeError))), 0)
     end
 
@@ -190,7 +192,7 @@ local function computedMaskOnTarget(catalog, photo, template, request)
         return AIMaskData.correctionIsComputed(computed)
     end, AI_COMPUTE_TIMEOUT_SECONDS)
     if not ready then
-        error(failureAfterCleanup(catalog, photo, previous, string.format(
+        error(failureAfterCleanup(catalog, photo, previous, request.operation, string.format(
             "Lightroom found no %s to select", request.typeName)), 0)
     end
     return computed
@@ -258,7 +260,8 @@ local function runBatch(args, context)
     local typeName, spec = MaskCreate.requireMaskType(args.type)
     local values = MaskCreate.validateAdjustments(args.adjustments)
     MaskCreate.requireCreateApi(TOOL_NAME)
-    local request = { typeName = typeName, spec = spec, values = values }
+    local operation = "batch_" .. typeName
+    local request = { typeName = typeName, spec = spec, values = values, operation = operation }
 
     local catalog = LrApplication.activeCatalog()
     local startedAt = LrDate.currentTime()
@@ -268,7 +271,7 @@ local function runBatch(args, context)
 
     local items, missing = collectItems(catalog, photoIds)
     if #items > 0 then requireRecomputeApi(items[1].photo) end
-    failUnsafePhotos(catalog, items)
+    failUnsafePhotos(catalog, items, operation)
     local lastReportedItem
     local function report(item)
         lastReportedItem = item

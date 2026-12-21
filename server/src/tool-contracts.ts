@@ -2851,7 +2851,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerGradientMasks.createGradientMask",
     description:
-      "Place a linear or radial gradient (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Linear goes from full strength at start to zero at end. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape and stored geometry.",
+      "Place a linear or radial gradient (shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Linear goes from full strength at start to zero at end. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape and stored geometry.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2892,7 +2892,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerGradientMasks.updateGradientMask",
     description:
-      "Reshape a gradient by tool_id from list_masks or create_gradient_mask (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply). Supply only changed fields: start/end for linear, center/width/height/rotation/feather/area for radial; fields of the other shape are rejected. Preserves tool id, mask id and adjustments.",
+      "Reshape a gradient by tool_id from list_masks or create_gradient_mask (shared guarded-write and coordinate rules apply). Supply only changed fields: start/end for linear, center/width/height/rotation/feather/area for radial; fields of the other shape are rejected. Preserves tool id, mask id and adjustments.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2911,7 +2911,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerBrushMasks.createBrushMask",
     description:
-      "Paint strokes into a new optionally named brush mask, or a new brush component of mask_id (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Dabs fill consecutive points at most half a radius apart; the soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Use radius: Lightroom's Size slider depends on Develop zoom. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
+      "Paint strokes into a new optionally named brush mask, or a new brush component of mask_id (shared guarded-write and coordinate rules apply; positions are before lens corrections: up to 2% further out on a corrected preview). Dabs fill consecutive points at most half a radius apart; the soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Use radius: Lightroom's Size slider depends on Develop zoom. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2946,7 +2946,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerBrushMasks.addBrushStrokes",
     description:
-      "Append strokes to a brush by tool_id from list_masks or create_brush_mask (Lightroom Classic 15.6/16.0 only; shared guarded-write and coordinate rules apply). Uses create_brush_mask stroke settings and path filling; existing strokes, ids and adjustments stay unchanged. Empty strokes are rejected. Append erase strokes to remove paint, or delete the brush with delete_masks tool_ids and repaint. Returns mask_id, tool_id, strokes_added and stroke_count.",
+      "Append strokes to a brush by tool_id from list_masks or create_brush_mask (shared guarded-write and coordinate rules apply). Uses create_brush_mask stroke settings and path filling; existing strokes, ids and adjustments stay unchanged. Empty strokes are rejected. Append erase strokes to remove paint, or delete the brush with delete_masks tool_ids and repaint. Returns mask_id, tool_id, strokes_added and stroke_count.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2965,7 +2965,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerRangeMasks.createRangeMask",
     description:
-      "Create a luminance, color or depth range (LrC 15.6/16.0 only; shared guarded-write and coordinate rules apply). Luminance and depth select min..max with falloff on each side, clipped at 0 and 1; bands must be at least 0.01 wide. Depth (LrC 15.6) needs a photo with device depth, such as an iPhone Portrait HEIC, and refuses the full 0..1 scene. Color takes exactly one sample: a second sample point is rejected because Lightroom crashes on it. l, a, b are Lightroom's per-photo rankings, not sRGB, and cannot be computed from RGB: the same color ranks differently in different photos, develop edits leave them unchanged, and selection follows them, not the pin. Read them with list_masks after Tools > Create New Mask > Color Range in Lightroom, or estimate (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from copies an existing color range's sample verbatim with its displayed pin and amount (color.amount overrides) and returns copied_from; other range types, unknown ids, a tool outside that mask or multiple samples fail unchanged. Across photos it selects similarly ranked pixels, so different photos can select different colors. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id, type and stored range.",
+      "Create a luminance, color or depth range (shared guarded-write and coordinate rules apply). Luminance and depth select min..max with falloff on each side, clipped at 0 and 1; bands must be at least 0.01 wide. Depth (LrC 15.6) needs a photo with device depth, such as an iPhone Portrait HEIC, and refuses the full 0..1 scene. Color takes exactly one sample: a second sample point is rejected because Lightroom crashes on it. l, a, b are Lightroom's per-photo rankings, not sRGB, and cannot be computed from RGB: the same color ranks differently in different photos, develop edits leave them unchanged, and selection follows them, not the pin. Read them with list_masks after Tools > Create New Mask > Color Range in Lightroom, or estimate (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from copies an existing color range's sample verbatim with its displayed pin and amount (color.amount overrides) and returns copied_from; other range types, unknown ids, a tool outside that mask or multiple samples fail unchanged. Across photos it selects similarly ranked pixels, so different photos can select different colors. Omit mask_id for a new mask; with mask_id, mode add or subtract adds a component (no intersect). New masks start neutral. Returns mask_id, tool_id, type and stored range.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -3210,7 +3210,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskCreate.createMask",
     description:
-      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (15.6/16.0; shared guarded-write rules). Returns mask_id and mask, or masks for the requested parts or categories. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
+      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (shared guarded-write rules, only Landscape Sky on the verified 16.1 Mac build). Returns mask_id and mask, or masks for the requested parts or categories. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -3258,7 +3258,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskBatch.createMaskBatch",
     description:
-      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (Lightroom Classic 15.6/16.0 only; shared guarded-write rules apply). Opens only the first photo in Develop; later photos are recomputed outside Develop. Existing masks stay unchanged. Returns per-photo status created/failed/not_attempted with mask_id or reason, counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: its \"No sky detected\" alert blocks Develop until OK is clicked and stops the batch, leaving the rest not_attempted; dismiss it and drop that photo before retrying. A later photo's \"Update AI Settings Errors\" alert holds the call until OK. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched.",
+      "Create Subject, Sky or Background masks with the same adjustments on up to 200 photos (shared guarded-write rules, only Sky on the verified 16.1 Mac build). Opens only the first photo in Develop; later photos are recomputed outside Develop. Existing masks stay unchanged. Returns per-photo status created/failed/not_attempted with mask_id or reason, counts, missing ids and complete. Nothing found removes the added mask and continues, except on the first photo: its \"No sky detected\" alert blocks Develop until OK is clicked and stops the batch, leaving the rest not_attempted; dismiss it and drop that photo before retrying. A later photo's \"Update AI Settings Errors\" alert holds the call until OK. Stops near 230 s with complete false and remaining_ids to retry. Rejected mask formats fail untouched.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

@@ -11,7 +11,11 @@ export async function matrixRequest(session, name, args) {
   return answer;
 }
 
-export function maskCases({ capabilities }, fixtures) {
+export function maskCases({ capabilities, verified_operations }, fixtures) {
+  const operation = {
+    linear: "gradient", radial_update: "gradient", brush_erase: "brush", luminance: "luminance",
+    color_copy: "color", landscape: "landscape_sky", batch_sky: "batch_sky", people: "people",
+  };
   const cases = [
     ...ORIENTATIONS.map((n) => ["linear", "orient_" + n]),
     ["radial_update", "orient_6"],
@@ -28,6 +32,9 @@ export function maskCases({ capabilities }, fixtures) {
     const row = { name, fixtures: keys };
     if (keys.some((key) => !fixtures[key]?.path)) return { ...row, status: "skip", reason: "missing fixture" };
     if (!capabilities.mask_geometry) return { ...row, status: "skip", reason: "geometry unavailable" };
+    if (verified_operations && operation[name] && !verified_operations.includes(operation[name])) {
+      return { ...row, status: "skip", reason: "operation unavailable" };
+    }
     if (name === "depth_device" && !capabilities.depth_range) {
       return { ...row, status: "skip", reason: "depth unavailable" };
     }
