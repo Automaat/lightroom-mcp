@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkIsolation, checkPair, replay } from "../lib/hdr.mjs";
+import { checkFixtureJpeg, checkIsolation, checkPair, replay } from "../lib/hdr.mjs";
+
+test("fixture marker check skips thumbnails and rejects gain maps and appended images", () => {
+  const segment = (marker, data) => Buffer.from([255, marker, 0, data.length + 2, ...Buffer.from(data, "latin1")]);
+  const jpeg = (...extra) => Buffer.concat([
+    Buffer.from([255, 216]), segment(0xe1, "Exif\0\0\xff\xd8\xff\xd9"), ...extra,
+    segment(0xe2, "ICC_PROFILE\0\x01\x01sRGB IEC61966-2.1"), segment(0xc0, "\x08"), segment(0xda, ""),
+    Buffer.from([12, 255, 0, 255, 208, 23, 255, 217]),
+  ]);
+  checkFixtureJpeg(jpeg());
+  assert.throws(() => checkFixtureJpeg(jpeg(segment(0xe2, "MPF\0"))), /APP2/);
+  assert.throws(() => checkFixtureJpeg(jpeg(segment(0xe1, "hdrgm:Version"))));
+  assert.throws(() => checkFixtureJpeg(Buffer.concat([jpeg(), jpeg()])), /appended image/);
+  assert.throws(() => checkFixtureJpeg(jpeg().subarray(0, -2)));
+});
 
 test("HDR probe refuses default or shared ports and broad catalog access", () => {
   const catalog = "/private/clone.lrcat";

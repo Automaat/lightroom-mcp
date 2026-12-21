@@ -7,6 +7,39 @@ export const hdrKeys = [
   "SDRHighlights", "SDRShadows", "SDRWhites", "SDRBlend",
 ];
 
+// Only the single-scan sRGB export observed on 16.0.1. Embedded EXIF thumbnails
+// have their own end marker, so skip metadata by length before checking the scan.
+export function checkFixtureJpeg(bytes) {
+  assert.equal(bytes.readUInt16BE(0), 0xffd8);
+  let srgb = false, baseline = false;
+  for (let offset = 2; offset + 4 <= bytes.length;) {
+    assert.equal(bytes[offset], 0xff);
+    const marker = bytes[offset + 1], size = bytes.readUInt16BE(offset + 2);
+    assert.ok(size >= 2 && offset + 2 + size <= bytes.length);
+    const segment = bytes.subarray(offset + 4, offset + 2 + size);
+    offset += 2 + size;
+    if (marker === 0xe2) {
+      assert.ok(!srgb && segment.toString("latin1", 0, 14) === "ICC_PROFILE\0\x01\x01" &&
+        segment.includes("sRGB IEC61966-2.1"), "unexpected APP2, MPF or profile");
+      srgb = true;
+    }
+    if (marker === 0xe1) {
+      assert.doesNotMatch(segment.toString("latin1"), /hdrgm|gainmap|hdr-gain-map|urn:iso:std:iso:ts:21496/i);
+    }
+    if (marker === 0xc0) baseline = segment[0] === 8;
+    if (marker !== 0xda) continue;
+    assert.ok(srgb && baseline && offset < bytes.length - 2, "expected an 8-bit sRGB fixture export");
+    while (offset < bytes.length - 2) {
+      if (bytes[offset++] !== 0xff) continue;
+      const code = bytes[offset++];
+      assert.ok(code === 0 || (code >= 0xd0 && code <= 0xd7), "extra JPEG scan or appended image");
+    }
+    assert.equal(bytes.readUInt16BE(offset), 0xffd9);
+    return;
+  }
+  assert.fail("missing JPEG scan");
+}
+
 export function checkIsolation(env, catalog) {
   assert.equal(env.LIGHTROOM_MCP_ALLOWED_CATALOGS, catalog);
   assert.doesNotMatch(catalog, /[;*?\r\n]/);

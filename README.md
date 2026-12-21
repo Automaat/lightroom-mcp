@@ -621,9 +621,9 @@ settings to verify the values. Use a new render to judge their visual effect.
 
 Lightroom Classic's [HDR editing and SDR rendition controls](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/hdr-output.html)
 remain manual. No version or file format has verified support here for writing
-individual HDR or SDR rendition parameters. The [SDK assessment and fixture
-procedure](tests/e2e/live/README.md#hdr-editing-and-sdr-rendition) list the
-settings available for investigation. Presets and whole-settings copies can
+individual HDR or SDR rendition parameters. In [16.0.1 fixture tests](tests/e2e/live/README.md#hdr-editing-and-sdr-rendition),
+turning on HDR also changed four tone curves. Changing the HDR limit persisted
+without changing the exported JPEG pixels. Presets and whole-settings copies can
 carry additional settings. Use an explicit field list to limit a copy to
 conventional edits such as `Exposure2012` and `Highlights2012`.
 

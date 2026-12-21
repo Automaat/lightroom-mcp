@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { lightroomPid, requireThrowawayCatalog } from "./lib/catalog-guard.mjs";
-import { checkIsolation, checkPair, hdrKeys, replay } from "./lib/hdr.mjs";
+import { checkFixtureJpeg, checkIsolation, checkPair, hdrKeys, replay } from "./lib/hdr.mjs";
 import { readCatalogMarker, requireFixtureId } from "./lib/live-catalog.mjs";
 import { loadManifest, sha256File } from "./lib/manifest.mjs";
 import { McpSession } from "./lib/mcp.mjs";
@@ -93,6 +93,8 @@ try {
       assert.equal(data.rendered_by, "export");
       assert.equal(data.freshness, "at_render");
       assert.equal(image.mimeType, "image/jpeg");
+      checkFixtureJpeg(Buffer.from(image.data, "base64"));
+      console.log(JSON.stringify({ bytes: data.bytes, profile: "sRGB", gainMapMarkers: false }));
       return decodeJpegBase64(image.data);
     },
     async copySettings() {

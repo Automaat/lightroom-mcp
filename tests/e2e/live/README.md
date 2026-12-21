@@ -232,16 +232,58 @@ files do not establish which SDK writes work.
 
 | Control | SDK evidence | MCP support |
 |---|---|---|
-| Global HDR edit and limit | `HDREditMode`, `HDRMaxValue` | Read-back candidates only. No verified mode encoding, range or per-format write. |
-| SDR rendition | `SDRBrightness`, `SDRContrast`, `SDRClarity`, `SDRHighlights`, `SDRShadows`, `SDRWhites`, `SDRBlend` | Read-back candidates only. No verified individual slider writes or tone-mapping response. |
+| Global HDR edit and limit | `HDREditMode`, `HDRMaxValue` | Mode changes other settings. The limit had no measurable JPEG effect. |
+| SDR rendition | `SDRBrightness`, `SDRContrast`, `SDRClarity`, `SDRHighlights`, `SDRShadows`, `SDRWhites`, `SDRBlend` | Observed in whole-settings copies only. No verified individual slider writes. |
 | Preview on SDR display and Visualize HDR | No corresponding switch documented in that table or [Develop controller reference](https://lrc.mcor.dev/modules/LrDevelopController.html). | Manual UI only. |
 
 [`photo:applyDevelopSettings()`](https://lrc.mcor.dev/modules/LrPhoto.html#photo:applyDevelopSettings)
 accepts a table without specifying per-field write behavior. A returned
 `getRange` alone proves nothing. On 16.0.1 even an unknown slider can return
 −100 to 100. Inspect `getValue` errors separately from saved photo settings.
-No live results are recorded yet. No individual HDR or SDR rendition key is
+No individual HDR or SDR rendition key is
 enabled for any version or format. HDR merge is a separate operation.
+
+### Live results on macOS, Lightroom Classic 16.0.1 (202611171809)
+
+On the synthetic PNG ramp and CC0 Sony ARW below, Process Version 6
+(`15.4`), Develop reported ranges of 0–1 for `HDREditMode`, 1–8 for
+`HDRMaxValue`, −100 to 100 for all seven SDR controls and −5 to 5 for
+exposure. Turning HDR on changed the saved mode from 0 to 1 **and** populated
+the four composite and RGB `ExtendedToneCurvePV2012` curves with
+`[0,0,255,255]`. The probe refused to copy either edit. The master JPEGs
+changed, but this does not isolate the effect of the mode.
+
+The table gives peak absolute luma change (0–1) from the previous baseline
+for fresh 512 px JPEG exports. All 18 whole-settings copies below matched
+the master's complete settings immediately and after switching photos.
+Peak luma mismatch between each copy and master was zero. Exposure used
+`set_develop_settings` in SDR. The other edits used Lightroom's UI with HDR
+on. Each row retained preceding edits, with the HDR limit changed last on
+the ramp and before the SDR sliders on the ARW.
+
+| Field | Edit | PNG | ARW |
+|---|---|---:|---:|
+| Exposure2012 | 0.5 → 0 on PNG, 0 → 0.5 on ARW | 0.1098 | 0.1333 |
+| HDRMaxValue | 2.3 → 5.7 | 0 | 0 |
+| SDRBrightness | 0 → 49 | 0.0824 | 0.0980 |
+| SDRContrast | 0 → 51 | 0.0392 | 0.0521 |
+| SDRClarity | 0 → 60 | 0.0510 | 0.1074 |
+| SDRHighlights | 0 → −56 | 0.1137 | 0.0503 |
+| SDRShadows | 0 → 60 | 0.1882 | 0.1177 |
+| SDRWhites | 0 → −53 | 0.0196 | 0.0454 |
+| SDRBlend (Highlight Sat.) | 0 → 65 | 0.0078 | 0.0331 |
+
+Both limit changes and the ramp's `SDRBlend` change failed the 0.01 effect
+threshold. Toggling Preview for SDR Display on both fixtures and Visualize
+HDR on the ARW left the saved SDK tables and decoded JPEG RGB unchanged.
+These observations do not establish a saved preview switch.
+
+All 58 retained exports were 8-bit baseline JPEGs with an sRGB profile,
+including 53 with HDR editing enabled in XMP. Inspection found no MPF,
+gain-map XMP, ISO 21496 marker or trailing image. The export session does
+not explicitly select HDR output. These checks cover only the JPEG pixels
+from this build and these files. HDR output and display brightness remain
+unverified.
 
 ### Reproduce a single-control check
 
@@ -257,7 +299,13 @@ enabled for any version or format. HDR merge is a separate operation.
    directly inside that directory. Record its own ID and absolute path under
    `fixtures.ramp256` or `fixtures.arw_14bit` in the marker. Use Lightroom
    Classic 16.0.1, Version 6 (stored `15.4`), no masks, no presets and no
-   automatic sync. For an SDR rendition slider or HDR limit, enable HDR first.
+   automatic sync. The first whole-settings copy can add an empty
+   `FilterList`, which fails strict read-back. To prime the disposable
+   fixture, make a virtual copy, verify its path, both directions of the
+   master link and identical complete settings, then copy all settings
+   from that unchanged copy back to the fixture master. Stop if anything
+   except a missing `FilterList` becoming `[]` changed. For an SDR rendition
+   slider or HDR limit, enable HDR before making the next baseline.
 3. Make a fresh virtual copy as the baseline. Change only one control on the
    **fixture master** in Lightroom. Add `"hdrProbe": {"fixture":"ramp256",
    "copyId":123,"control":"SDRBrightness"}` to the marker with the actual
@@ -281,9 +329,10 @@ enabled for any version or format. HDR merge is a separate operation.
    single-key SDK write, verify untouched settings and rollback, and test
    unsupported versions and formats. Validate HDR output with an HDR-aware
    renderer and suitable display. The probe compares decoded JPEG pixels.
-   It does not force HDR output off or inspect gain maps. Verify the export
-   mode and inspect the file for a gain map before attributing a difference
-   to SDR tone mapping. `mise run live:test` exercises the probe offline.
+   It requires the observed single-scan 8-bit sRGB layout and rejects
+   unexpected APP2 segments, known gain-map XMP markers and appended data.
+   This narrow fixture check cannot determine the export mode in general.
+   `mise run live:test` exercises the probe offline.
 
 ## Comparing temporary edits
 
