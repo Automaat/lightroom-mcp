@@ -256,3 +256,7 @@ The comparison uses the latter path on a separate copy for every tile.
 No private rendering API is enabled. Before considering a different path,
 verify it against a known export in the disposable catalog, including an
 immediate second edit, source History, cancellation and cleanup.
+
+The [in-memory rendering investigation](in-memory-rendering.md) separates
+the recorded export controls from the private experiment and describes
+how to repeat the checks without enabling a new product route.
