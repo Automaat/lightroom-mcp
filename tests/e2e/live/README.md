@@ -110,7 +110,10 @@ second copy of the chart. All four passed. ProcessVersion 11.0 was refused.
 on this build. People and device depth skipped for missing fixtures. The JPEG
 depth control hit the version guard. Device depth detection remains untested.
 People, multi-category or non-Sky Landscape and non-Sky batch requests were
-refused. Copying settings with masks also stays outside the allowlist. No
+refused. The 16.1 guard checks the entire array before and after building the
+change. Existing depth, mixed AI components, nested AI and AI other than
+standalone SDK Sky or Landscape Sky block writes. Copying settings with
+masks also stays outside the allowlist. No
 16.1 Windows or other build was verified. The existing 15.6 and 16.0 rules
 are unchanged.
 

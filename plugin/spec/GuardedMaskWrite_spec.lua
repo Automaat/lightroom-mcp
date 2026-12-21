@@ -341,6 +341,62 @@ describe("GuardedMaskWrite.apply", function()
         end)
         after_each(function() _G.MAC_ENV, _G.WIN_ENV = mac, win end)
 
+        it("refuses to rewrite unsupported AI and depth masks anywhere in the array", function()
+            local person = { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 13 }
+            local water = { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 50007 }
+            local depth = { What = "Mask/RangeMask", MaskActive = true,
+                CorrectionRangeMask = { Type = -1, DepthRange = "0 0 1 1" } }
+            for _, component in ipairs({
+                person, water, { What = "Mask/Image" }, { What = "Mask/Image", MaskSubType = 1 },
+                Store.brushComponent({}, { person }), depth,
+            }) do
+                local Guard, catalog, photo, state = setup({
+                    version = version, entries = { correction("Existing", { component }) },
+                })
+                assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "batch_sky") end))
+                local message = errorOf(function()
+                    Guard.apply(catalog, photo, {
+                        operation = "gradient",
+                        build = function(entries)
+                            entries[1].CorrectionMasks[2] = linearComponent()
+                            return entries
+                        end,
+                    })
+                end)
+                assert.matches("not verified", message)
+                assert.are.equal(0, #state.writes)
+            end
+        end)
+
+        it("leaves existing opaque AI masks supported on 15.6 and 16.0", function()
+            local person = { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 13 }
+            for _, host in ipairs({ { major = 15, minor = 6 }, { major = 16, minor = 0 } }) do
+                local Guard, catalog, photo = setup({
+                    version = host, entries = { correction("Existing", { person }) },
+                })
+                assert.are.equal(1, #Guard.preflight(catalog, photo, "gradient"))
+            end
+        end)
+
+        it("preserves a standalone SDK Sky but refuses a component added to it", function()
+            local sky = { What = "Mask/Image", MaskSubType = 2, MaskDigest = "sky" }
+            local Guard, catalog, photo, state = setup({
+                version = version, entries = { correction("Sky", { sky }) },
+            })
+            applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            assert.are.equal("sky", state.entries[1].CorrectionMasks[1].MaskDigest)
+            assert.matches("not verified", errorOf(function()
+                Guard.apply(catalog, photo, {
+                    operation = "brush",
+                    build = function(entries)
+                        entries[1].CorrectionMasks[2] = Store.brushComponent()
+                        return entries
+                    end,
+                })
+            end))
+            assert.are.equal(1, #state.writes)
+        end)
+
         it("advertises and accepts only the verified operations", function()
             local Guard, catalog, photo, state = setup({ version = version })
             local api = { available = true }

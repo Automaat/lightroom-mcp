@@ -343,9 +343,13 @@ describe("HandlerMaskCreate.createMask landscape", function()
         assert.are.equal(0, #store.writes)
         local sky = { type = "landscape", photo_id = "1", categories = { "sky" } }
         assert.are.equal("C1", Handler.createMask(sky).mask_id)
-        Handler, store = setup({ version = version, absentCategories = { [50006] = true } })
+        local previous = Store.correction("Sky", { { What = "Mask/Image", MaskSubType = 2, MaskDigest = DIGEST } },
+            { CorrectionID = "Existing" })
+        Handler, store = setup({ version = version, entries = { previous }, absentCategories = { [50006] = true } })
         assert.matches("found no sky", errorOf(function() Handler.createMask(sky) end))
-        assert.are.equal(0, #store.entries)
+        assert.are.equal(1, #store.entries)
+        assert.are.equal("Existing", store.entries[1].CorrectionID)
+        assert.are.equal(DIGEST, store.entries[1].CorrectionMasks[1].MaskDigest)
     end)
 
     it("writes one landscape mask per category and returns the ids", function()

@@ -180,12 +180,30 @@ local function validateRange(range, where, problems)
     end
 end
 
-local function validateComponent(component, where, problems)
+local function testedMacBuild(version)
+    return MAC_ENV == true and not WIN_ENV and version.major == 16 and version.minor == 1
+        and version.revision == 0 and version.build == 202612111216
+end
+
+-- A write replaces the whole array. Only standalone SDK Sky and Landscape
+-- Sky were verified on this build, never AI inside an aggregate or mixed
+-- with a second component. Keep the rest of the AI payload opaque.
+local function verifiedSky(component)
+    return (component.MaskSubType == 2 and component.MaskSubCategoryID == nil)
+        or (component.MaskSubType == 0 and component.MaskSubCategoryID == 50006)
+end
+
+local function validateComponent(component, where, problems, restricted, standalone)
     if type(component) ~= "table" then
         addProblem(problems, where .. ": not a table")
         return
     end
-    if component.What == OPAQUE_WHAT then return end
+    if component.What == OPAQUE_WHAT then
+        if restricted and not (standalone and verifiedSky(component)) then
+            addProblem(problems, where .. ": AI component not verified on 16.1")
+        end
+        return
+    end
     local schema = COMPONENT_SCHEMAS[component.What]
     if schema == nil then
         addProblem(problems, where .. ": unknown mask type " .. tostring(component.What))
@@ -197,14 +215,17 @@ local function validateComponent(component, where, problems)
     checkFields(component, schema.required, optional, never, where, problems)
     if component.What == "Mask/Aggregate" and type(component.Masks) == "table" then
         for index, child in ipairs(component.Masks) do
-            validateComponent(child, where .. ".Masks[" .. index .. "]", problems)
+            validateComponent(child, where .. ".Masks[" .. index .. "]", problems, restricted, false)
         end
     elseif component.What == "Mask/RangeMask" then
         validateRange(component.CorrectionRangeMask, where, problems)
+        if restricted and type(component.CorrectionRangeMask) == "table" and component.CorrectionRangeMask.Type == -1 then
+            addProblem(problems, where .. ": depth range not verified on 16.1")
+        end
     end
 end
 
-local function validateEntry(entry, where, problems)
+local function validateEntry(entry, where, problems, restricted)
     if type(entry) ~= "table" or entry.What ~= "Correction" then
         addProblem(problems, where .. ": not a Correction")
         return
@@ -216,14 +237,16 @@ local function validateEntry(entry, where, problems)
         return
     end
     for index, component in ipairs(entry.CorrectionMasks) do
-        validateComponent(component, where .. ".CorrectionMasks[" .. index .. "]", problems)
+        validateComponent(component, where .. ".CorrectionMasks[" .. index .. "]", problems,
+            restricted, #entry.CorrectionMasks == 1)
     end
 end
 
 function GuardedMaskWrite.validateEntries(entries, label)
     local problems = {}
+    local restricted = testedMacBuild(LrApplication.versionTable())
     for index, entry in ipairs(entries) do
-        validateEntry(entry, label .. " " .. index, problems)
+        validateEntry(entry, label .. " " .. index, problems, restricted)
     end
     table.sort(problems)
     return problems
@@ -388,11 +411,6 @@ end
 local function versionLabel(version)
     version = version or LrApplication.versionTable()
     return tostring(version.major) .. "." .. tostring(version.minor)
-end
-
-local function testedMacBuild(version)
-    return MAC_ENV == true and not WIN_ENV and version.major == 16 and version.minor == 1
-        and version.revision == 0 and version.build == 202612111216
 end
 
 function GuardedMaskWrite.capability(version, maskApi, depth)

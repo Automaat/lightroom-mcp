@@ -123,6 +123,7 @@ local function setup(opts)
         if behavior == "nothing" then return end
         local store = storeOf[photo]
         store.entries[#store.entries + 1] = newAIEntry(spec.id)
+        if subtype == "sky" then store.entries[#store.entries].CorrectionMasks[1].MaskSubType = 2 end
         if behavior == "double" then
             local second = newAIEntry(spec.id .. "b")
             store.entries[#store.entries + 1] = second
@@ -240,6 +241,21 @@ describe("HandlerMaskBatch.createMaskBatch", function()
         assert.are.same({}, world.calls.created)
         assert.are.same({}, world.calls.modules)
         assert.are.equal(2, Handler.createMaskBatch({ photo_ids = ids, type = "sky" }).created)
+    end)
+
+    it("restores a 16.1 Sky target after a failed recomputation", function()
+        local mac = _G.MAC_ENV
+        finally(function() _G.MAC_ENV = mac end)
+        _G.MAC_ENV = true
+        local Handler, world = setup({
+            version = { major = 16, minor = 1, revision = 0, build = 202612111216 },
+            photos = { { id = "1" }, { id = "2", aiMode = "nothing", entries = { gradientCorrection("C1") } } },
+        })
+        local result = Handler.createMaskBatch({ photo_ids = { "1", "2" }, type = "sky" })
+        assert.matches("found no sky", resultFor(result, "2").reason)
+        assert.are.equal(2, #world.stores["2"].writes)
+        assert.are.equal(1, #entriesOf(world, "2"))
+        assert.are.equal("C1", entriesOf(world, "2")[1].CorrectionID)
     end)
 
     it("keeps other Develop-driving calls out until the targets are done", function()

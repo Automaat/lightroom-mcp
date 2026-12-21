@@ -378,8 +378,10 @@ On **Lightroom Classic 16.1.0 for macOS, build 202612111216**, the same process
 version supports gradients, brushes, luminance and color ranges, Landscape with
 `categories: ["sky"]` and Sky batches. Check
 `get_catalog_info` → `capabilities.mask_geometry.verified_operations` for this
-subset. People, other Landscape selections, other batches, copying Develop settings
-with masks and depth remain disabled on this build. Other 16.1 builds and Windows
+subset. Since each write replaces the full mask list, existing depth or AI masks
+other than standalone Sky also block the write. You cannot add components to Sky.
+People, other Landscape selections, other batches, copying Develop settings with
+masks and depth remain disabled on this build. Other 16.1 builds and Windows
 16.1 remain unverified. [Live results](tests/e2e/live/README.md#lightroom-classic-1610-on-macos)
 
 Full schemas and parameter docs: [`server/src/list-tools-handler.ts`](server/src/list-tools-handler.ts).
