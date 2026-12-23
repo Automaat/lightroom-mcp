@@ -111,15 +111,61 @@ tools and compare the same patches as above. The color sample came from a
 second copy of the chart. All four passed. ProcessVersion 11.0 was refused.
 
 `capabilities.mask_geometry.verified_operations` lists the allowed operations
-on this build. People and device depth skipped for missing fixtures. The JPEG
-depth control hit the version guard. Device depth detection remains untested.
-People, multi-category or non-Sky Landscape and non-Sky batch requests were
-refused. The 16.1 guard checks the entire array before and after building the
-change. Existing depth, mixed AI components, nested AI and AI other than
-standalone SDK Sky or Landscape Sky block writes. Copying settings with
-masks also stays outside the allowlist. No
-16.1 Windows or other build was verified. The existing 15.6 and 16.0 rules
-are unchanged.
+on this build. In that run, People and device depth skipped for missing
+fixtures. The JPEG depth control hit the version guard. Device depth detection
+remains untested. Multi-category or non-Sky Landscape and non-Sky batch
+requests were refused. The 16.1 guard checks the entire array before and after
+building the change. Copying settings with masks also stays outside the
+allowlist. No 16.1 Windows or other build was verified. The existing 15.6 and
+16.0 rules are unchanged.
+
+#### Existing AI masks and People
+
+A later run on the same build admitted People and the AI kinds that real
+photos carry. The kit has no consented portrait fixture, so this run used four
+virtual copies of portraits in a working catalog, with the photo owner's
+consent, outside the marked throwaway catalog. The masks on them were made by
+hand in Lightroom. The copies were removed afterwards, and the masters' stored
+AI components, digests included, were unchanged. Before writing, the stored AI
+components of each copy matched its master. The unchanged
+plug-in refused a linear gradient on a copy with Subject and Background.
+
+The copies held these AI forms, read from the stored settings: Subject
+(subtype 1), Background (0 with category 22), SDK Sky (2), People parts stored
+as 3 or as 0 with the part id, and one skin correction holding four People
+components. With the candidate, every step below kept all carried AI
+components with the same subtype, category, `MaskDigest`, `InputDigest` and
+`LocalInputDigest`. Deltas are mean preview levels from 0 to 1.
+
+| Copy | Step | Inside | Control |
+| --- | --- | --- | --- |
+| Subject, Background | linear add | -0.223 (top) | -0.002 (bottom) |
+| | linear update | +0.024 (band) | +0.002 |
+| | radial add, 30°, feather 20 | +0.256 | 0 |
+| | brush add | +0.227 (stroke) | 0 |
+| | brush erase over the stroke | +0.031 left of +0.227 | 0 |
+| | delete the three masks | 0 (whole frame) | |
+| Subject, Background, Sky, 4 People parts | linear add | -0.208 (bottom) | 0 (top) |
+| | delete | 0 (whole frame) | |
+| Subject, Background, combined skin | radial add | -0.166 (corner) | 0 |
+| | People, combine `face_skin` and `body_skin` | computed in 7 s, both with digests | |
+| | delete | 0 (whole frame) | |
+| Subject, Background, Sky | People `entire_person` | computed in 8 s, with digests | |
+| | brush beside the new People | 4 AI components kept | 0 |
+| | delete | 0 (whole frame) | |
+
+A gradient added by `mask_id` to an AI mask was refused before writing.
+After review the guard was narrowed to the forms seen in this run. Subtracted
+or inverted AI, a correction mixing AI kinds other than People parts, and a
+carried AI mask that is still computing (no digest and no error) are refused.
+Landscape Sky and Sky batches still need a photo whose only AI mask is a
+standalone Sky. Every row above was repeated with the narrowed guard on four
+fresh copies and passed again, with deltas within 0.01 of the first run and
+the gradient by `mask_id` refused. After the deletes, the first copy's preview
+matched its master's exactly. Not covered live: a rollback after a real digest
+loss and the refusal of a mask still computing (specs only), digests after a
+Lightroom restart, Landscape kinds other than Sky, and Person parts of a
+person other than the first after Lightroom recomputes them.
 
 ## Bootstrap
 
