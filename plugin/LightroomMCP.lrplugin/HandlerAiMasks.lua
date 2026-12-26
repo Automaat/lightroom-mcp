@@ -220,6 +220,7 @@ function AiMaskHandler.createMask(args)
     local request
     if args.type == "people" then
         request = AiMaskParts.parsePeople(args)
+        request.operation = "people"
     elseif args.type == "landscape" then
         request = AiMaskParts.parseLandscape(args)
         if #request.specs == 1 and request.specs[1].name == "sky" then request.operation = "landscape_sky" end

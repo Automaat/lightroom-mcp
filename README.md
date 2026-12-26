@@ -375,13 +375,22 @@ Guarded mask writes require stored ProcessVersion 15.4 and Lightroom Classic 15.
 or 16.0. Depth ranges require 15.6 and a device depth map.
 
 On **Lightroom Classic 16.1.0 for macOS, build 202612111216**, the same process
-version supports gradients, brushes, luminance and color ranges, Landscape with
-`categories: ["sky"]` and Sky batches. Check
+version supports gradients, brushes, luminance and color ranges, People,
+Landscape with `categories: ["sky"]` and Sky batches. Check
 `get_catalog_info` → `capabilities.mask_geometry.verified_operations` for this
-subset. Since each write replaces the full mask list, existing depth or AI masks
-other than standalone Sky also block the write. You cannot add components to Sky.
-People, other Landscape selections, other batches, copying Develop settings with
-masks and depth remain disabled on this build. Other 16.1 builds and Windows
+subset. Each write replaces the full mask list, so existing masks are checked
+too. Existing computed Subject, Background, Sky, Landscape Sky and People masks
+are kept, and the mask write rolls back if any of them comes back with a
+different kind or computed digest. The AI compute that follows a People,
+Landscape Sky or Sky batch write does not recheck them. Existing depth, any other AI kind, subtracted or
+inverted AI, AI that is not computed yet and AI in the same mask as another
+kind or a gradient, brush or range component still block the write. A
+subtracted or inverted Sky, which the first 16.1 rule admitted, now blocks it
+too. Landscape Sky and Sky batches still need a photo whose only AI mask is a
+standalone Sky. Guarded
+writes cannot add a gradient, brush or range component to an AI mask. Other
+Landscape selections, other batches, copying Develop settings with masks and
+depth remain disabled on this build. Other 16.1 builds and Windows
 16.1 remain unverified. [Live results](tests/e2e/live/README.md#lightroom-classic-1610-on-macos)
 
 Full schemas and parameter docs: [`server/src/list-tools-handler.ts`](server/src/list-tools-handler.ts).

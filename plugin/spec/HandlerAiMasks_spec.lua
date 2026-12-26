@@ -326,14 +326,13 @@ describe("HandlerMaskCreate.createMask people", function()
 end)
 
 describe("HandlerMaskCreate.createMask landscape", function()
-    it("allows only Sky on the verified 16.1 Mac build, including cleanup", function()
+    it("refuses Landscape other than Sky alone on the verified 16.1 Mac build, including cleanup", function()
         local mac = _G.MAC_ENV
         finally(function() _G.MAC_ENV = mac end)
         _G.MAC_ENV = true
         local version = { major = 16, minor = 1, revision = 0, build = 202612111216 }
         local Handler, store = setup({ version = version })
         for _, args in ipairs({
-            { type = "people", parts = { "entire_person" } },
             { type = "landscape", categories = { "water" } },
             { type = "landscape", categories = { "sky", "water" } },
         }) do
@@ -350,6 +349,29 @@ describe("HandlerMaskCreate.createMask landscape", function()
         assert.are.equal(1, #store.entries)
         assert.are.equal("Existing", store.entries[1].CorrectionID)
         assert.are.equal(DIGEST, store.entries[1].CorrectionMasks[1].MaskDigest)
+    end)
+
+    it("creates People beside an existing Subject on 16.1 and keeps the Subject digests", function()
+        local mac = _G.MAC_ENV
+        finally(function() _G.MAC_ENV = mac end)
+        _G.MAC_ENV = true
+        local version = { major = 16, minor = 1, revision = 0, build = 202612111216 }
+        local subject = Store.correction("Subject", { { What = "Mask/Image", MaskSubType = 1, MaskDigest = "S",
+            InputDigest = "SI", LocalInputDigest = "SL" } }, { CorrectionID = "Existing" })
+        local Handler, store = setup({ version = version, entries = { subject } })
+        local result = Handler.createMask({ type = "people", photo_id = "1", parts = { "face_skin", "body_skin" },
+            combine_parts = true })
+        assert.is_truthy(result.mask_id)
+        assert.are.equal(2, #store.entries)
+        assert.are.equal("S", store.entries[1].CorrectionMasks[1].MaskDigest)
+        assert.are.equal(2, #store.entries[2].CorrectionMasks)
+
+        Handler, store = setup({ version = version, entries = { subject }, absentCategories = { [7] = true } })
+        assert.matches("found no facial_hair", errorOf(function()
+            Handler.createMask({ type = "people", photo_id = "1", parts = { "facial_hair" } })
+        end))
+        assert.are.equal(1, #store.entries)
+        assert.are.equal("SI", store.entries[1].CorrectionMasks[1].InputDigest)
     end)
 
     it("writes one landscape mask per category and returns the ids", function()

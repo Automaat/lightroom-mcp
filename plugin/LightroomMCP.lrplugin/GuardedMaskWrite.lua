@@ -1,6 +1,8 @@
 local LrApplication = import 'LrApplication'
 local LrTasks = import 'LrTasks'
 
+local AIMaskData = require 'AIMaskData'
+local AiMaskParts = require 'AiMaskParts'
 local Log = require 'Log'
 local Revision = require 'DevelopRevision'
 
@@ -9,7 +11,7 @@ local GuardedMaskWrite = {}
 local TESTED_LIGHTROOM_VERSIONS = { ["15.6"] = true, ["16.0"] = true }
 local MAC_16_1_OPERATIONS = {
     gradient = true, brush = true, luminance = true, color = true,
-    landscape_sky = true, batch_sky = true,
+    landscape_sky = true, batch_sky = true, people = true,
 }
 local TESTED_PROCESS_VERSIONS = { ["15.4"] = true }
 -- A missing LuminanceDepthSampleInfo marks a photo without device depth only here:
@@ -185,21 +187,57 @@ local function testedMacBuild(version)
         and version.revision == 0 and version.build == 202612111216
 end
 
--- A write replaces the whole array. Only standalone SDK Sky and Landscape
--- Sky were verified on this build, never AI inside an aggregate or mixed
--- with a second component. Keep the rest of the AI payload opaque.
-local function verifiedSky(component)
-    return (component.MaskSubType == 2 and component.MaskSubCategoryID == nil)
-        or (component.MaskSubType == 0 and component.MaskSubCategoryID == 50006)
+local SUBJECT_SUBTYPE = 1
+local SDK_SKY_SUBTYPE = 2
+local BACKGROUND_CATEGORY = 22
+local LANDSCAPE_SKY_CATEGORY = 50006
+
+-- A write replaces the whole array. These stored AI forms were read and
+-- rewritten on this build with their digests kept: SDK Subject (1), SDK Sky
+-- (2), Background (0 with 22), Landscape Sky (0 with 50006) and People parts,
+-- stored as subtype 3 or, when Lightroom names them "Person N - part", as 0.
+-- All were added, not subtracted or inverted, and the only correction seen
+-- with several AI components held People parts alone. They are verified only
+-- in a correction that holds AI alone, never inside an aggregate or mixed with
+-- a geometry component. Keep the AI payload opaque.
+local function isSky(component)
+    local subtype, category = component.MaskSubType, component.MaskSubCategoryID
+    return (subtype == SDK_SKY_SUBTYPE and category == nil)
+        or (subtype == AiMaskParts.LANDSCAPE_SUBTYPE and category == LANDSCAPE_SKY_CATEGORY)
 end
 
-local function validateComponent(component, where, problems, restricted, standalone)
+local function isPeoplePart(component)
+    local subtype = component.MaskSubType
+    return (subtype == AiMaskParts.PEOPLE_SUBTYPE or subtype == AiMaskParts.LANDSCAPE_SUBTYPE)
+        and AiMaskParts.isPeopleCategory(component.MaskSubCategoryID)
+end
+
+local function isVerifiedKind(component)
+    local subtype, category = component.MaskSubType, component.MaskSubCategoryID
+    if subtype == SUBJECT_SUBTYPE then return category == nil end
+    if subtype == AiMaskParts.LANDSCAPE_SUBTYPE and category == BACKGROUND_CATEGORY then return true end
+    return isSky(component) or isPeoplePart(component)
+end
+
+-- group describes the correction: nil when it holds anything but AI, else
+-- { count = AI components, skyOnly = Landscape Sky and Sky batches, which
+-- still admit only a standalone Sky because they were not checked beside other
+-- AI masks }.
+local function verifiedAi(component, group)
+    if group == nil then return false end
+    if (component.MaskBlendMode or 0) ~= 0 or component.MaskInverted == true then return false end
+    if group.skyOnly then return group.count == 1 and isSky(component) end
+    if group.count > 1 then return isPeoplePart(component) end
+    return isVerifiedKind(component)
+end
+
+local function validateComponent(component, where, problems, restricted, group)
     if type(component) ~= "table" then
         addProblem(problems, where .. ": not a table")
         return
     end
     if component.What == OPAQUE_WHAT then
-        if restricted and not (standalone and verifiedSky(component)) then
+        if restricted and not verifiedAi(component, group) then
             addProblem(problems, where .. ": AI component not verified on 16.1")
         end
         return
@@ -215,7 +253,7 @@ local function validateComponent(component, where, problems, restricted, standal
     checkFields(component, schema.required, optional, never, where, problems)
     if component.What == "Mask/Aggregate" and type(component.Masks) == "table" then
         for index, child in ipairs(component.Masks) do
-            validateComponent(child, where .. ".Masks[" .. index .. "]", problems, restricted, false)
+            validateComponent(child, where .. ".Masks[" .. index .. "]", problems, restricted, nil)
         end
     elseif component.What == "Mask/RangeMask" then
         validateRange(component.CorrectionRangeMask, where, problems)
@@ -225,7 +263,7 @@ local function validateComponent(component, where, problems, restricted, standal
     end
 end
 
-local function validateEntry(entry, where, problems, restricted)
+local function validateEntry(entry, where, problems, restricted, skyOnly)
     if type(entry) ~= "table" or entry.What ~= "Correction" then
         addProblem(problems, where .. ": not a Correction")
         return
@@ -236,17 +274,24 @@ local function validateEntry(entry, where, problems, restricted)
         addProblem(problems, where .. ": no mask components")
         return
     end
+    local group = { count = #entry.CorrectionMasks, skyOnly = skyOnly }
+    for _, component in ipairs(entry.CorrectionMasks) do
+        if type(component) ~= "table" or component.What ~= OPAQUE_WHAT then group = nil end
+    end
     for index, component in ipairs(entry.CorrectionMasks) do
-        validateComponent(component, where .. ".CorrectionMasks[" .. index .. "]", problems,
-            restricted, #entry.CorrectionMasks == 1)
+        validateComponent(component, where .. ".CorrectionMasks[" .. index .. "]", problems, restricted, group)
     end
 end
 
-function GuardedMaskWrite.validateEntries(entries, label)
+-- operation is the guarded operation when one is known: on the 16.1 build
+-- Landscape Sky and Sky batches admit only a standalone Sky.
+local SKY_ONLY_OPERATIONS = { landscape_sky = true, batch_sky = true }
+function GuardedMaskWrite.validateEntries(entries, label, operation)
     local problems = {}
     local restricted = testedMacBuild(LrApplication.versionTable())
+    local skyOnly = restricted and SKY_ONLY_OPERATIONS[operation] == true
     for index, entry in ipairs(entries) do
-        validateEntry(entry, label .. " " .. index, problems, restricted)
+        validateEntry(entry, label .. " " .. index, problems, restricted, skyOnly)
     end
     table.sort(problems)
     return problems
@@ -354,7 +399,70 @@ local function isLocalAdjustmentOmittedAtDefault(name, expected, actual)
     return actual == nil and isLocalAdjustment(name) and type(expected) == "number" and closeEnough(expected, 0)
 end
 
-local function compareValue(name, expected, actual, parent, problems, inPaint)
+-- Every AI component must come back with the kind it was written with and with
+-- any computed digests it carried: a lost or changed digest means Lightroom
+-- dropped or recomputed the mask. A new component without digests is checked
+-- only for its kind.
+local AI_KIND_FIELDS = { "MaskSubType", "MaskSubCategoryID" }
+
+local function compareKeptAi(expected, actual, where, problems)
+    for _, key in ipairs(AI_KIND_FIELDS) do
+        if actual[key] ~= expected[key] then
+            addProblem(problems, where .. "." .. key .. ": changed after the write")
+        end
+    end
+    for _, key in ipairs(AIMaskData.COMPUTED_KEYS) do
+        if expected[key] ~= nil and actual[key] ~= expected[key] then
+            addProblem(problems, where .. "." .. key .. ": changed after the write")
+        end
+    end
+end
+
+local function eachTopLevelAi(entries, visit)
+    for index, entry in ipairs(entries) do
+        local components = type(entry) == "table" and entry.CorrectionMasks
+        for position, component in ipairs(type(components) == "table" and components or {}) do
+            if type(component) == "table" and component.What == OPAQUE_WHAT then
+                visit(component, "mask " .. index .. ".CorrectionMasks[" .. position .. "]")
+            end
+        end
+    end
+end
+
+local function isPending(component)
+    local failed = component.ErrorReason ~= nil and component.ErrorReason ~= 0
+    local digest = component[AIMaskData.COMPUTATION_MARKER_KEY]
+    return not failed and (type(digest) ~= "string" or digest == "")
+end
+
+-- A carried AI component without a digest is still being computed, or never
+-- was. Rewriting the photo during a compute can freeze Lightroom, and the
+-- digest check would have nothing to compare. A component the change drops,
+-- such as a cleanup removing a mask that found nothing, may be pending.
+-- Components are matched by table (build edits the working copy in place)
+-- or by MaskID (build may return a fresh clone).
+local function pendingIn(entries)
+    local pending = { ids = {}, tables = {} }
+    eachTopLevelAi(entries, function(component)
+        if isPending(component) then
+            pending.tables[component] = true
+            if component.MaskID ~= nil then pending.ids[tostring(component.MaskID)] = true end
+        end
+    end)
+    return pending
+end
+
+local function pendingCarriedAi(pending, proposed)
+    local problems = {}
+    eachTopLevelAi(proposed, function(component, where)
+        if pending.tables[component] or (component.MaskID ~= nil and pending.ids[tostring(component.MaskID)]) then
+            addProblem(problems, where .. ": AI mask not computed")
+        end
+    end)
+    return problems
+end
+
+local function compareValue(name, expected, actual, parent, problems, inPaint, keepAi)
     if DERIVED_FIELDS[name] and not (inPaint and name == "MaskValue") then return end
     local where = pathOf(parent, name)
     if type(expected) == "table" then
@@ -363,7 +471,11 @@ local function compareValue(name, expected, actual, parent, problems, inPaint)
             return
         end
         if expected.What == OPAQUE_WHAT then
-            if actual.What ~= OPAQUE_WHAT then addProblem(problems, where .. ": mask type changed") end
+            if actual.What ~= OPAQUE_WHAT then
+                addProblem(problems, where .. ": mask type changed")
+            elseif keepAi then
+                compareKeptAi(expected, actual, where, problems)
+            end
             return
         end
         if name == "Dabs" then
@@ -375,7 +487,7 @@ local function compareValue(name, expected, actual, parent, problems, inPaint)
             return
         end
         for key, value in pairs(expected) do
-            compareValue(key, value, actual[key], where, problems, expected.What == PAINT_WHAT)
+            compareValue(key, value, actual[key], where, problems, expected.What == PAINT_WHAT, keepAi)
         end
         return
     end
@@ -395,14 +507,15 @@ local function compareValue(name, expected, actual, parent, problems, inPaint)
     end
 end
 
-function GuardedMaskWrite.compareEntries(expected, actual)
+-- keepAi: also require carried AI components to keep their kind and digests.
+function GuardedMaskWrite.compareEntries(expected, actual, keepAi)
     local problems = {}
     if #expected ~= #actual then
         addProblem(problems, string.format("mask count changed: wrote %d, read back %d", #expected, #actual))
         return problems
     end
     for index, entry in ipairs(expected) do
-        compareValue(index, entry, actual[index], "masks", problems)
+        compareValue(index, entry, actual[index], "masks", problems, false, keepAi)
     end
     table.sort(problems)
     return problems
@@ -488,7 +601,7 @@ end
 function GuardedMaskWrite.preflight(catalog, photo, operation)
     local entries, processVersion = readEntries(catalog, photo)
     requireTestedVersions(processVersion, operation)
-    local problems = GuardedMaskWrite.validateEntries(entries, "existing mask")
+    local problems = GuardedMaskWrite.validateEntries(entries, "existing mask", operation)
     if #problems > 0 then
         error(string.format(
             "The masks already on this photo do not match the format this tool was tested with on"
@@ -506,11 +619,11 @@ local function writeEntries(catalog, photo, description, entries, beforeWrite)
     end)
 end
 
-local function readBackUntilMatching(catalog, photo, expected)
+local function readBackUntilMatching(catalog, photo, expected, keepAi)
     local waited = 0
     while true do
         local actual = readEntries(catalog, photo)
-        local mismatches = GuardedMaskWrite.compareEntries(expected, actual)
+        local mismatches = GuardedMaskWrite.compareEntries(expected, actual, keepAi)
         if #mismatches == 0 or waited >= READ_BACK_TIMEOUT_SECONDS then
             return actual, mismatches
         end
@@ -519,15 +632,15 @@ local function readBackUntilMatching(catalog, photo, expected)
     end
 end
 
-local function restorePrevious(catalog, photo, previous)
+local function restorePrevious(catalog, photo, previous, keepAi)
     local wrote = LrTasks.pcall(writeEntries, catalog, photo, "Restore masks", previous)
     if not wrote then return false end
-    local read, _, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, previous)
+    local read, _, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, previous, keepAi)
     return read and #mismatches == 0
 end
 
-local function failAfterRollback(catalog, photo, previous, problems)
-    local restored = restorePrevious(catalog, photo, previous)
+local function failAfterRollback(catalog, photo, previous, problems, keepAi)
+    local restored = restorePrevious(catalog, photo, previous, keepAi)
     local summary = describeProblems(problems)
     Log.warn(string.format("Guarded mask write failed (restored=%s): %s", tostring(restored), summary))
     if restored then
@@ -540,13 +653,24 @@ end
 
 function GuardedMaskWrite.apply(catalog, photo, spec)
     local previous = GuardedMaskWrite.preflight(catalog, photo, spec.operation)
-    local proposed = spec.build(deepClone(previous, 0))
+    -- Only the 16.1 build admits AI kinds that were checked by their digests.
+    local keepAi = testedMacBuild(LrApplication.versionTable())
+    local working = deepClone(previous, 0)
+    local pendingBefore = pendingIn(working)
+    local proposed = spec.build(working)
     if type(proposed) ~= "table" then error("mask change produced no mask list", 0) end
 
-    local problems = GuardedMaskWrite.validateEntries(proposed, "new mask")
+    local problems = GuardedMaskWrite.validateEntries(proposed, "new mask", spec.operation)
     if #problems > 0 then
         error("The requested mask change does not match the format this tool was tested with, so nothing was"
             .. " written: " .. describeProblems(problems), 0)
+    end
+    if keepAi then
+        local pending = pendingCarriedAi(pendingBefore, proposed)
+        if #pending > 0 then
+            error("An AI mask on this photo has not been computed yet, so nothing was written. Let Lightroom"
+                .. " finish or update its AI settings, then try again: " .. describeProblems(pending), 0)
+        end
     end
 
     local attempted = false
@@ -560,10 +684,10 @@ function GuardedMaskWrite.apply(catalog, photo, spec)
     if not wrote then
         -- A failed precondition must not trigger a write of the old array.
         if not attempted then error(writeError, 0) end
-        failAfterRollback(catalog, photo, previous, { "Lightroom rejected the write: " .. tostring(writeError) })
+        failAfterRollback(catalog, photo, previous, { "Lightroom rejected the write: " .. tostring(writeError) }, keepAi)
     end
 
-    local read, actual, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, proposed)
+    local read, actual, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, proposed, keepAi)
     if not read then
         mismatches = { "the masks could not be read back: " .. tostring(actual) }
     end
@@ -576,7 +700,7 @@ function GuardedMaskWrite.apply(catalog, photo, spec)
         end
     end
     if #mismatches > 0 then
-        failAfterRollback(catalog, photo, previous, mismatches)
+        failAfterRollback(catalog, photo, previous, mismatches, keepAi)
     end
     return { previous = previous, entries = actual }
 end
