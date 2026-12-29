@@ -169,8 +169,15 @@ it('requires trusted configuration, processing consent, bounded unique UUIDs and
   for (const extra of [{ reference_uuid: 'red' }, { filters: { typo: true } }, { text: '' }, { top_k: 101 }]) {
     expect((await run('search_visual_index', { ...query, ...extra })).isError).toBe(true);
   }
-  env.LIGHTROOM_MCP_CLIP = '';
-  expect((await refresh()).isError).toBe(true);
+  for (const [clip, message] of [
+    ['', /not set up.*LIGHTROOM_MCP_CLIP.*Claude Desktop.*#local-visual-search/],
+    ['{"directory":"C:\\clip"}', /LIGHTROOM_MCP_CLIP is invalid.*#local-visual-search/],
+  ] as const) {
+    env.LIGHTROOM_MCP_CLIP = clip;
+    const reply = await refresh();
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0].text).toMatch(message);
+  }
   expect(call).not.toHaveBeenCalled();
   expect(await readdir(directory)).toEqual([]);
 });

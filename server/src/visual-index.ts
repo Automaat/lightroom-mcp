@@ -40,6 +40,8 @@ interface Entry {
 type Update = { catalog_id: string; action: "refresh" | "delete"; uuids: string[]; force?: boolean };
 type Search = { catalog_id: string; text?: string; reference_uuid?: string; top_k?: number; offset?: number };
 
+const SETUP_GUIDE = "Setup: https://github.com/Automaat/lightroom-mcp#local-visual-search";
+
 class IndexError extends Error {}
 class PhotoError extends IndexError {}
 
@@ -74,15 +76,20 @@ function lockWriter(directory: string) {
 }
 
 function config(raw: string | undefined) {
+  if (!raw?.trim()) {
+    throw new IndexError("Local visual search is not set up. Configure LIGHTROOM_MCP_CLIP " +
+      "(CLIP model settings in Claude Desktop) with a local directory and pinned hashes first. " + SETUP_GUIDE);
+  }
   try {
-    const { directory, vision, text, tokenizer } = JSON.parse(raw ?? "") as Config;
+    const { directory, vision, text, tokenizer } = JSON.parse(raw) as Config;
     if (localPath(directory) && [vision, text, tokenizer].every(pin =>
       typeof pin === "string" && /^[a-f0-9]{64}$/.test(pin))) {
       return { directory, vision, text, tokenizer,
         version: hash(["clip-224-v1", vision, text, tokenizer].join(":")) };
     }
   } catch { /* Fail closed without echoing paths. */ }
-  throw new IndexError("Configure LIGHTROOM_MCP_CLIP with a local directory and pinned hashes first.");
+  throw new IndexError("LIGHTROOM_MCP_CLIP is invalid. Use JSON with an absolute directory and lowercase SHA-256 " +
+    "values for vision, text and tokenizer. " + SETUP_GUIDE);
 }
 
 function hash(value: string) {
@@ -166,7 +173,7 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
       const file = (uuid: string) => join(directory, hash(uuid) + ".json");
       const python = env.LIGHTROOM_MCP_INFERENCE_PYTHON;
       const embed = async (input: { jpeg: string } | { text: string }) => {
-        if (!python || !localPath(python)) throw new IndexError("Configure LIGHTROOM_MCP_INFERENCE_PYTHON.");
+        if (!python || !localPath(python)) throw new IndexError("Configure LIGHTROOM_MCP_INFERENCE_PYTHON (Inference Python in Claude Desktop) with an absolute path. " + SETUP_GUIDE);
         const kind = "jpeg" in input ? "vision" : "text";
         const result = await infer(python, join(model.directory, kind + ".onnx"), model[kind],
           "jpeg" in input ? input : { ...input, tokenizer: join(model.directory, "tokenizer.json"), pin: model.tokenizer }, signal);

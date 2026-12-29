@@ -53,6 +53,8 @@ try:
     options = ort.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     options.enable_cpu_mem_arena = False
+    for name, size in sizes.items():
+        options.add_free_dimension_override_by_name(name, size)
     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
     del data
 `;
@@ -128,6 +130,9 @@ const CLIP = String.raw`
             raise ValueError()
 `;
 
+// Dimension names in Hugging Face CLIP exports. Fixed graphs ignore them.
+const CLIP_SIZES = { batch_size: 1, num_channels: 3, height: 224, width: 224, sequence_length: 77 };
+
 const RUN = String.raw`
     error = "inference_failed"
     result, = session.run([target.name], feeds)
@@ -194,15 +199,16 @@ export function inferClip(python: string, model: string, digest: string,
   input: { jpeg: string } | { text: string; tokenizer: string; pin: string }, signal: AbortSignal) {
   const args: WorkerArgs = "jpeg" in input ? [model, digest, input.jpeg]
     : [model, digest, null, input.text, input.tokenizer, input.pin];
-  return run(python, CLIP, args, signal);
+  return run(python, CLIP, args, signal, CLIP_SIZES);
 }
 
 type WorkerArgs = [string, string, ...(string | null)[]];
 
-function run(python: string, program: string, args: WorkerArgs, signal: AbortSignal): Promise<Report> {
+function run(python: string, program: string, args: WorkerArgs, signal: AbortSignal,
+  sizes: Record<string, number> = {}): Promise<Report> {
   if (signal.aborted) return Promise.resolve({ ok: false, error: "cancelled" });
   return new Promise<Report>((resolve) => {
-    const child = execFile(python, ["-I", "-B", "-c", SETUP + program + RUN], {
+    const child = execFile(python, ["-I", "-B", "-c", `sizes = ${JSON.stringify(sizes)}\n` + SETUP + program + RUN], {
       cwd: dirname(python), windowsHide: true, encoding: "utf8", maxBuffer: 2 << 20,
       env: {
         SystemRoot: process.env.SystemRoot, ORT_DISABLE_TELEMETRY: "1",
