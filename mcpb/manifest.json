@@ -35,7 +35,9 @@
         "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}",
         "LIGHTROOM_MCP_ALLOWED_CATALOGS": "${user_config.allowed_catalogs}",
         "LIGHTROOM_MCP_RECEIPT_SECRET": "${user_config.receipt_secret}",
-        "LIGHTROOM_MCP_TIMEOUT_MS": "${user_config.timeout_ms}"
+        "LIGHTROOM_MCP_TIMEOUT_MS": "${user_config.timeout_ms}",
+        "LIGHTROOM_MCP_INFERENCE_PYTHON": "${user_config.inference_python}",
+        "LIGHTROOM_MCP_CLIP": "${user_config.clip}"
       }
     }
   },
@@ -563,6 +565,20 @@
       "title": "Tool call timeout (ms)",
       "description": "How long to wait for Lightroom to answer a tool call, 5000 to 1800000 ms. Bulk metadata writes wait at least 120000, exports and imports at least 300000. Raise it for large catalogs or when Automatically write changes into XMP is on. Restart the server after changing this setting.",
       "default": "30000",
+      "required": false
+    },
+    "inference_python": {
+      "type": "string",
+      "title": "Inference Python",
+      "description": "Optional, for local visual search and photo suggestions. Absolute path to the Python interpreter that has onnxruntime and tokenizers installed. See Local visual search in the README. Restart the server after changing this setting.",
+      "default": "",
+      "required": false
+    },
+    "clip": {
+      "type": "string",
+      "title": "CLIP model settings",
+      "description": "Optional, for local visual search and photo suggestions. One line of JSON with the model directory and SHA-256 hashes. Copy it from Local visual search in the README and set your directory. Requires the analysis toolset. Restart the server after changing this setting.",
+      "default": "",
       "required": false
     },
     "request_port": {

@@ -1225,8 +1225,8 @@ Env vars:
 | `LIGHTROOM_MCP_RECEIPT_SECRET` | unset | Private 64-digit lowercase hex value per client for [resumable Develop batches](#resuming-a-preset-or-copy-batch). Keep it across restarts. |
 | `LIGHTROOM_MCP_TIMEOUT_MS` | `30000` | How long to wait for Lightroom to answer a tool call, in milliseconds (5000 to 1800000). Bulk metadata writes (`set_keywords`, `set_location`, `set_gps`, `set_metadata`, `apply_metadata_preset`) wait at least 120000, exports, imports, `apply_develop_preset`, `copy_develop_settings` and `match_photo_style` at least 300000; `get_photo_previews` always waits 30000. Raise it for large catalogs, slow disks, or when **Automatically write changes into XMP** is on. Invalid values fail startup. |
 | `LIGHTROOM_MCP_TOKEN_PATH` | `~/.config/lightroom-mcp/token` | Auth token file. |
-| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). |
-| `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). |
+| `LIGHTROOM_MCP_INFERENCE_PYTHON` | unset | Absolute interpreter path for [local inference](#optional-local-image-inference). Claude Desktop: **Inference Python**. |
+| `LIGHTROOM_MCP_CLIP` | unset | JSON configuration for [local visual search](#local-visual-search). Claude Desktop: **CLIP model settings**. |
 | `LIGHTROOM_MCP_IMMICH` | unset | Private JSON configuration for [optional Immich search](#optional-immich-search). |
 | `LIGHTROOM_MCP_FOCUS` | unset | Local ONNX detector and pin for [burst focus](#optional-eye-and-subject-focus). |
 
@@ -1366,12 +1366,74 @@ Use a private local directory. Photo embeddings and queries are sensitive.
 The MCP host sees the query and results. The server sends no data to a model
 service and never downloads models or dependencies.
 
-Use the [local inference](#optional-local-image-inference) Python environment.
-For text, provision `tokenizers==0.23.3` from trusted wheels. Supply a vetted,
-licensed pair of **projected CLIP** ONNX encoders from the same checkpoint
-and its matching Hugging Face tokenizer. Each graph must be self-contained,
-at most 256 MiB (use quantized weights if needed), CPU compatible and exported
-with fixed shapes. Use a single float32 output `[1,D]` per graph, D ≤ 4096.
+#### Set up a tested model
+
+These steps use OpenAI's CLIP ViT-B/32 in the quantized ONNX export
+[Xenova/clip-vit-base-patch32](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523)
+(MIT, 156 MB). The commands download it from Hugging Face and the Python
+packages from PyPI. You need Windows or an Apple silicon Mac with macOS 14 or
+newer, because ONNX Runtime 1.32.0 has no wheel for Intel Macs. Install Python
+3.14 first: pick the latest **3.14** release on
+[python.org](https://www.python.org/downloads/), not 3.15, which these packages
+do not support yet. 3.12 and 3.13 also work if you change the version in the
+`venv` command.
+
+1. Create the folder and download the three files. On macOS, in Terminal:
+
+   ```sh
+   mkdir -p ~/lightroom-clip && cd ~/lightroom-clip
+   python3.14 -m venv venv
+   venv/bin/python -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0 tokenizers==0.23.3
+   base=https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523
+   curl -fL -o vision.onnx $base/onnx/vision_model_quantized.onnx
+   curl -fL -o text.onnx $base/onnx/text_model_quantized.onnx
+   curl -fL -o tokenizer.json $base/tokenizer.json
+   shasum -a 256 vision.onnx text.onnx tokenizer.json
+   ```
+
+   On Windows, in PowerShell:
+
+   ```powershell
+   mkdir "$HOME\lightroom-clip"; cd "$HOME\lightroom-clip"
+   py -3.14 -m venv venv
+   venv\Scripts\python.exe -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0 tokenizers==0.23.3
+   $base = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523"
+   curl.exe -fL -o vision.onnx "$base/onnx/vision_model_quantized.onnx"
+   curl.exe -fL -o text.onnx "$base/onnx/text_model_quantized.onnx"
+   curl.exe -fL -o tokenizer.json "$base/tokenizer.json"
+   Get-FileHash vision.onnx, text.onnx, tokenizer.json | ForEach-Object { $_.Hash.ToLower() }
+   ```
+
+2. Compare the printed SHA-256 values, in the order `vision`, `text`,
+   `tokenizer`, with the ones below. If one differs,
+   delete that file and do not use it. Then replace only `directory` with the
+   absolute path of your folder. `~` is not expanded. On Windows write it with
+   forward slashes, such as `C:/Users/you/lightroom-clip`.
+
+   ```json
+   {"directory":"/Users/you/lightroom-clip","vision":"583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299","text":"73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a","tokenizer":"f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd","publisher":"Xenova (OpenAI CLIP ViT-B/32)","source":"https://huggingface.co/Xenova/clip-vit-base-patch32","revision":"6b7c523703ae26e39be4b03774966f8571c7f523","license":"MIT"}
+   ```
+
+3. Enter the settings and restart the server.
+
+   | Setting | Claude Desktop (`.mcpb`) | Other clients |
+   | --- | --- | --- |
+   | The JSON above, on one line | **CLIP model settings** | `LIGHTROOM_MCP_CLIP` |
+   | `/Users/you/lightroom-clip/venv/bin/python`, or `C:/Users/you/lightroom-clip/venv/Scripts/python.exe` | **Inference Python** | `LIGHTROOM_MCP_INFERENCE_PYTHON` |
+   | `analysis` added to the list, or `all` | **Enabled toolsets** | `LIGHTROOM_MCP_TOOLSETS` |
+
+   In Claude Desktop the fields are under **Settings → Extensions → Lightroom
+   Classic → Configure**. Bundles up to 0.32.0 do not have the first two
+   fields, and those versions reject this export with `invalid_model`.
+
+#### Use another model
+
+Supply a vetted, licensed pair of **projected CLIP** ONNX encoders from the
+same checkpoint and its matching Hugging Face tokenizer. Each graph must be
+self-contained, at most 256 MiB (use quantized weights if needed) and CPU
+compatible. Input dimensions must be fixed, or named `batch_size`,
+`num_channels`, `height`, `width` and `sequence_length` as in Hugging Face
+exports. Use a single float32 output `[1,D]` per graph, D ≤ 4096.
 
 | File in the configured directory | Input |
 | --- | --- |
@@ -1385,6 +1447,8 @@ placeholders with independently verified lowercase SHA-256 digests.
 ```json
 {"directory":"/private/local/clip","vision":"VISION_HASH","text":"TEXT_HASH","tokenizer":"TOKENIZER_HASH"}
 ```
+
+#### Index and search
 
 1. Get `catalog_id` and exact UUIDs with `search_photos` or
    `get_selected_photos` and `include_revision:true`. With consent, call
@@ -1432,7 +1496,8 @@ Choose a projected CLIP pair trained on image and English caption pairs.
 Confirm the checkpoint, conversion and tokenizer licenses permit your use.
 No weights ship with this project. The project MIT license covers the
 synthetic fixture graphs and scoring code, and grants no rights to external
-weights. Add these fields to the existing `LIGHTROOM_MCP_CLIP` JSON and restart.
+weights. The [tested model](#set-up-a-tested-model) JSON already has these fields.
+For another model, add them to the existing `LIGHTROOM_MCP_CLIP` JSON and restart.
 
 ```json
 {"publisher":"MODEL_AUTHOR","source":"MODEL_CARD_URL","revision":"EXACT_RELEASE_OR_COMMIT","license":"LICENSE_ID_OR_TERMS_URL"}

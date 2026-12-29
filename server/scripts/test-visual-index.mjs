@@ -20,7 +20,7 @@ function field(key, ...parts) {
   return bytes(int(8 * key + 2), int(b.length), b);
 }
 function tensor(key, name, dtype, dims) {
-  const shape = field(2, ...dims.map(n => field(1, 8, int(n))));
+  const shape = field(2, ...dims.map(n => typeof n === 'string' ? field(1, field(2, n)) : field(1, 8, int(n))));
   return field(key, field(1, name), field(2, field(1, 8, dtype, shape)));
 }
 function node(op, inputs, out, ...attrs) {
@@ -33,9 +33,10 @@ function constant(name, values) {
   return field(5, 8, values.length, 16, 7, field(7, ...values), field(8, name));
 }
 function model(input, ...ops) {
-  return bytes(8, 8, field(7, ...ops, field(2, 'fixture'), input, tensor(12, 'y', 1, [1, 3])), field(8, 16, 13));
+  return bytes(8, 8, field(7, ...ops, field(2, 'fixture'), input, tensor(12, 'y', 1, ['batch_size', 3])), field(8, 16, 13));
 }
-const vision = model(tensor(11, 'x', 1, [1, 3, 224, 224]),
+// Free dimensions named as in Hugging Face exports.
+const vision = model(tensor(11, 'x', 1, ['batch_size', 'num_channels', 'height', 'width']),
   node('GlobalAveragePool', ['x'], 'rgb'), node('Flatten', ['rgb'], 'y'));
 // Synthetic detector. Mean brightness controls face confidence on a fixed layout.
 function floats(name, values) {
@@ -52,7 +53,7 @@ const focus = bytes(8, 8, field(7,
   floats('rest', [1, 0.25, 0.25, 0.375, 0.375, 0.95, 2, 0.625, 0.25, 0.75, 0.375, 0.95, 2]),
   constant('shape', [1, 3, 6]), tensor(11, 'x', 1, [1, 3, 224, 224]), tensor(12, 'y', 1, [1, 3, 6])),
   field(8, 16, 13));
-const text = model(tensor(11, 'input_ids', 7, [1, 77]),
+const text = model(tensor(11, 'input_ids', 7, ['batch_size', 'sequence_length']),
   node('Gather', ['input_ids', 'index'], 'word', attribute('axis', 1)),
   node('Equal', ['word', 'colors'], 'matches'), node('Cast', ['matches'], 'y', attribute('to', 1)),
   constant('index', [1]), constant('colors', [1, 2, 3]));

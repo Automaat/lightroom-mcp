@@ -169,10 +169,32 @@ it('requires trusted configuration, processing consent, bounded unique UUIDs and
   for (const extra of [{ reference_uuid: 'red' }, { filters: { typo: true } }, { text: '' }, { top_k: 101 }]) {
     expect((await run('search_visual_index', { ...query, ...extra })).isError).toBe(true);
   }
-  env.LIGHTROOM_MCP_CLIP = '';
-  expect((await refresh()).isError).toBe(true);
+  for (const [clip, message] of [
+    ['', /not set up.*LIGHTROOM_MCP_CLIP.*Claude Desktop.*#local-visual-search/],
+    ['{"directory":"C:\\clip"}', /LIGHTROOM_MCP_CLIP is invalid.*#local-visual-search/],
+  ] as const) {
+    env.LIGHTROOM_MCP_CLIP = clip;
+    const reply = await refresh();
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0].text).toMatch(message);
+  }
   expect(call).not.toHaveBeenCalled();
   expect(await readdir(directory)).toEqual([]);
+});
+
+it('links setup steps for a missing directory without creating it, and for a broken runtime or model', async () => {
+  const { refresh, infer, env, model, call } = fixture();
+  const absent = join(directory, 'absent');
+  env.LIGHTROOM_MCP_CLIP = JSON.stringify({ ...model, directory: absent });
+  expect((await refresh()).content[0].text).toMatch(/directory in LIGHTROOM_MCP_CLIP does not exist.*#local-visual-search/);
+  expect(call).not.toHaveBeenCalled();
+  expect(await readdir(directory)).toEqual([]);
+
+  env.LIGHTROOM_MCP_CLIP = JSON.stringify(model);
+  for (const error of ['runtime_unavailable', 'model_unavailable', 'integrity_mismatch', 'invalid_model']) {
+    infer.mockResolvedValueOnce({ ok: false, error });
+    expect((await refresh()).content[0].text).toMatch(new RegExp(`CLIP: ${error}\\. .*#local-visual-search`));
+  }
 });
 
 it('search never populates an index and reports coverage and page position for filtered results', async () => {

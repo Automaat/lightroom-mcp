@@ -1,5 +1,7 @@
 # Unreleased
 
+- Local visual search (`update_visual_index`, `search_visual_index`) and `suggest_photo_metadata` now have [setup steps with a tested model](README.md#set-up-a-tested-model): download commands, SHA-256 values and a ready `LIGHTROOM_MCP_CLIP` value. The server accepts Hugging Face CLIP exports with free input dimensions, which failed with `invalid_model` before. Desktop bundle users can set **CLIP model settings** and **Inference Python**. The setup errors link to the steps and tell a missing value from an invalid one.
+
 - `get_collection_photos` accepts `include_revision` to return the persistent photo UUID, last edit time and edit count when available. Existing calls keep their current shape.
 
 - **Upgrading:** quit and restart Lightroom after updating the plug-in. This release adds plug-in files (`CatalogWrite.lua`, `ExportSettings.lua`, `HandlerCatalog.lua`, `HandlerDevelopRange.lua`, `HandlerUpright.lua`, `MaskState.lua`, `PhotoSources.lua`, `UprightGuides.lua`), and **Reload Plug-in** does not load new files.

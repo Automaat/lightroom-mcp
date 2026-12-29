@@ -45,6 +45,13 @@ describe('toolset parser', () => {
     expect(bundleEnv('develop', false, secret).LIGHTROOM_MCP_RECEIPT_SECRET).toBe(secret);
   });
 
+  it('offers local inference in the desktop bundle, off by default', () => {
+    for (const [name, key] of [['inference_python', 'LIGHTROOM_MCP_INFERENCE_PYTHON'], ['clip', 'LIGHTROOM_MCP_CLIP']]) {
+      expect(manifest.user_config[name]).toMatchObject({ type: 'string', required: false, default: '' });
+      expect(manifest.server.mcp_config.env[key]).toBe(`\${user_config.${name}}`);
+    }
+  });
+
   it('wires every bundle environment reference to a defined setting with a default', () => {
     for (const group of TOOLSET_NAMES) {
       expect(manifest.user_config.toolsets.description.toLowerCase()).toContain(group);
