@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, lstat, open, rename, unlink } from "node:fs/promises";
+import { mkdir, lstat, open, rename, stat, unlink } from "node:fs/promises";
 import { constants, mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ToolCaller } from "./broker.js";
@@ -41,6 +41,13 @@ type Update = { catalog_id: string; action: "refresh" | "delete"; uuids: string[
 type Search = { catalog_id: string; text?: string; reference_uuid?: string; top_k?: number; offset?: number };
 
 const SETUP_GUIDE = "Setup: https://github.com/Automaat/lightroom-mcp#local-visual-search";
+
+const SETUP_HINTS: Record<string, string> = {
+  runtime_unavailable: "Check the Python path in LIGHTROOM_MCP_INFERENCE_PYTHON and its installed packages.",
+  model_unavailable: "Check that vision.onnx, text.onnx and tokenizer.json are in the LIGHTROOM_MCP_CLIP directory.",
+  integrity_mismatch: "A model file does not match its SHA-256 value in LIGHTROOM_MCP_CLIP.",
+  invalid_model: "The model files do not have the expected CLIP inputs and outputs.",
+};
 
 class IndexError extends Error {}
 class PhotoError extends IndexError {}
@@ -168,6 +175,9 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
         suggestions.consume(args as Approval, model.version);
         return await call(name, args, options);
       }
+      if (!(await stat(model.directory).catch(() => null))?.isDirectory()) {
+        throw new IndexError("The directory in LIGHTROOM_MCP_CLIP does not exist. " + SETUP_GUIDE);
+      }
       const catalog = (args as Update | Search).catalog_id;
       const directory = join(model.directory, "visual-index-" + catalog);
       const file = (uuid: string) => join(directory, hash(uuid) + ".json");
@@ -181,7 +191,8 @@ export function visualIndex(call: ToolCaller, env: NodeJS.ProcessEnv = process.e
           if ("jpeg" in input && ["invalid_image", "inference_failed", "timeout"].includes(result.error)) {
             throw new PhotoError(result.error);
           }
-          throw new IndexError("CLIP: " + result.error);
+          const hint = SETUP_HINTS[result.error];
+          throw new IndexError("CLIP: " + result.error + (hint ? `. ${hint} ${SETUP_GUIDE}` : ""));
         }
         return unit(result.values);
       };

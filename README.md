@@ -1371,16 +1371,18 @@ service and never downloads models or dependencies.
 These steps use OpenAI's CLIP ViT-B/32 in the quantized ONNX export
 [Xenova/clip-vit-base-patch32](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523)
 (MIT, 156 MB). The commands download it from Hugging Face and the Python
-packages from PyPI. You need Python 3.12, 3.13 or 3.14, on Windows or on an
-Apple silicon Mac with macOS 14 or newer. ONNX Runtime 1.32.0 has no wheel for
-Intel Macs. If `python3 --version` prints an older version, install one from
-[python.org](https://www.python.org/downloads/) first.
+packages from PyPI. You need Windows or an Apple silicon Mac with macOS 14 or
+newer, because ONNX Runtime 1.32.0 has no wheel for Intel Macs. Install Python
+3.14 first: pick the latest **3.14** release on
+[python.org](https://www.python.org/downloads/), not 3.15, which these packages
+do not support yet. 3.12 and 3.13 also work if you change the version in the
+`venv` command.
 
 1. Create the folder and download the three files. On macOS, in Terminal:
 
    ```sh
    mkdir -p ~/lightroom-clip && cd ~/lightroom-clip
-   python3 -m venv venv
+   python3.14 -m venv venv
    venv/bin/python -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0 tokenizers==0.23.3
    base=https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523
    curl -fL -o vision.onnx $base/onnx/vision_model_quantized.onnx
@@ -1393,16 +1395,17 @@ Intel Macs. If `python3 --version` prints an older version, install one from
 
    ```powershell
    mkdir "$HOME\lightroom-clip"; cd "$HOME\lightroom-clip"
-   py -m venv venv
+   py -3.14 -m venv venv
    venv\Scripts\python.exe -m pip install --only-binary=:all: onnxruntime==1.32.0 numpy==2.5.5 Pillow==13.0.0 tokenizers==0.23.3
    $base = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523"
    curl.exe -fL -o vision.onnx "$base/onnx/vision_model_quantized.onnx"
    curl.exe -fL -o text.onnx "$base/onnx/text_model_quantized.onnx"
    curl.exe -fL -o tokenizer.json "$base/tokenizer.json"
-   Get-FileHash vision.onnx, text.onnx, tokenizer.json
+   Get-FileHash vision.onnx, text.onnx, tokenizer.json | ForEach-Object { $_.Hash.ToLower() }
    ```
 
-2. Compare the printed SHA-256 values with the ones below. If one differs,
+2. Compare the printed SHA-256 values, in the order `vision`, `text`,
+   `tokenizer`, with the ones below. If one differs,
    delete that file and do not use it. Then replace only `directory` with the
    absolute path of your folder. `~` is not expanded. On Windows write it with
    forward slashes, such as `C:/Users/you/lightroom-clip`.

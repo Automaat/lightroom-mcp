@@ -8,6 +8,7 @@ async function call(name, args) {
   return JSON.parse(reply.text);
 }
 
+let cleanUp;
 try {
   const keys = ["chart80", "ramp256", "arw_14bit", "arw_12bit"];
   const ids = Object.fromEntries(keys.map(key => [key, requireFixtureId(marker, key)]));
@@ -19,6 +20,7 @@ try {
   const common = { catalog_id, allow_processing: true };
   const update = async (action, extra) => (await call("update_visual_index", { ...common, action, uuids, ...extra })).rows;
 
+  cleanUp = () => update("delete");
   let rows = await update("refresh", { force: true });
   for (let i = 0; i < 10 && rows.some(row => row.status === "preview_unavailable"); i++) {
     await new Promise(resolve => setTimeout(resolve, 3000));
@@ -38,8 +40,12 @@ try {
   assert.equal(await search({ text: "a black and white gradient" }), "ramp256");
   assert.equal(await search({ reference_uuid: uuidOf("arw_14bit") }), "arw_12bit");
 
-  assert.ok((await update("delete")).every(row => row.status === "deleted"));
   console.log("Live visual index checks passed");
 } finally {
-  await session.stop();
+  try {
+    const rows = await cleanUp?.();
+    assert.ok(!rows || rows.every(row => ["deleted", "absent"].includes(row.status)), JSON.stringify(rows));
+  } finally {
+    await session.stop();
+  }
 }
