@@ -107,6 +107,7 @@ const EXPECTED_TOOL_NAMES = [
   'list_spots',
   'update_spot',
   'delete_spot',
+  'remove_dust',
   'create_gradient_mask',
   'update_gradient_mask',
   'create_brush_mask',
@@ -143,8 +144,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 110 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(110);
+  it('contains exactly 111 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(111);
   });
 
   it('replaces the separate rating and flag tools', () => {

@@ -41,6 +41,7 @@ local HandlerVirtualCopies = require 'HandlerVirtualCopies'
 local HandlerUpright = require 'HandlerUpright'
 local HandlerMasks = require 'HandlerMasks'
 local HandlerSpots = require 'HandlerSpots'
+local HandlerDust = require 'HandlerDust'
 local HandlerGradientMasks = require 'HandlerGradientMasks'
 local HandlerBrushMasks = require 'HandlerBrushMasks'
 local HandlerRangeMasks = require 'HandlerRangeMasks'
@@ -320,6 +321,7 @@ local DISPATCH = {
     list_spots = HandlerSpots.list,
     update_spot = HandlerSpots.update,
     delete_spot = HandlerSpots.delete,
+    remove_dust = HandlerDust.remove,
     create_gradient_mask = HandlerGradientMasks.createGradientMask,
     update_gradient_mask = HandlerGradientMasks.updateGradientMask,
     create_brush_mask = HandlerBrushMasks.createBrushMask,
@@ -423,7 +425,7 @@ local LONG_ACTIONS = {
     build_smart_previews = true, remove_smart_previews = true,
     rotate_photos = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
-    update_ai_settings = true,
+    update_ai_settings = true, remove_dust = true,
     approve_batch = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,

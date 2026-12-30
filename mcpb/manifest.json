@@ -481,6 +481,10 @@
     {
       "name": "delete_spot",
       "description": "Delete a Remove spot by index"
+    },
+    {
+      "name": "remove_dust",
+      "description": "Run Lightroom's automatic dust removal on photos."
     }
   ],
   "prompts": [
