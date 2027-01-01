@@ -383,6 +383,10 @@
       "description": "Turn on AI Denoise at a given amount on photos."
     },
     {
+      "name": "apply_raw_details",
+      "description": "Turn on Enhance > Raw Details on photos."
+    },
+    {
       "name": "list_masks",
       "description": "List the masks on a photo with their ids, names, component tools and stored ranges."
     },

@@ -102,6 +102,7 @@ const EXPECTED_TOOL_NAMES = [
   'reset_develop_adjustments',
   'update_ai_settings',
   'apply_denoise',
+  'apply_raw_details',
   'apply_auto_adjustments',
   'list_masks',
   'list_spots',
@@ -143,8 +144,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 110 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(110);
+  it('contains exactly 111 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(111);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -404,6 +405,7 @@ describe('tool required fields', () => {
     ['apply_develop_snapshot', ['photo_id', 'snapshot_id']],
     ['delete_develop_snapshot', ['photo_id', 'snapshot_id']],
     ['reset_develop_adjustments', ['photo_ids', 'confirm']],
+    ['apply_raw_details', ['photo_ids']],
     ['apply_denoise', ['photo_ids', 'amount']],
     ['apply_auto_adjustments', ['photo_ids']],
     ['list_masks', ['photo_id']],

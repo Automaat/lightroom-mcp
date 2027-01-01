@@ -1972,7 +1972,45 @@ local function denoisePhoto(catalog, photo, amount)
     }
 end
 
-local function denoiseAll(catalog, resolved, amount, state, startedAt, context)
+-- Raw Details shares the Enhance filter with Denoise, which already includes it.
+-- The saved filter is the ground truth: the panel's Raw Details field names are
+-- undocumented, so they are never relied on.
+local RAW_DETAILS_SAVE_TIMEOUT_SECONDS = 10
+local RAW_DETAILS_ATTEMPTS = 2
+
+local function rawDetailsPhoto(catalog, photo)
+    local before = enhanceDigest(catalog, photo)
+    if before then return { status = "unchanged", reason = "Raw Details or Denoise is already on" } end
+    LrTasks.sleep(DENOISE_PANEL_SETTLE_SECONDS)
+    local panel
+    waitFor(function()
+        panel = LrDevelopController.getEnhancePanelState()
+        return panel ~= nil and panel.denoiseEnabled
+    end, DENOISE_PANEL_TIMEOUT_SECONDS)
+    if not panel then
+        return { status = "failed", reason = "Develop panel state unavailable" }
+    elseif not panel.denoiseEnabled then
+        return { status = "skipped", reason = "Enhance is not available: not a supported raw photo, or the original cannot be read" }
+    end
+    for _ = 1, RAW_DETAILS_ATTEMPTS do
+        if catalog:getTargetPhoto() ~= photo then
+            return { status = "failed", reason = "another photo became active before Raw Details was applied" }
+        end
+        Revision.controller(photo)
+        local ok, err = LrTasks.pcall(LrDevelopController.setEnhance, "rawDetails", true)
+        if not ok then return { status = "failed", reason = tostring(err) } end
+        if waitFor(function() return enhanceDigest(catalog, photo) ~= nil end, RAW_DETAILS_SAVE_TIMEOUT_SECONDS) then
+            local now = LrDevelopController.getEnhancePanelState()
+            if catalog:getTargetPhoto() == photo and now and now.denoiseState then
+                return { status = "failed", reason = "Lightroom turned on Denoise instead; check this photo" }
+            end
+            return { status = "applied" }
+        end
+    end
+    return { status = "failed", reason = "Lightroom did not save Raw Details for this photo" }
+end
+
+local function enhanceAll(catalog, resolved, enhancePhoto, state, startedAt, context)
     DevelopSession.openDevelop(function() return LrDevelopController.getEnhancePanelState() ~= nil end)
 
     local results, remaining = {}, {}
@@ -1992,7 +2030,7 @@ local function denoiseAll(catalog, resolved, amount, state, startedAt, context)
             if context then context:report(#results, #resolved, entry.photo:getFormattedMetadata("fileName") or tostring(entry.id)) end
             seen[entry.photo] = true
             if DevelopSession.activate(catalog, entry.photo, state) then
-                result = denoisePhoto(catalog, entry.photo, amount)
+                result = enhancePhoto(entry.photo)
                 result.id = tostring(entry.photo.localIdentifier)
             else
                 result = { status = "skipped", reason = "could not select the photo in Develop" }
@@ -2008,6 +2046,31 @@ local function denoiseAll(catalog, resolved, amount, state, startedAt, context)
     return results, counts, remaining
 end
 
+function DevelopHandler.applyRawDetails(args, context)
+    args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", MAX_DENOISE_PHOTO_IDS)
+    if RuntimeSupport.missing(LrDevelopController, RuntimeSupport.rawDetails) then
+        error("apply_raw_details needs Lightroom Classic 15.3 or later")
+    end
+    local catalog = LrApplication.activeCatalog()
+    local startedAt = LrDate.currentTime()
+    local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
+    local results, counts, remaining
+    DevelopSession.run("apply_raw_details", catalog, true, function(state)
+        results, counts, remaining = enhanceAll(catalog, resolved, function(photo)
+            return rawDetailsPhoto(catalog, photo)
+        end, state, startedAt, context)
+    end)
+    local complete = #remaining == 0
+    return {
+        success = counts.failed == 0 and complete,
+        complete = complete,
+        applied = counts.applied, unchanged = counts.unchanged,
+        skipped = counts.skipped, failed = counts.failed,
+        results = results,
+        remaining_ids = not complete and remaining or nil,
+    }
+end
+
 function DevelopHandler.applyDenoise(args, context)
     args.photo_ids = requirePhotoIdArray(args.photo_ids, "photo_ids", MAX_DENOISE_PHOTO_IDS)
     local amount = requireDenoiseAmount(args.amount)
@@ -2020,7 +2083,9 @@ function DevelopHandler.applyDenoise(args, context)
     local startedAt = LrDate.currentTime()
     local resolved = PhotoLookup.resolveManyForWrite(catalog, args.photo_ids)
     local outcome = DevelopSession.run("apply_denoise", catalog, args.restore_selection ~= false, function(state)
-        local results, counts, remaining = denoiseAll(catalog, resolved, amount, state, startedAt, context)
+        local results, counts, remaining = enhanceAll(catalog, resolved, function(photo)
+            return denoisePhoto(catalog, photo, amount)
+        end, state, startedAt, context)
         return { results = results, counts = counts, remaining = remaining }
     end)
     local results, counts, remaining = outcome.results, outcome.counts, outcome.remaining

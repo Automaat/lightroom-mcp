@@ -2783,6 +2783,23 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "apply_raw_details",
+    toolset: "develop",
+    title: "Turn on Raw Details",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDevelop.applyRawDetails",
+    description:
+      "Turn on Enhance > Raw Details in Develop (LrC 15.3+). Photos with it or Denoise stay unchanged. Retry only remaining_ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: MAX_DENOISE_PHOTO_IDS },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
     name: "list_spots",
     toolset: "develop",
     title: "List Remove spots",
