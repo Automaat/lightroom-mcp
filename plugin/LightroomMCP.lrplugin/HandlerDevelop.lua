@@ -1399,7 +1399,7 @@ local function copyPlan(catalog, args)
         settings = function() return copyValues(source:getDevelopSettings(), args.settings) end,
         values = toApply,
         apply = function(photo)
-            local applied = photo:applyDevelopSettings(toApply, "Copy Develop Settings")
+            local applied = photo:applyDevelopSettings(Revision.forWrite(toApply), "Copy Develop Settings")
             if applied ~= false then Revision.wrote(photo, toApply, ALLOWED_DEVELOP_SETTING_LOOKUP) end
             return applied
         end,
@@ -1638,7 +1638,7 @@ local function setDevelopSettingsBatch(args, context)
     if #photos > 0 then
         catalog:withWriteAccessDo("Set Develop Settings", function()
             for _, target in ipairs(photos) do
-                target.photo:applyDevelopSettings(target.settings, "Set Develop Settings")
+                target.photo:applyDevelopSettings(Revision.forWrite(target.settings), "Set Develop Settings")
                 Revision.wrote(target.photo, target.settings)
             end
         end)
@@ -1675,7 +1675,7 @@ function DevelopHandler.setDevelopSettings(args, context)
 
     catalog:withWriteAccessDo("Set Develop Settings", function()
         local values = withIncrementalWhiteBalance(args.settings)
-        photo:applyDevelopSettings(values, "Set Develop Settings")
+        photo:applyDevelopSettings(Revision.forWrite(values), "Set Develop Settings")
         Revision.wrote(photo, values)
         applied = true
     end)
