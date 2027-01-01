@@ -14,6 +14,9 @@ local SCALARS = {
     { name = "SatScale", low = -1, high = 1 },
     { name = "LumScale", low = -1, high = 1 },
     { name = "RangeAmount", low = 0, high = 1 },
+    -- Lightroom zeroes Variance when an update leaves it out, so it is read, sent back and
+    -- checked. Not accepted as input: its range is not confirmed.
+    { name = "Variance", readOnly = true },
 }
 
 local RANGES = { "HueRange", "SatRange", "LumRange" }
@@ -43,7 +46,9 @@ end
 
 local function knownNames()
     local names = {}
-    for _, scalar in ipairs(SCALARS) do names[#names + 1] = scalar.name end
+    for _, scalar in ipairs(SCALARS) do
+        if not scalar.readOnly then names[#names + 1] = scalar.name end
+    end
     for _, range in ipairs(RANGES) do names[#names + 1] = range end
     return names
 end

@@ -114,7 +114,12 @@ local function setup(overrides)
                 if overrides.refuseUpdate then return false, overrides.refuseUpdate end
                 if overrides.ignoreUpdate then return true end
                 local index = selectedSwatch[selection(ctx)]
-                swatchesOf(ctx)[index] = fake.deepCopy(updated)
+                local list = swatchesOf(ctx)
+                local stored = fake.deepCopy(updated)
+                -- Lightroom zeroes a Variance the update leaves out (#686).
+                if list[index].Variance and not stored.Variance then stored.Variance = 0 end
+                if overrides.alterUpdate then overrides.alterUpdate(stored, controllerCalls.update) end
+                list[index] = stored
                 return true
             end
             controller.deletePointColorSwatch = function(deleteAll, index, forMasking)
@@ -366,6 +371,52 @@ describe("HandlerMaskPointColors.editMaskPointColors update", function()
         assert.are.equal(0.8, list[2].SatRange.UpperFull)
         assert.are.same(untouched, list[1])
         assert.are.equal(1, ctx.controllerCalls.update)
+    end)
+
+    for _, kind in ipairs({ "mask", "global" }) do
+        local isGlobal = kind == "global"
+
+        local function withVariance(overrides)
+            overrides.global = isGlobal
+            local ctx = setup(overrides)
+            local Handler = ctx.Handler
+            local list = isGlobal and ctx.global or ctx.valuesOf[ctx.photos[1]]["mask-a"].local_PointColors
+            list[1].HueShift = 0.1
+            list[1].Variance = 0.4
+            local edit = isGlobal and Handler.editPointColors or Handler.editMaskPointColors
+            local args = { photo_id = "1", action = "update", index = 1, swatch = { HueShift = 0.3 } }
+            if not isGlobal then args.mask_id = "mask-a" end
+            return edit, args, list
+        end
+
+        it("keeps the Variance of a " .. kind .. " swatch on update and reports it", function()
+            local edit, args, list = withVariance({})
+            local result = edit(args)
+            assert.are.equal(0.3, list[1].HueShift)
+            assert.are.equal(0.4, list[1].Variance)
+            assert.are.equal(0.4, result.swatches[1].Variance)
+            assert.is_nil(result.swatches[2].Variance)
+        end)
+
+        it("fails when Lightroom resets the Variance of a " .. kind .. " swatch, and restores it", function()
+            local edit, args, list = withVariance({ alterUpdate = function(stored, call)
+                if call <= 2 then stored.Variance = 0 end
+            end })
+            local err = errorOf(function() edit(args) end)
+            assert.truthy(err:find("did not keep the update of swatch 1; the original values were restored", 1, true))
+            assert.are.equal(0.1, list[1].HueShift)
+            assert.are.equal(0.4, list[1].Variance)
+        end)
+    end
+
+    it("refuses Variance as an input field", function()
+        local ctx = setup()
+        local err = errorOf(function()
+            ctx.Handler.editMaskPointColors({ photo_id = "1", mask_id = "mask-a", action = "update", index = 1,
+                swatch = { Variance = 0.4 } })
+        end)
+        assert.truthy(err:find("Unknown swatch field Variance", 1, true))
+        assert.are.equal(0, ctx.controllerCalls.update)
     end)
 
     it("selects the numbered swatch, then restores the previous selection", function()
