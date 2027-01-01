@@ -12,6 +12,7 @@ import { contactSheet } from "./contact-sheet.js";
 import { comparisonFrames, type ComparisonRequest, type ComparisonResult } from "./comparison.js";
 import { readReference } from "./reference-jpeg.js";
 import { measureReference, proposeEdit } from "./reference-match.js";
+import { measurePhotos, type MeasureArgs } from "./measure-photos.js";
 import { suggestCorrections, type CorrectionRequest } from "./corrections.js";
 
 export interface ToolHandlerDeps {
@@ -193,6 +194,9 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
       }
       if (name === "get_photo_stats") {
         return { content: successContent(await getPhotoStats(deps.dispatcher, args as PhotoStatsArgs, options)) };
+      }
+      if (name === "measure_photos") {
+        return { content: successContent(await measurePhotos(deps.dispatcher, args as MeasureArgs, options)) };
       }
       if (name === "compare_edits") {
         const { regions, reference_path, ...request } = args as ComparisonRequest & {

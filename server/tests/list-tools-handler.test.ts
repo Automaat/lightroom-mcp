@@ -17,6 +17,7 @@ const EXPECTED_TOOL_NAMES = [
   'suggest_photo_metadata',
   'apply_photo_suggestions',
   'suggest_corrections',
+  'measure_photos',
   'update_visual_index',
   'search_immich',
   'search_visual_index',
@@ -143,8 +144,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 110 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(110);
+  it('contains exactly 111 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(111);
   });
 
   it('replaces the separate rating and flag tools', () => {

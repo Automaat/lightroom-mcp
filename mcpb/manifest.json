@@ -95,6 +95,10 @@
       "description": "Inspect dust and alignment on one approved cached preview with a local overlay."
     },
     {
+      "name": "measure_photos",
+      "description": "Measure tones, tilt and raw noise for up to 100 photos."
+    },
+    {
       "name": "update_visual_index",
       "description": "Refresh or delete approved UUIDs in the optional offline CLIP index."
     },
