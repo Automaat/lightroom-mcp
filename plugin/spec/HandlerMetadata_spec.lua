@@ -33,6 +33,9 @@ describe("HandlerMetadata.syncXmpMetadata", function()
                 if status == nil then error("Unknown key") end
                 return status
             end
+            if key == "caption" or key == "title" then
+                error('Unknown key: "' .. key .. '"')
+            end
             return getRawMetadata(self, key)
         end
         function photo:saveMetadata()

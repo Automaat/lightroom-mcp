@@ -786,12 +786,13 @@ function MetadataHandler.syncXmpMetadata(args, context)
         end
         local old = existing and files.fileAttributes(sidecar)
         if existing and not old then error("XMP sidecar is unreadable", 0) end
-        local editCount, rating, caption, title
+        local editCount, lastEditTime, rating, caption, title
         if mode == "read" then
             editCount = photo:getRawMetadata("editCount")
+            lastEditTime = photo:getRawMetadata("lastEditTime")
             rating = photo:getRawMetadata("rating")
-            caption = photo:getRawMetadata("caption")
-            title = photo:getRawMetadata("title")
+            caption = photo:getFormattedMetadata("caption")
+            title = photo:getFormattedMetadata("title")
         end
         if context and context:isCanceled() then error("XMP sync cancelled before submission", 0) end
         if not sameTarget() then error("XMP target selection changed", 0) end
@@ -810,8 +811,11 @@ function MetadataHandler.syncXmpMetadata(args, context)
                 end
             elseif after == "up_to_date" and (stateBefore == "disk_changed" or stateBefore == "conflict") then
                 evidence = "metadata_status_changed"
-            elseif photo:getRawMetadata("editCount") ~= editCount or photo:getRawMetadata("rating") ~= rating
-                or photo:getRawMetadata("caption") ~= caption or photo:getRawMetadata("title") ~= title then
+            elseif photo:getRawMetadata("editCount") ~= editCount
+                or photo:getRawMetadata("lastEditTime") ~= lastEditTime
+                or photo:getRawMetadata("rating") ~= rating
+                or photo:getFormattedMetadata("caption") ~= caption
+                or photo:getFormattedMetadata("title") ~= title then
                 evidence = "catalog_changed"
             end
             return evidence ~= nil
