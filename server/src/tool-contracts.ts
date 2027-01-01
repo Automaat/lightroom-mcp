@@ -918,16 +918,16 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     luaHandler: "HandlerMetadata.getPhotoMetadata",
     description:
-      "Read 1-100 photos: keywords and nested keywordPaths, EXIF, title/caption/headline, GPS, IPTC location, copyright, and alt_text/extended_description (LrC 13.2+, omitted when empty or unsupported). IDs are catalog local. isVirtualCopy marks copies; virtualCopy gives masterPhotoId or the master's copyIds. stack, for a photo in a folder stack, gives position (top=1), isCollapsed, topPhotoId and ordered memberIds. developSettings and masks are read only on request. developSettings covers every set_develop_settings key: basic and tone curve groups in camelCase, the others in SDK names; read-only upright (guides, guidedCorrection) and crop use the unrotated frame; empty groups are omitted.",
+      "Keywords, nested keywordPaths, EXIF, title/caption/headline, GPS, IPTC location, copyright, alt_text/extended_description (13.2+, if set). Catalog-local IDs. isVirtualCopy, virtualCopy.masterPhotoId or copyIds. Folder stack gives position (top=1), isCollapsed, topPhotoId, ordered memberIds. Opt in to masks or developSettings (basic and toneCurve camelCase, others SDK names, no empty groups). Read-only upright and crop use unrotated coordinates.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         include_revision: photoPageProperties.include_revision,
         include_path: { type: "boolean", description: "Default off with revisions, otherwise on" },
-        photo_id: photoIdSchema("One photo ID or file path; supply photo_id or photo_ids, never both"),
+        photo_id: photoIdSchema("ID or path instead of photo_ids"),
         photo_ids: {
-          ...photoIdArray("1 to 100 photo IDs or file paths; returns photos in request order and missing identifiers separately. Repeated identifiers produce repeated entries."),
+          ...photoIdArray("IDs/paths in order, including repeats. Missing IDs returned separately."),
           maxItems: MAX_METADATA_PHOTO_IDS,
         },
         sections: {
@@ -939,7 +939,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "array",
           minItems: 1,
           items: { type: "string", enum: [...DEVELOP_GROUPS] },
-          description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders, hdr = saved HDR mode, limit, SDR rendition and extended curves (read only)",
+          description: "Return these developSettings groups only. hdr includes SDR rendition and extended curves.",
         },
       },
     },
