@@ -632,6 +632,13 @@ settings to verify the values. Use a new render to judge their visual effect.
 
 ### HDR editing and JPEG measurements
 
+Use `get_photo_metadata` with `develop_groups: ["hdr"]` to read
+`developSettings.hdr` without opening Develop. The group includes
+`HDREditMode`, `HDRMaxValue`, SDR rendition controls and the four
+`ExtendedToneCurvePV2012*` arrays as saved. Missing keys stay absent.
+Use `["hdr", "toneCurve"]` to compare the extended and ordinary curves.
+The saved mode alone cannot tell you whether a JPEG contains a gain map.
+
 Lightroom Classic's [HDR editing and SDR rendition controls](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/hdr-output.html)
 remain manual. No version or file format has verified support here for writing
 individual HDR or SDR rendition parameters. In [16.0.1 fixture tests](tests/e2e/live/README.md#hdr-editing-and-sdr-rendition),

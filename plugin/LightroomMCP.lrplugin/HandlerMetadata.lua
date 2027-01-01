@@ -178,6 +178,15 @@ local SDK_DEVELOP_GROUPS = {
 -- LensProfileSetup and AutoLateralCA of these.
 local READ_ONLY_DEVELOP_GROUPS = {
     {
+        field = "hdr",
+        keys = {
+            "HDREditMode", "HDRMaxValue", "SDRBrightness", "SDRContrast", "SDRClarity",
+            "SDRHighlights", "SDRShadows", "SDRWhites", "SDRBlend",
+            "ExtendedToneCurvePV2012", "ExtendedToneCurvePV2012Red",
+            "ExtendedToneCurvePV2012Green", "ExtendedToneCurvePV2012Blue",
+        },
+    },
+    {
         field = "lensProfile",
         keys = {
             "LensProfileSetup", "LensProfileName", "LensProfileFilename", "LensProfileDigest",
@@ -259,7 +268,7 @@ local TOP_LEVEL_GROUP = {
     parametricSplits = "toneCurve",
 }
 local DEVELOP_GROUP_NAMES = {
-    basic = true, toneCurve = true, hsl = true, lens = true, lensProfile = true, transform = true,
+    basic = true, toneCurve = true, hdr = true, hsl = true, lens = true, lensProfile = true, transform = true,
     crop = true, upright = true, detail = true, effects = true,
 }
 

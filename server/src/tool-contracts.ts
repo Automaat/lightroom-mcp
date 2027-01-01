@@ -115,7 +115,7 @@ const previewSaveTo = (what: string) => ({
 });
 
 const DEVELOP_GROUPS = [
-  "basic", "toneCurve", "hsl", "lens", "lensProfile", "transform", "crop", "upright", "detail", "effects",
+  "basic", "toneCurve", "hdr", "hsl", "lens", "lensProfile", "transform", "crop", "upright", "detail", "effects",
 ] as const;
 
 const compactPoint = {
@@ -939,7 +939,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "array",
           minItems: 1,
           items: { type: "string", enum: [...DEVELOP_GROUPS] },
-          description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders",
+          description: "Only these developSettings groups (implies that section); basic = white balance and Basic sliders, hdr = saved HDR mode, limit, SDR rendition and extended curves (read only)",
         },
       },
     },
