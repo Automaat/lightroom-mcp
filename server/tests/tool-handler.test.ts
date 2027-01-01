@@ -75,6 +75,22 @@ function makeHandler(opts: {
   });
 }
 
+describe('remove_photos_from_catalog', () => {
+  it('keeps guarded IDs and confirmation out of reach of older plug-ins', async () => {
+    const received: unknown[] = [];
+    const handler = makeHandler({ call: async (action, params) => {
+      received.push([action, params]);
+      return { id: '1', result: { success: true } };
+    } });
+    const name = 'remove_photos_from_catalog';
+    const ordinary = { photo_ids: [2], confirm: true };
+    const guarded = { ...ordinary, virtual_copies_only: true, expected_master_id: 1 };
+    await handler(name, guarded);
+    await handler(name, ordinary);
+    expect(received).toEqual([[name, { checked: guarded }], [name, ordinary]]);
+  });
+});
+
 describe('set_rating_and_flag', () => {
   const invalid: Array<[Record<string, unknown>, string]> = [
     [{ photo_ids: [914] }, 'rating'],

@@ -1930,6 +1930,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: {
         photo_ids: { ...photoIdArray("Photo IDs or file paths to remove from the catalog"), maxItems: 100 },
         confirm: { type: "boolean", enum: [true], description: "Explicit consent to lose these photos' catalog edits and metadata" },
+        virtual_copies_only: {
+          type: "boolean",
+          description: "Require positive integer photo IDs and refuse the whole request if any ID is missing or is not a virtual copy",
+        },
+        expected_master_id: {
+          type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+          description: "Require every copy to belong to this master (requires virtual_copies_only: true)",
+        },
       },
       required: ["photo_ids", "confirm"],
     },

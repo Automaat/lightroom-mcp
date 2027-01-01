@@ -268,6 +268,23 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('remove_photos_from_catalog', { photo_ids: Array.from({ length: 101 }, (_, i) => i + 1), confirm: true })).not.toBeNull();
   });
 
+  it('restricts guarded removal to integer IDs and a master only with the copy guard', () => {
+    const name = 'remove_photos_from_catalog';
+    const request = { photo_ids: [2, 3], confirm: true, virtual_copies_only: true };
+    expect(validateToolArgs(name, request)).toBeNull();
+    expect(validateToolArgs(name, { ...request, expected_master_id: 1 })).toBeNull();
+    expect(validateToolArgs(name, { ...request, confirm: false })).toContain('confirm');
+    expect(validateToolArgs(name, { ...request, virtual_copies_only: 'true' })).toContain('virtual_copies_only');
+    for (const virtual_copies_only of [false, undefined]) {
+      expect(validateToolArgs(name, { ...request, virtual_copies_only, expected_master_id: 1 })).toContain('virtual_copies_only');
+      expect(validateToolArgs(name, { ...request, virtual_copies_only, photo_ids: ['/a.jpg', '2'] })).toBeNull();
+    }
+    for (const id of ['2', '/a.jpg', 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(validateToolArgs(name, { ...request, photo_ids: [2, id] })).toContain('photo_ids');
+      expect(validateToolArgs(name, { ...request, expected_master_id: id })).toContain('expected_master_id');
+    }
+  });
+
   it('set_ai_metadata bounds scores and reasons and requires a change', () => {
     for (const score of [0, 72, 100, '']) {
       expect(validateToolArgs('set_ai_metadata', { photo_ids: [1, 2], score })).toBeNull();

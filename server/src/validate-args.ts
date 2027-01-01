@@ -165,6 +165,15 @@ export function validateToolArgs(name: string, args: unknown): string | null {
     if (name === "set_rating_and_flag" && params.rating === undefined && params.flag === undefined) {
       return `Invalid arguments for ${name}: rating or flag is required`;
     }
+    if (name === "remove_photos_from_catalog") {
+      if (params.expected_master_id !== undefined && params.virtual_copies_only !== true) {
+        return `Invalid arguments for ${name}: expected_master_id requires virtual_copies_only: true`;
+      }
+      if (params.virtual_copies_only === true
+        && !(params.photo_ids as unknown[]).every(id => typeof id === "number" && Number.isSafeInteger(id) && id > 0)) {
+        return `Invalid arguments for ${name}: virtual_copies_only requires positive integer photo_ids`;
+      }
+    }
     if (name === "set_develop_settings"
       && (params.items !== undefined) === (params.photo_id !== undefined || params.settings !== undefined)) {
       return `Invalid arguments for ${name}: provide photo_id and settings, or items, not both`;
