@@ -36,6 +36,7 @@ const EXPECTED_TOOL_NAMES = [
   'set_gps',
   'set_location',
   'set_metadata',
+  'sync_xmp_metadata',
   'list_metadata_presets',
   'apply_metadata_preset',
   'set_ai_metadata',
@@ -143,8 +144,8 @@ describe('TOOL_DEFINITIONS', () => {
     }
   });
 
-  it('contains exactly 110 tools', () => {
-    expect(TOOL_DEFINITIONS).toHaveLength(110);
+  it('contains exactly 111 tools', () => {
+    expect(TOOL_DEFINITIONS).toHaveLength(111);
   });
 
   it('replaces the separate rating and flag tools', () => {
@@ -368,6 +369,7 @@ describe('tool required fields', () => {
     ['set_gps', ['photo_ids', 'latitude', 'longitude']],
     ['set_location', ['photo_ids']],
     ['set_metadata', ['photo_ids']],
+    ['sync_xmp_metadata', ['photo_id', 'mode']],
     ['create_collection', ['name']],
     ['add_to_collection', ['collection_name', 'photo_ids']],
     ['get_collection_photos', ['collection_name']],

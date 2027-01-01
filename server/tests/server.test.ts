@@ -31,6 +31,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_gps: 'destructive',
   set_location: 'destructive',
   set_metadata: 'destructive',
+  sync_xmp_metadata: 'destructive',
   list_metadata_presets: 'read-only',
   apply_metadata_preset: 'destructive',
   set_ai_metadata: 'destructive',
@@ -405,7 +406,7 @@ describe('createMcpServer', () => {
     const coreNames = [
       'search_photos', 'get_selected_photos', 'get_photo_metadata', 'get_photo_preview',
       'get_photo_previews', 'get_culling_board', 'find_duplicate_groups', 'get_photo_stats', 'set_gps',
-      'set_location', 'set_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'get_operation_status', 'list_folders',
+      'set_location', 'set_metadata', 'sync_xmp_metadata', 'set_ai_metadata', 'get_ai_metadata', 'get_catalog_info', 'get_operation_status', 'list_folders',
       'get_folder_photos', 'resolve_photo_ids', 'list_collections', 'create_collection', 'create_smart_collection',
       'add_to_collection', 'get_collection_photos', 'remove_from_collection', 'delete_collection',
       'delete_collection_set',
@@ -421,10 +422,10 @@ describe('createMcpServer', () => {
     });
 
     it.each([
-      ['develop', 74, ['core', 'develop']],
-      ['masks', 55, ['core', 'masks']],
-      ['develop,masks', 90, ['core', 'develop', 'masks']],
-      ['all', 110, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
+      ['develop', 75, ['core', 'develop']],
+      ['masks', 56, ['core', 'masks']],
+      ['develop,masks', 91, ['core', 'develop', 'masks']],
+      ['all', 111, ['core', 'develop', 'masks', 'analysis', 'workflow', 'delivery']],
     ] as const)('toolset %s preserves contract order and definitions', async (toolsets, count, groups) => {
       const privateContracts = structuredClone(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
@@ -667,10 +668,10 @@ describe('createMcpServer', () => {
       }
     });
 
-    it('returns all 110 tools', async () => {
+    it('returns all 111 tools', async () => {
       pair = await connect({ toolsets: 'all' });
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(110);
+      expect(tools).toHaveLength(111);
     });
 
     it('includes search_photos and set_develop_settings', async () => {

@@ -4,6 +4,16 @@ import { createCallToolHandler } from '../src/tool-handler.js';
 import type { Dispatcher } from '../src/dispatcher.js';
 
 describe('validateToolArgs', () => {
+  it('requires an original numeric ID and explicit confirmation for XMP reads', () => {
+    const validate = (args: Record<string, unknown>) => validateToolArgs('sync_xmp_metadata', args);
+    expect(validate({ photo_id: 1, mode: 'save' })).toBeNull();
+    expect(validate({ photo_id: 1, mode: 'read', confirm: true })).toBeNull();
+    expect(validate({ photo_id: 1, mode: 'read' })).toMatch(/confirm/);
+    expect(validate({ photo_id: 'image.nef', mode: 'save' })).toMatch(/photo_id/);
+    expect(validate({ photo_id: 1, mode: 'read', confirm: false })).toMatch(/confirm/);
+    expect(validate({ photo_id: 1, mode: 'import' })).toMatch(/mode/);
+  });
+
   it('accepts revision reads and catalog-bound batches of 1–100 UUIDs', () => {
     for (const [name, args] of [
       ['search_photos', {}], ['get_selected_photos', {}], ['get_photo_metadata', { photo_id: 1 }],
