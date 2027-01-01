@@ -902,6 +902,15 @@ describe('export settings schema', () => {
     })).toBeNull();
   });
 
+  it('accepts HDR JPEG settings and requires boolean switches', () => {
+    const base = { photo_ids: ['1'], destination: '/out', format: 'jpeg' };
+    const settings = { enableHDRDisplay: true, maximumCompatibility: true, export_colorSpace: 'p3_hdr', export_bitDepth: 8 };
+    expect(validateToolArgs('export_photos', { ...base, settings })).toBeNull();
+    for (const key of ['enableHDRDisplay', 'maximumCompatibility']) {
+      expect(validateToolArgs('export_photos', { ...base, settings: { [key]: 'true' } })).toContain(`settings.${key}`);
+    }
+  });
+
   it('names an unknown, mistyped or out-of-range setting', () => {
     const base = { photo_ids: ['1'], destination: '/out' };
     expect(validateToolArgs('export_photos', { ...base, settings: { LR_format: 'JPEG' } })).toContain('LR_format');

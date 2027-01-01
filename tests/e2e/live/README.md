@@ -412,6 +412,47 @@ unverified.
    This narrow fixture check cannot determine the export mode in general.
    `mise run live:test` exercises the probe offline.
 
+## HDR JPEG export
+
+Use a disposable catalog on isolated ports. Set `LIGHTROOM_MCP_ALLOWED_CATALOGS`
+to its exact path and verify it with `get_catalog_info`. Use a fresh copy of
+`ramp256.png` or `arw_14bit`. In Lightroom, enable HDR and adjust the
+fixture so highlights extend above SDR white. Record the selection and
+Develop settings. Export a reference JPEG from Lightroom with HDR Output,
+HDR P3 and maximum compatibility. Save those settings as a Hard Drive preset.
+
+1. Export the same fixture to separate empty folders with the
+   [explicit settings](../../../README.md#request-an-hdr-jpeg), the saved
+   `export_preset` and the default JPEG settings. Match quality and size.
+   Check each file exists and the selection and Develop settings are unchanged.
+   Lightroom records exports in History.
+2. Check the embedded ICC profile for Display P3 and decode the reference
+   and both HDR requests with a gain-map-aware decoder. For example, with
+   [libultrahdr](https://github.com/google/libultrahdr/blob/main/ultrahdr_api.h),
+   require `uhdr_decode` to succeed with HDR output and
+   `uhdr_get_decoded_gainmap_image` to return a nonempty image. Compare
+   reconstructed highlights against the reference and check that the default
+   sRGB JPEG has no gain map. Record the Lightroom build and decoder version.
+
+The single-control probe above rejects gain maps. Neither an 8-bit base JPEG,
+`HDREditMode` nor a metadata marker alone verifies HDR output.
+
+### Windows 11, Lightroom Classic 16.0 (build 202611041403)
+
+The 1024 × 1024 `ramp256.png` fixture used Process Version 15.4, HDR on,
+Exposure +2.00 and JPEG quality 65 at original size. The manual HDR export,
+explicit settings and saved preset had identical Display P3 profiles and
+1024 × 1024 RGB gain maps. Both MCP exports matched the reference at every
+pixel in the decoded base, gain map and reconstructed linear HDR RGB
+(libjpeg-turbo 3.2.0 and libultrahdr 2.0.2 via imagecodecs). Timestamps and
+IDs differed. In 120 of 256 patches the median linear luminance in the
+central 32 × 32 pixels exceeded SDR white.
+
+The quality-only control was sRGB with no gain map, despite
+`HDREditMode=1` in XMP. All 184 fields from `export_develop_settings`,
+the selection, active photo and source were unchanged after each MCP
+export. This run did not test RAW input or display brightness.
+
 ## Comparing temporary edits
 
 Run `node tests/e2e/live/compare-edits.mjs` only with the candidate plug-in

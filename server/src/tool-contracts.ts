@@ -577,6 +577,8 @@ export const EXPORT_SETTINGS: Record<string, object> = {
   jpeg_quality: { type: "number", minimum: 0, maximum: 1 },
   jpeg_useLimitSize: exportBoolean,
   jpeg_limitSize: { type: "integer", minimum: 1 },
+  enableHDRDisplay: exportBoolean,
+  maximumCompatibility: exportBoolean,
   export_colorSpace: exportText,
   export_bitDepth: { type: "integer", enum: [8, 16] },
   tiff_compressionMethod: exportTextOf("compressionMethod_None", "compressionMethod_LZW", "compressionMethod_ZIP"),
@@ -2032,7 +2034,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           type: "object",
           propertyNames: { enum: Object.keys(EXPORT_SETTINGS) },
           description:
-            "Export-dialog values over the preset or defaults, keyed as in .lrtemplate files without LR_ (as list_export_presets include_settings shows). jpeg_quality is 0-1. Not with format/quality/width/height for the same setting.",
+            "Export-dialog values over the preset or defaults, keyed as in .lrtemplate files without LR_ (as list_export_presets include_settings shows). jpeg_quality is 0-1. For a Display P3 HDR JPEG request, set enableHDRDisplay and maximumCompatibility to true, export_colorSpace to p3_hdr and export_bitDepth to 8. Not with format/quality/width/height for the same setting.",
         },
       },
       required: ["photo_ids"],
