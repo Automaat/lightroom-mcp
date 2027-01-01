@@ -2789,7 +2789,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerDevelop.applyRawDetails",
     description:
-      "Turn on Enhance > Raw Details in Develop (LrC 15.3+). Photos with it or Denoise stay unchanged. Retry only remaining_ids.",
+      "Turn on Enhance > Raw Details in Develop (LrC 15.3+). Keeps photos with it or Denoise. Stops near 90 s. Retry remaining_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

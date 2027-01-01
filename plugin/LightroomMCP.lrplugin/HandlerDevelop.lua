@@ -1977,6 +1977,9 @@ end
 -- undocumented, so they are never relied on.
 local RAW_DETAILS_SAVE_TIMEOUT_SECONDS = 10
 local RAW_DETAILS_ATTEMPTS = 2
+-- Some MCP clients end a call well before the server's own 300 s timeout, which
+-- loses remaining_ids. A photo takes about 4-5 s, so this covers about 20.
+local RAW_DETAILS_TIME_BUDGET_SECONDS = 90
 
 local function rawDetailsPhoto(catalog, photo)
     local before = enhanceDigest(catalog, photo)
@@ -2010,7 +2013,7 @@ local function rawDetailsPhoto(catalog, photo)
     return { status = "failed", reason = "Lightroom did not save Raw Details for this photo" }
 end
 
-local function enhanceAll(catalog, resolved, enhancePhoto, state, startedAt, context)
+local function enhanceAll(catalog, resolved, enhancePhoto, state, deadline, context)
     DevelopSession.openDevelop(function() return LrDevelopController.getEnhancePanelState() ~= nil end)
 
     local results, remaining = {}, {}
@@ -2020,7 +2023,7 @@ local function enhanceAll(catalog, resolved, enhancePhoto, state, startedAt, con
     for _, entry in ipairs(resolved) do
         local result
         if #remaining > 0 or (context and context:isCanceled())
-            or LrDate.currentTime() - startedAt >= DENOISE_TIME_BUDGET_SECONDS then
+            or LrDate.currentTime() >= deadline then
             remaining[#remaining + 1] = tostring(entry.id)
         elseif not entry.photo then
             result = { status = "skipped", reason = "photo not found" }
@@ -2058,7 +2061,7 @@ function DevelopHandler.applyRawDetails(args, context)
     DevelopSession.run("apply_raw_details", catalog, true, function(state)
         results, counts, remaining = enhanceAll(catalog, resolved, function(photo)
             return rawDetailsPhoto(catalog, photo)
-        end, state, startedAt, context)
+        end, state, startedAt + RAW_DETAILS_TIME_BUDGET_SECONDS, context)
     end)
     local complete = #remaining == 0
     return {
@@ -2085,7 +2088,7 @@ function DevelopHandler.applyDenoise(args, context)
     local outcome = DevelopSession.run("apply_denoise", catalog, args.restore_selection ~= false, function(state)
         local results, counts, remaining = enhanceAll(catalog, resolved, function(photo)
             return denoisePhoto(catalog, photo, amount)
-        end, state, startedAt, context)
+        end, state, startedAt + DENOISE_TIME_BUDGET_SECONDS, context)
         return { results = results, counts = counts, remaining = remaining }
     end)
     local results, counts, remaining = outcome.results, outcome.counts, outcome.remaining

@@ -350,7 +350,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
 | `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
 | `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
-| `apply_raw_details` | Turn on Enhance > Raw Details (LrC 15.3+) photo by photo. Leaves photos with Raw Details or Denoise unchanged. Lightroom moves a photo with an older process version to the current one. |
+| `apply_raw_details` | Turn on Enhance > Raw Details (LrC 15.3+) photo by photo. Leaves photos with Raw Details or Denoise unchanged. Stops after about 90 s, roughly 20 photos, and returns the rest in `remaining_ids`. Lightroom moves a photo with an older process version to the current one. |
 | `update_ai_settings` | Update AI edits by `photo_id` or `photo_ids` (1–100 numeric catalog IDs, LrC 13.3+). Wait for Denoise to finish first. `dry_run` checks API support and counts AI mask components without writing. |
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |

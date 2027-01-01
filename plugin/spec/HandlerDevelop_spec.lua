@@ -2207,6 +2207,20 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
 end)
 
 describe("HandlerDevelop.applyRawDetails", function()
+    it("stops at its own time budget and returns the ids it did not reach", function()
+        local Handler = denoiseSetup({
+            photos = { { id = "1" }, { id = "2" }, { id = "3" } },
+            onEnhance = function(_, clock) clock.now = clock.now + 50 end,
+        })
+
+        local r = Handler.applyRawDetails({ photo_ids = { "1", "2", "3" } })
+
+        assert.are.equal(2, r.applied)
+        assert.is_false(r.complete)
+        assert.is_false(r.success)
+        assert.are.same({ "3" }, r.remaining_ids)
+    end)
+
     it("turns it on per photo, leaves enhanced photos alone and skips non-raw", function()
         local Handler, calls = denoiseSetup({ photos = {
             { id = "1" }, { id = "2", denoise = 40 }, { id = "3", enabled = false },
