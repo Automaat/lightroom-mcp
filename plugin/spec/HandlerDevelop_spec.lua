@@ -1361,6 +1361,25 @@ describe("HandlerDevelop incremental white balance in copies and presets", funct
         } })
     end
 
+    it("clears a missing camera profile when a write names a profile", function()
+        local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = { CameraProfile = "Camera Neutral" } })
+        local target = helper.fakePhoto({ id = "11", path = "/t.jpg" })
+        local Handler = select(2, setup({ photos = { source, target } }))
+        local expected = { CameraProfile = "Camera Neutral", MissingCameraProfile = "" }
+
+        Handler.copyDevelopSettings({ source_id = "10", target_ids = { "11" }, settings = { "CameraProfile" } })
+        assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+
+        Handler.setDevelopSettings({ photo_id = "11", settings = { CameraProfile = "Camera Neutral" } })
+        assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+
+        Handler.setDevelopSettings({ items = { { photo_id = "11", settings = { CameraProfile = "Camera Neutral" } } } })
+        assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+
+        Handler.setDevelopSettings({ photo_id = "11", settings = { Exposure2012 = 1 } })
+        assert.is_nil(target:getRawMetadata("__appliedSettings").MissingCameraProfile)
+    end)
+
     it("copies listed incremental keys as Custom white balance", function()
         local target = helper.fakePhoto({ id = "11", path = "/t.jpg" })
         local Handler = select(2, setup({ photos = { source(), target } }))

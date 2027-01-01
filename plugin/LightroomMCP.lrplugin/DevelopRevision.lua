@@ -14,6 +14,17 @@ function Revision.invalidate(photo)
     lastRestore[photo.localIdentifier] = nil
 end
 
+-- A photo whose camera profile was not installed keeps its name in
+-- MissingCameraProfile, which getDevelopSettings does not return. Lightroom
+-- renders that profile, or the fallback, whatever CameraProfile says. Clear it
+-- when a write names a profile (live check on LrC 16.1).
+function Revision.forWrite(settings)
+    if settings.CameraProfile == nil then return settings end
+    local result = { MissingCameraProfile = "" }
+    for key, value in pairs(settings) do result[key] = value end
+    return result
+end
+
 -- DevelopSession serializes controller operations. They have their own
 -- read-back loops, during which the stored settings can still be stale.
 function Revision.controller(photo)

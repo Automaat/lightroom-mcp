@@ -150,7 +150,7 @@ local function process(catalog, target, row, args, result, stopped, budget)
         end
         -- An SDK error after entry cannot prove that the edit was untouched.
         target.settingsAttempted = true
-        if photo:applyDevelopSettings(target.settings, "Set Develop Settings") == false then
+        if photo:applyDevelopSettings(Revision.forWrite(target.settings), "Set Develop Settings") == false then
             error("Develop write rejected", 0)
         end
         Revision.wrote(photo, target.settings)
