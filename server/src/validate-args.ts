@@ -197,6 +197,10 @@ export function validateToolArgs(name: string, args: unknown): string | null {
       && (params.photo_id !== undefined) === (params.photo_ids !== undefined)) {
       return `Invalid arguments for ${name}: provide exactly one of photo_id or photo_ids`;
     }
+    if (name === "get_photo_metadata" && params.photo_ids !== undefined
+      && Array.isArray(params.sections) && params.sections.includes("rawDevelopSettings")) {
+      return "Invalid arguments for get_photo_metadata: rawDevelopSettings requires photo_id";
+    }
     if (["create_gradient_mask", "create_brush_mask", "create_range_mask"].includes(name)
       && params.mask_id !== undefined && params.adjustments !== undefined) {
       return `Invalid arguments for ${name}: adjustments cannot be used with mask_id`;

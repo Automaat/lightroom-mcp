@@ -7,6 +7,7 @@ local LrTasks = import 'LrTasks'
 
 local JSON = require 'JSON'
 local KeywordTree = require 'KeywordTree'
+local PhotoSummary = require 'PhotoSummary'
 local PhotoLookup = require 'PhotoLookup'
 local PhotoSources = require 'PhotoSources'
 local Log = require 'Log'
@@ -771,20 +772,6 @@ end
 local MAX_DEVELOP_EXPORT_PHOTOS = 3000
 local MAX_DEVELOP_EXPORT_KEYS = 500
 
--- tostring gives nan/inf, which no JSON reader accepts.
-local function jsonSafe(value)
-    if type(value) == "number" then
-        if value ~= value then return "NaN" end
-        if value == math.huge then return "Infinity" end
-        if value == -math.huge then return "-Infinity" end
-        return value
-    end
-    if type(value) ~= "table" then return value end
-    local copy = {}
-    for k, v in pairs(value) do copy[k] = jsonSafe(v) end
-    return copy
-end
-
 local function requireKeys(keys)
     if keys == nil then return nil end
     if type(keys) ~= "table" or #keys == 0 or #keys > MAX_DEVELOP_EXPORT_KEYS then
@@ -835,7 +822,7 @@ function ExportHandler.exportDevelopSettings(args)
                 settings = {}
                 for _, key in ipairs(keys) do settings[key] = all[key] end
             end
-            local encoded = next(settings) == nil and "{}" or JSON:encode(jsonSafe(settings))
+            local encoded = next(settings) == nil and "{}" or JSON:encode(PhotoSummary.jsonSafe(settings))
             table.insert(records, string.format('{"id":%s,"filename":%s,"settings":%s}',
                 JSON:encode(photo.localIdentifier), JSON:encode((formatted[photo] or {}).fileName), encoded))
         end

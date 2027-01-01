@@ -2,6 +2,22 @@ local LrDigest = import 'LrDigest'
 
 local PhotoSummary = {}
 
+-- tostring gives nan/inf, which no JSON reader accepts.
+local function jsonSafe(value)
+    if type(value) == "number" then
+        if value ~= value then return "NaN" end
+        if value == math.huge then return "Infinity" end
+        if value == -math.huge then return "-Infinity" end
+        return value
+    end
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for k, v in pairs(value) do copy[k] = jsonSafe(v) end
+    return copy
+end
+
+PhotoSummary.jsonSafe = jsonSafe
+
 local RAW_KEYS = { 'path', 'rating', 'pickStatus', 'colorNameForLabel' }
 
 function PhotoSummary.revisionKeys(keys)

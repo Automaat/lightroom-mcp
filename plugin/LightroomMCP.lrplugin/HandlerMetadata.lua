@@ -290,7 +290,7 @@ local function readPhotoMetadata(photo, sections, r, f, a, pathOfKeyword)
     end
 
     -- Get develop settings once, for whichever sections need them.
-    local settings = (sections.developSettings or sections.masks) and photo:getDevelopSettings() or nil
+    local settings = (sections.developSettings or sections.rawDevelopSettings or sections.masks) and photo:getDevelopSettings() or nil
     local developSettings = sections.developSettings and settings or nil
 
     -- GPS is a raw {latitude, longitude} table; omit the group when absent
@@ -393,6 +393,7 @@ local function readPhotoMetadata(photo, sections, r, f, a, pathOfKeyword)
             parametricLights = developSettings.ParametricLights,
             parametricHighlights = developSettings.ParametricHighlights,
         }, developSettings), sections.developGroups),
+        rawDevelopSettings = sections.rawDevelopSettings and PhotoSummary.jsonSafe(settings) or nil,
         masks = sections.masks and MaskState.summarize(settings) or nil,
     }
 end
@@ -413,7 +414,9 @@ function MetadataHandler.getPhotoMetadata(args)
     -- Legacy metadata reads include paths. Saved identities omit them by default.
     local sections = { includePath = args.include_path == true or (args.include_path == nil and not revision) }
     for _, section in ipairs(args.sections or {}) do
-        if section ~= "developSettings" and section ~= "masks" and section ~= "availability" then
+        if section == "rawDevelopSettings" then
+            if args.photo_id == nil then error("rawDevelopSettings requires photo_id") end
+        elseif section ~= "developSettings" and section ~= "masks" and section ~= "availability" then
             error("Unknown sections entry: " .. tostring(section))
         end
         sections[section] = true
