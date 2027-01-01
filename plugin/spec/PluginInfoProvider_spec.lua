@@ -6,7 +6,7 @@ local helper = require 'spec_helper'
 -- socket at load time (binding happens only inside startServer).
 local HANDLER_MODULES = {
     'HandlerRotation',
-    'JSON', 'HandlerLensBlur', 'HandlerDevelopRange', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerCatalog', 'HandlerKeywords', 'HandlerMetadata', 'HandlerMetadataPresets', 'HandlerSmartPreviews', 'HandlerStyleSummary', 'HandlerAiMetadata',
+    'JSON', 'HandlerLensBlur', 'HandlerDevelopRange', 'HandlerSearch', 'HandlerCollections', 'HandlerFolders', 'HandlerCatalog', 'HandlerKeywords', 'HandlerMetadata', 'HandlerXmp', 'HandlerMetadataPresets', 'HandlerSmartPreviews', 'HandlerStyleSummary', 'HandlerAiMetadata',
     'HandlerOrganization', 'HandlerUndo', 'HandlerImport', 'HandlerRemoveFromCatalog', 'HandlerExport', 'HandlerPublish', 'HandlerVirtualCopies', 'HandlerCompareEdits', 'HandlerUpright',
     'HandlerSelection', 'HandlerDevelop', 'HandlerSnapshots', 'HandlerMasks', 'HandlerSpots', 'HandlerMaskDelete', 'HandlerMaskAdjustments', 'HandlerMaskRead', 'HandlerMaskCurves', 'HandlerMaskPointColors', 'HandlerMaskInvert', 'HandlerMaskVisibility', 'HandlerMaskCreate', 'HandlerMaskCombine', 'HandlerGradientMasks', 'HandlerBrushMasks', 'HandlerRangeMasks', 'HandlerAiMasks', 'HandlerMaskBatch', 'HandlerPreview',
 }

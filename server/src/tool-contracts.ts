@@ -1248,6 +1248,28 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "save_xmp_metadata",
+    toolset: "core",
+    title: "Save and verify XMP sidecars",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerXmp.saveXmpMetadata",
+    description:
+      "Compare raw XMP sidecars with the catalog (check), or save then compare (save).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        mode: { type: "string", enum: ["check", "save"] },
+        confirm: {
+          type: "boolean",
+          description: "Overwrite sidecars reported as needs_confirm, after reviewing their differences",
+        },
+      },
+      required: ["photo_ids", "mode"],
+    },
+  },
+  {
     name: "list_metadata_presets",
     toolset: "workflow",
     title: "List metadata presets",
