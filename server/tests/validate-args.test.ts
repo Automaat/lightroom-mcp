@@ -1279,7 +1279,7 @@ describe('batch and filter arguments', () => {
   });
 
   it('accepts named develop groups only', () => {
-    expect(validateToolArgs('get_photo_metadata', { photo_ids: [1, 2], develop_groups: ['transform', 'crop', 'upright'] })).toBeNull();
+    expect(validateToolArgs('get_photo_metadata', { photo_ids: [1, 2], develop_groups: ['transform', 'crop', 'upright', 'hdr'] })).toBeNull();
     expect(validateToolArgs('get_photo_metadata', { photo_id: 1, develop_groups: ['curves'] })).toContain('develop_groups');
     expect(validateToolArgs('get_photo_metadata', { photo_id: 1, develop_groups: [] })).toContain('develop_groups');
   });

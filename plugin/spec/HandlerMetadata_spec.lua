@@ -479,7 +479,30 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         )
     end)
 
+    it("reads only saved HDR fields, including zero and extended curves, without inferring a mode", function()
+        local curve = { 0, 0, 40, 30, 255, 255 }
+        local _, Handler = setup({
+            helper.fakePhoto({ id = 1, developSettings = {
+                HDREditMode = 1, SDRBrightness = 0, HDRMaxValue = 2.3, Exposure2012 = 2,
+                ExtendedToneCurvePV2012 = curve, ToneCurvePV2012 = { 0, 0, 255, 255 },
+            } }),
+            helper.fakePhoto({ id = 2, developSettings = { HDREditMode = 0 } }),
+            helper.fakePhoto({ id = 3, developSettings = { Exposure2012 = 1 } }),
+        })
+        local rows = Handler.getPhotoMetadata({ photo_ids = { 1, 2, 3 }, develop_groups = { "hdr" } }).photos
+        assert.are.same({ hdr = { HDREditMode = 1, SDRBrightness = 0, HDRMaxValue = 2.3,
+            ExtendedToneCurvePV2012 = curve } }, rows[1].developSettings)
+        assert.are.same({ hdr = { HDREditMode = 0 } }, rows[2].developSettings)
+        assert.is_nil(rows[3].developSettings.hdr)
+    end)
+
     local EXPECTED_SDK_GROUPS = {
+        hdr = {
+            "HDREditMode", "HDRMaxValue", "SDRBrightness", "SDRContrast", "SDRClarity",
+            "SDRHighlights", "SDRShadows", "SDRWhites", "SDRBlend",
+            "ExtendedToneCurvePV2012", "ExtendedToneCurvePV2012Red",
+            "ExtendedToneCurvePV2012Green", "ExtendedToneCurvePV2012Blue",
+        },
         lens = { "LensProfileEnable", "LensManualDistortionAmount" },
         lensProfile = {
             "LensProfileSetup", "LensProfileName", "LensProfileFilename", "LensProfileDigest",
