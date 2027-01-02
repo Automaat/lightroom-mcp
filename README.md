@@ -273,6 +273,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `get_culling_board` | Compare up to 20 cached thumbnails. Optional `suggested_keeper_ids` marks resolved photo IDs from duplicate ranking. MCP Apps hosts can show an interactive board. Other clients get the same numbered JPEG and JSON tile map. |
 | `get_photo_stats` | Rendered-preview luminance histogram, clipping fractions, mean luminance and sharpness for up to 20 photos. Optional named regions measure RGB clipping, cast, lightness, colorfulness and local sharpness. Errors stay with each photo. |
 | `suggest_corrections` | [Inspect dust and alignment](#inspect-dust-and-alignment) on one approved preview. Read-only, requires `analysis`. |
+| `measure_photos` | Measure tones, tilt and raw sensor noise for up to 100 photos. Read-only and local, requires `analysis`. Noise reads the original file (Sony ARW except lossless compressed, Canon CR2 except sRAW). |
 | `find_duplicate_groups` | Group near-duplicates and bursts by JPEG dHash and raw capture time. Optionally rank keepers across pages and review them on numbered contact sheets. |
 | `set_gps` | Set the GPS position (decimal degrees) of photos. |
 | `set_location` | Set the IPTC location (sublocation, city, state, country, ISO code) of photos. |

@@ -801,6 +801,26 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "measure_photos",
+    toolset: "analysis",
+    title: "Measure tones, tilt and raw noise",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadata.getPhotoMetadata",
+    description: "Measure tones, tilt and raw noise. Advisory.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        measure: {
+          type: "array", items: { type: "string", enum: ["tones", "tilt", "noise"] }, minItems: 1, uniqueItems: true,
+          description: "Default all. tones: cached JPEG, luma 0-255 percentiles, percent of pixels with every channel >=254 or <=2. tilt: degrees from vertical edges, positive needs a positive CropAngle, null if unclear. noise: median noise 0-255 after Exposure and Shadows, before noise reduction. ARW and CR2 only.",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
     name: "update_visual_index",
     toolset: "analysis",
     title: "Update local CLIP index",
