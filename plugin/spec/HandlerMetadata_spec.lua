@@ -11,6 +11,146 @@ local function setup(photos)
     return catalog, require 'HandlerMetadata'
 end
 
+describe("HandlerMetadata.syncXmpMetadata", function()
+    local function fixture(opts)
+        opts = opts or {}
+        local photo = helper.fakePhoto({ id = 1, path = "/sample.nef", fileFormat = "RAW",
+            isVirtualCopy = opts.copy == true, rating = 1 })
+        local catalog = helper.fakeCatalog({ photos = { photo } })
+        local selected = { photo }
+        local calls = { save = 0, read = 0, restored = false, polls = 0 }
+        local sidecar = opts.sidecar
+        local status = opts.status
+        catalog.getTargetPhoto = function() return selected[1] end
+        catalog.getTargetPhotos = function() return selected end
+        catalog.setSelectedPhotos = function(_, _, values)
+            if not opts.changedSelection then selected = values end
+        end
+        if opts.changedSelection then selected = {} end
+        local getRawMetadata = photo.getRawMetadata
+        function photo:getRawMetadata(key)
+            if key == "metadataStatus" then
+                if status == nil then error("Unknown key") end
+                return status
+            end
+            if key == "caption" or key == "title" then
+                error('Unknown key: "' .. key .. '"')
+            end
+            return getRawMetadata(self, key)
+        end
+        function photo:saveMetadata()
+            assert.is_false(helper.insideWriteGate == true)
+            assert.is_false(catalog.isInsideReadAccess())
+            calls.save = calls.save + 1
+        end
+        function photo:readMetadata()
+            assert.is_false(helper.insideWriteGate == true)
+            assert.is_false(catalog.isInsideReadAccess())
+            calls.read = calls.read + 1
+        end
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrApplicationView = { switchToModule = function() end, gridView = function() end,
+                getCurrentModuleName = function() return "library" end },
+            LrTasks = { pcall = pcall },
+            LrLogger = helper.defaultLrLogger(),
+            LrPathUtils = {
+                extension = function() return "nef" end,
+                replaceExtension = function(_, ext) return "/sample." .. ext end,
+            },
+            LrFileUtils = {
+                exists = function(path)
+                    return (path == "/sample.nef" and not opts.missingPhoto or path == "/sample.xmp" and sidecar)
+                        and "file" or false
+                end,
+                fileAttributes = function()
+                    return sidecar and { fileSize = 70, fileModificationDate = sidecar } or nil
+                end,
+            },
+        })
+        local previous = package.loaded.DevelopSession
+        package.loaded.DevelopSession = {
+            activate = function() return true end,
+            waitFor = function(predicate)
+                if predicate() then return true end
+                calls.polls = calls.polls + 1
+                if opts.delayedSave and calls.save > 0 then sidecar = 2 end
+                if opts.delayedRead and calls.read > 0 then
+                    photo:setRawMetadata("rating", 3)
+                    status = "upToDate"
+                end
+                return predicate()
+            end,
+            run = function(_, actual, restore, fn)
+                assert.equals(catalog, actual)
+                assert.is_true(restore)
+                local ok, result = pcall(fn, {})
+                calls.restored = true
+                if not ok then error(result, 0) end
+                return result
+            end,
+        }
+        package.loaded.HandlerMetadata = nil
+        local handler = require 'HandlerMetadata'
+        local function run(args)
+            local ok, result = pcall(handler.syncXmpMetadata, args)
+            package.loaded.DevelopSession = previous
+            if not ok then error(result, 0) end
+            return result
+        end
+        return run, calls
+    end
+
+    it("waits for asynchronous save and reports unknown status honestly", function()
+        local run, calls = fixture({ delayedSave = true })
+        local result = run({ photo_id = 1, mode = "save" })
+        assert.equals("verified", result.state)
+        assert.equals("sidecar_changed", result.evidence)
+        assert.equals("unknown", result.metadata_status_before)
+        assert.equals("unknown", result.metadata_status_after)
+        assert.equals(1, calls.save)
+        assert.equals(1, calls.polls)
+        assert.is_true(calls.restored)
+    end)
+
+    it("requires confirmation for reads and verifies the catalog transition", function()
+        local run, calls = fixture({ sidecar = 1, delayedRead = true, status = "changedOnDisk" })
+        local result = run({ photo_id = 1, mode = "read", confirm = true })
+        assert.equals("verified", result.state)
+        assert.equals("disk_changed", result.metadata_status_before)
+        assert.equals("up_to_date", result.metadata_status_after)
+        assert.equals(1, calls.read)
+        assert.is_true(calls.restored)
+    end)
+
+    it("does not claim success on an unchanged file even after SDK return", function()
+        local run, calls = fixture({ sidecar = 1 })
+        local result = run({ photo_id = 1, mode = "save", confirm = true })
+        assert.equals("unverified", result.state)
+        assert.is_nil(result.evidence)
+        assert.equals(1, calls.save)
+        assert.is_true(calls.restored)
+    end)
+
+    it("rejects unsafe targets and conflicts before either SDK action", function()
+        local cases = {
+            { { copy = true }, "save", nil, "XMP sync requires an original" },
+            { { missingPhoto = true }, "save", nil, "Raw original is missing" },
+            { {}, "read", true, "XMP sidecar is missing" },
+            { {}, "read", nil, "confirm:true is required to read XMP" },
+            { { sidecar = 1 }, "save", nil, "Metadata status unavailable. Inspect XMP before confirming overwrite" },
+            { { sidecar = 1, status = "conflict" }, "save", true,
+                "Resolve Lightroom's metadata conflict before saving" },
+            { { changedSelection = true }, "save", nil, "XMP target selection changed" },
+        }
+        for _, case in ipairs(cases) do
+            local run, calls = fixture(case[1])
+            assert.has_error(function() run({ photo_id = 1, mode = case[2], confirm = case[3] }) end, case[4])
+            assert.equals(0, calls.save + calls.read)
+        end
+    end)
+end)
+
 describe("HandlerMetadata.getPhotoMetadata", function()
     it("binds single and batch revisions to the catalog and keeps paths opt-in", function()
         local catalog, Handler = setup({

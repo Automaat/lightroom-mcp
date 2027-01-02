@@ -630,6 +630,22 @@ settings to verify the values. Use a new render to judge their visual effect.
   stops early, retry `remaining_ids`. Saving a cached JPEG with `save_to`
   preserves its unknown freshness.
 
+### XMP sidecar synchronization
+
+`sync_xmp_metadata` uses the original proprietary raw photo's numeric ID.
+`mode: "read"` requires `confirm: true` because it can overwrite catalog
+metadata and Develop settings. `mode: "save"` refuses a reported disk change
+or conflict. If Lightroom cannot report metadata status and the sidecar
+already exists, inspect the file and pass `confirm: true` to overwrite it.
+Virtual copies, embedded-XMP formats and missing originals are refused.
+
+The tool selects the target alone in the Library grid and restores the
+module, source and selection afterward. Library stays in grid view. The
+undocumented SDK calls can return before the change takes effect. A
+`verified` result reports the observed evidence. An `unverified` result
+means Lightroom may still finish or the imported values may already
+match. Inspect the sidecar and current catalog values before retrying.
+
 ### HDR editing and JPEG measurements
 
 Lightroom Classic's [HDR editing and SDR rendition controls](https://helpx.adobe.com/lightroom-classic/desktop/process-and-develop-photos/hdr-output.html)

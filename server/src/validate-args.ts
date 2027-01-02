@@ -149,6 +149,9 @@ export function validateToolArgs(name: string, args: unknown): string | null {
   if (validate(args ?? {})) {
     const params = (args ?? {}) as Record<string, unknown>;
     // Keep root schemas compatible with Claude Code; enforce relations here.
+    if (name === "sync_xmp_metadata" && params.mode === "read" && params.confirm !== true) {
+      return "Invalid arguments for sync_xmp_metadata: read requires confirm: true";
+    }
     if (name === "preview_favorites" && !params.manifest && !params.folder_path) {
       return "Invalid arguments for preview_favorites: supply a manifest or folder_path";
     }

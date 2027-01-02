@@ -412,6 +412,25 @@ unverified.
    This narrow fixture check cannot determine the export mode in general.
    `mise run live:test` exercises the probe offline.
 
+## XMP sidecar synchronization
+
+Use a disposable catalog and a redistributable copy of a proprietary raw
+file with no sidecar. Import it, then set a rating. Use
+`sync_xmp_metadata` with the original numeric ID and `mode: "save"`.
+Verify that the sidecar now contains the rating. Confirm an unconfirmed
+overwrite is refused when metadata status is unknown. Edit the sidecar
+rating while automatic XMP writing is off. Check that an unconfirmed
+read is refused, then call `mode: "read", confirm: true` and read the new
+rating from the same ID. Try both operations on a virtual copy and refuse
+them before the file or catalog changes. For a missing-sidecar read,
+use a second, unedited raw fixture. Check selection and source afterward.
+
+On Windows Lightroom Classic 16.0, the tested SDK calls acted on the
+single selected photo in Library. Both returned before the observed
+change. The build did not expose `metadataStatus` through
+`getRawMetadata`. Unconfirmed overwrites therefore remain disabled
+when an existing sidecar's status is unknown.
+
 ## Comparing temporary edits
 
 Run `node tests/e2e/live/compare-edits.mjs` only with the candidate plug-in

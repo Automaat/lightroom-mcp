@@ -269,6 +269,7 @@ local DISPATCH = {
     set_gps = HandlerMetadata.setGps,
     set_location = HandlerMetadata.setLocation,
     set_metadata = HandlerMetadata.setMetadata,
+    sync_xmp_metadata = HandlerMetadata.syncXmpMetadata,
     list_metadata_presets = HandlerMetadataPresets.listMetadataPresets,
     apply_metadata_preset = HandlerMetadataPresets.applyMetadataPreset,
     set_ai_metadata = HandlerAiMetadata.setAiMetadata,

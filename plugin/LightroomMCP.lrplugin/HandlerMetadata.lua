@@ -722,4 +722,107 @@ function MetadataHandler.setMetadata(args, context)
     }
 end
 
+
+-- These undocumented Lightroom calls can return before the file or catalog
+-- changes. Neither call belongs inside a catalog access gate.
+local function xmpState(photo)
+    local ok, status = LrTasks.pcall(photo.getRawMetadata, photo, "metadataStatus")
+    local labels = { uptodate = "up_to_date", hasbeenchanged = "catalog_changed",
+        changedondisk = "disk_changed", conflict = "conflict" }
+    return ok and type(status) == "string" and labels[status:lower()] or "unknown"
+end
+
+function MetadataHandler.syncXmpMetadata(args, context)
+    local id, mode = args.photo_id, args.mode
+    if type(id) ~= "number" or not (id >= 1 and id <= 9007199254740991 and id == math.floor(id)) then
+        error("photo_id must be a positive integer", 0)
+    end
+    if mode ~= "save" and mode ~= "read" then error("mode must be save or read", 0) end
+    if mode == "read" and args.confirm ~= true then error("confirm:true is required to read XMP", 0) end
+    local files = import 'LrFileUtils'
+    local paths = import 'LrPathUtils'
+    local view = import 'LrApplicationView'
+    local catalog = LrApplication.activeCatalog()
+    local catalogPath = catalog:getPath()
+    local photo = PhotoLookup.resolveOneForWrite(catalog, id)
+    if not photo then error("Photo not found", 0) end
+    if photo:getRawMetadata("isVirtualCopy") ~= false then error("XMP sync requires an original", 0) end
+    local source = photo:getRawMetadata("path")
+    local ext = type(source) == "string" and paths.extension(source)
+    if photo:getRawMetadata("fileFormat") ~= "RAW" or not ext
+        or not require('PhotoExtensions').sidecarRaw[ext:lower()] then
+        error("XMP sync requires a proprietary raw original", 0)
+    end
+    if files.exists(source) ~= "file" then error("Raw original is missing", 0) end
+    local sidecar = paths.replaceExtension(source, "xmp")
+    local method = mode == "save" and photo.saveMetadata or photo.readMetadata
+    if type(method) ~= "function" then error("XMP sync is unavailable on this Lightroom build", 0) end
+    local session = require 'DevelopSession'
+    return session.run("sync_xmp_metadata", catalog, true, function(state)
+        view.switchToModule("library")
+        view.gridView()
+        if not session.activate(catalog, photo, state) then error("Could not select XMP target", 0) end
+        local function sameTarget()
+            local selected = catalog:getTargetPhotos() or {}
+            return LrApplication.activeCatalog():getPath() == catalogPath
+                and view.getCurrentModuleName() == "library"
+                and #selected == 1 and selected[1] == photo and catalog:getTargetPhoto() == photo
+                and photo:getRawMetadata("path") == source
+        end
+        -- activate can succeed without collapsing an existing multi-selection.
+        catalog:setSelectedPhotos(photo, { photo })
+        if not session.waitFor(sameTarget, 3) then error("XMP target selection changed", 0) end
+        local stateBefore = xmpState(photo)
+        local existing = files.exists(sidecar)
+        if existing and existing ~= "file" then error("XMP path is not a file", 0) end
+        if mode == "read" and not existing then error("XMP sidecar is missing", 0) end
+        if mode == "save" then
+            if stateBefore == "disk_changed" or stateBefore == "conflict" then
+                error("Resolve Lightroom's metadata conflict before saving", 0)
+            end
+            if existing and stateBefore == "unknown" and args.confirm ~= true then
+                error("Metadata status unavailable. Inspect XMP before confirming overwrite", 0)
+            end
+        end
+        local old = existing and files.fileAttributes(sidecar)
+        if existing and not old then error("XMP sidecar is unreadable", 0) end
+        local editCount, lastEditTime, rating, caption, title
+        if mode == "read" then
+            editCount = photo:getRawMetadata("editCount")
+            lastEditTime = photo:getRawMetadata("lastEditTime")
+            rating = photo:getRawMetadata("rating")
+            caption = photo:getFormattedMetadata("caption")
+            title = photo:getFormattedMetadata("title")
+        end
+        if context and context:isCanceled() then error("XMP sync cancelled before submission", 0) end
+        if not sameTarget() then error("XMP target selection changed", 0) end
+        local ok, result = LrTasks.pcall(method, photo)
+        if not ok or result == false then error("XMP request failed. Check Lightroom before retrying: " .. tostring(result), 0) end
+
+        local after, evidence
+        session.waitFor(function()
+            if not sameTarget() or (context and context:isCanceled()) then return true end
+            after = xmpState(photo)
+            if mode == "save" then
+                local current = files.exists(sidecar) == "file" and files.fileAttributes(sidecar)
+                if current and current.fileSize and current.fileSize > 0 and
+                    (not old or old.fileModificationDate ~= current.fileModificationDate or old.fileSize ~= current.fileSize) then
+                    evidence = "sidecar_changed"
+                end
+            elseif after == "up_to_date" and (stateBefore == "disk_changed" or stateBefore == "conflict") then
+                evidence = "metadata_status_changed"
+            elseif photo:getRawMetadata("editCount") ~= editCount
+                or photo:getRawMetadata("lastEditTime") ~= lastEditTime
+                or photo:getRawMetadata("rating") ~= rating
+                or photo:getFormattedMetadata("caption") ~= caption
+                or photo:getFormattedMetadata("title") ~= title then
+                evidence = "catalog_changed"
+            end
+            return evidence ~= nil
+        end, 12)
+        return { photo_id = id, mode = mode, sidecar = sidecar, metadata_status_before = stateBefore,
+            metadata_status_after = after or "unknown", evidence = evidence, state = evidence and "verified" or "unverified" }
+    end)
+end
+
 return MetadataHandler

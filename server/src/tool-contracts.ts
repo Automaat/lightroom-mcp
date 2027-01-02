@@ -1227,7 +1227,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerMetadata.setMetadata",
     description:
-      "Set IPTC text from get_photo_metadata. Accessibility needs LrC 13.2+. At least one field; omitted fields stay, empty strings clear. Copyright status is unwritable. Returns success, updated, fields and missing IDs.",
+      "Write IPTC or accessibility text (LrC 13.2+ for accessibility). Omitted fields stay, empty strings clear. Returns fields and missing IDs.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1245,6 +1245,24 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         extended_description: { type: "string", description: "Extended accessibility description (Lightroom Classic 13.2+)" },
       },
       required: ["photo_ids"],
+    },
+  },
+  {
+    name: "sync_xmp_metadata",
+    toolset: "core",
+    title: "Sync XMP sidecar",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerMetadata.syncXmpMetadata",
+    description: "Sync XMP for one proprietary raw original. confirm:true for reads and unknown-status overwrites. Opens Library grid.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        mode: { enum: ["save", "read"] },
+        confirm: { const: true },
+      },
+      required: ["photo_id", "mode"],
     },
   },
   {
