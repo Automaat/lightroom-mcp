@@ -279,6 +279,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `set_ai_metadata` | Store or clear private AI scores (0–100) and reasons (up to 1024 characters). |
 | `get_ai_metadata` | Read private AI scores and reasons for up to 1000 photos in one batch. |
 | `set_metadata` | Set title, caption, headline, creator and copyright fields of photos. |
+| `save_xmp_metadata` | For up to 100 raw photos, compare the `.xmp` sidecar with the catalog (`mode: "check"`) or save it and then compare (`mode: "save"`). Covers global sliders, crop, profiles and rating, not masks, curves, retouching or AI data. A sidecar that may be newer than the catalog needs `confirm: true`; if Lightroom reports no metadata status, the last edit time and the file date decide. |
 | `list_metadata_presets` | List Lightroom metadata presets in `workflow`. Each entry has a name and an opaque ID (UUID or path). Available in read-only mode. |
 | `apply_metadata_preset` | In `workflow`, pass 1–1000 `photo_ids` and either `preset_id` from the current list or an exact `preset_name`. Use the ID for names that differ only by case. A preset can replace or clear fields. |
 | `get_operation_status` | [Recover a long write](#recovering-a-long-write) after a timeout or cancellation. |

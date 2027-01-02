@@ -20,6 +20,7 @@ local HandlerCatalog = require 'HandlerCatalog'
 local OperationStatus = require 'OperationStatus'
 local HandlerKeywords = require 'HandlerKeywords'
 local HandlerMetadata = require 'HandlerMetadata'
+local HandlerXmp = require 'HandlerXmp'
 local HandlerMetadataPresets = require 'HandlerMetadataPresets'
 local HandlerSmartPreviews = require 'HandlerSmartPreviews'
 local HandlerRotation = require 'HandlerRotation'
@@ -269,6 +270,7 @@ local DISPATCH = {
     set_gps = HandlerMetadata.setGps,
     set_location = HandlerMetadata.setLocation,
     set_metadata = HandlerMetadata.setMetadata,
+    save_xmp_metadata = HandlerXmp.saveXmpMetadata,
     list_metadata_presets = HandlerMetadataPresets.listMetadataPresets,
     apply_metadata_preset = HandlerMetadataPresets.applyMetadataPreset,
     set_ai_metadata = HandlerAiMetadata.setAiMetadata,
@@ -423,7 +425,7 @@ local LONG_ACTIONS = {
     build_smart_previews = true, remove_smart_previews = true,
     rotate_photos = true,
     set_process_version = true, export_photos = true, import_photos = true, apply_denoise = true,
-    update_ai_settings = true,
+    update_ai_settings = true, save_xmp_metadata = true,
     approve_batch = true,
     create_mask_batch = true, reset_develop_adjustments = true,
     apply_develop_preset = true, copy_develop_settings = true,
