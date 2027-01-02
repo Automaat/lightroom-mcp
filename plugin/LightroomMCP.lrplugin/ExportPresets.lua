@@ -310,6 +310,7 @@ local TEXT_SETTINGS = {
 local BOOLEAN_SETTINGS = {
     "size_doConstrain", "size_userWantsConstrain", "size_doNotEnlarge", "jpeg_useLimitSize",
     "renamingTokensOn", "export_useSubfolder", "outputSharpeningOn", "useWatermark",
+    "enableHDRDisplay", "maximumCompatibility",
 }
 
 local function invalidSetting(value)

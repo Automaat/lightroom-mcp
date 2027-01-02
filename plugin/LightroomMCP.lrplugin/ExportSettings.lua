@@ -28,6 +28,8 @@ local SPECS = {
     jpeg_quality = { kind = "number", min = 0, max = 1 },
     jpeg_useLimitSize = { kind = "boolean" },
     jpeg_limitSize = { kind = "integer", min = 1 },
+    enableHDRDisplay = { kind = "boolean" },
+    maximumCompatibility = { kind = "boolean" },
     export_colorSpace = { kind = "string" },
     export_bitDepth = { kind = "integer", values = oneOf(8, 16) },
     tiff_compressionMethod = { kind = "string",

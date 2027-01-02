@@ -362,6 +362,8 @@ describe("ExportPresets.resolve", function()
             { "jpeg_quality = 90", "invalid setting: jpeg_quality must be between 0 and 1" },
             { 'size_maxWidth = "x"', "invalid setting: size_maxWidth must be a number" },
             { "format = 5", "invalid setting: format must be a string" },
+            { 'enableHDRDisplay = "true"', "invalid setting: enableHDRDisplay must be true or false" },
+            { "maximumCompatibility = 1", "invalid setting: maximumCompatibility must be true or false" },
             { 'size_doConstrain = "yes"', "invalid setting: size_doConstrain must be true or false" },
             { 'size_doConstrain = true, size_resizeType = "percentage"',
                 "invalid setting: size_percentage must be above 0" },
@@ -765,6 +767,32 @@ describe("ExportPresets.list with settings", function()
         assert.is_nil(byName(presets, "DxOPureRAWv6_proc_inst") and byName(presets, "DxOPureRAWv6_proc_inst").settings)
     end)
 
+    it("round-trips HDR JPEG settings and lets explicit false override the preset", function()
+        local files = { [ROOT .. "/F/HDR.lrtemplate"] = [[
+            s = { title = "HDR", type = "Export", value = {
+                format = "JPEG", enableHDRDisplay = true, maximumCompatibility = true,
+                export_colorSpace = "p3_hdr", export_bitDepth = 8,
+            } }
+        ]] }
+        local _, Handler, calls = setup({ files = files,
+            photos = { helper.fakePhoto({ id = "1", path = "/1.jpg" }) } })
+        local listed = Handler.listExportPresets({ include_settings = true }).presets[1]
+        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", settings = listed.settings, quality = 80 })
+        local s = calls[1].exportSettings
+        assert.are.equal("JPEG", s.LR_format)
+        assert.is_true(s.LR_enableHDRDisplay)
+        assert.is_true(s.LR_maximumCompatibility)
+        assert.are.equal("p3_hdr", s.LR_export_colorSpace)
+        assert.are.equal(8, s.LR_export_bitDepth)
+        assert.are.equal(0.8, s.LR_jpeg_quality)
+
+        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", export_preset = "HDR",
+            settings = { enableHDRDisplay = false, maximumCompatibility = false, export_colorSpace = "sRGB" } })
+        assert.is_false(calls[2].exportSettings.LR_enableHDRDisplay)
+        assert.is_false(calls[2].exportSettings.LR_maximumCompatibility)
+        assert.are.equal("sRGB", calls[2].exportSettings.LR_export_colorSpace)
+    end)
+
     it("leaves out values settings would refuse, so the rest can be passed back", function()
         local files = defaultFiles()
         files[ROOT .. "/F/Odd.lrtemplate"] =
@@ -847,6 +875,8 @@ describe("HandlerExport.exportPhotos with settings", function()
         refuses({ export_postProcessing = "openInOtherApp" }, 'settings has unknown or unsupported property "export_postProcessing"')
         refuses({ LR_format = "JPEG" }, "settings.LR_format: leave out the LR_ prefix (use format)")
         refuses({ size_doConstrain = "yes" }, "settings.size_doConstrain must be true or false")
+        refuses({ enableHDRDisplay = "true" }, "settings.enableHDRDisplay must be true or false")
+        refuses({ maximumCompatibility = 1 }, "settings.maximumCompatibility must be true or false")
         refuses({ jpeg_quality = 70 }, "settings.jpeg_quality must be at most 1")
         refuses({ export_bitDepth = 12 }, "settings.export_bitDepth must be one of: 16, 8")
         refuses({ format = "jpeg" }, "settings.format must be one of: DNG, JPEG, ORIGINAL, PNG, PSD, TIFF")
