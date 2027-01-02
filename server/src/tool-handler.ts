@@ -231,6 +231,11 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         const { operation_id, ...checked } = args as Record<string, unknown>;
         args = { operation_id, checked };
       }
+      // An older plug-in would ignore the copy guard. Hide both confirm and
+      // photo_ids so it refuses the request before touching the catalog.
+      if (name === "remove_photos_from_catalog" && (args as Record<string, unknown>).virtual_copies_only === true) {
+        args = { checked: args };
+      }
       // Older plug-ins ignore extra arguments on writes. Use a distinct wire
       // action so they cannot silently execute an unjournaled batch.
       if ((name === "apply_develop_preset" || name === "copy_develop_settings")

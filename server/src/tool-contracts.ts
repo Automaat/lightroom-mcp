@@ -1923,13 +1923,21 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     luaHandler: "HandlerRemoveFromCatalog.removePhotos",
     description:
-      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (LrC 14.3+, confirm:true). Include every virtual copy with its master; a path shared by a master and copies is refused, so use numeric IDs. Deduplicates; reports missing IDs. Opens Library grid on the photos' folders (All Photographs if one is not found), restores module/sources/surviving selection; Library stays in grid view.",
+      "Remove catalog entries and edits, keeping files (LrC 14.3+). Include all copies when removing a master. Shared paths refused. Deduplicates and reports missing IDs. Restores module, sources and surviving selection. Library stays in grid view.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { ...photoIdArray("Photo IDs or file paths to remove from the catalog"), maxItems: 100 },
-        confirm: { type: "boolean", enum: [true], description: "Explicit consent to lose these photos' catalog edits and metadata" },
+        photo_ids: { ...photoIdArray("IDs or paths"), maxItems: 100 },
+        confirm: { type: "boolean", enum: [true], description: "Confirm loss of catalog edits and metadata" },
+        virtual_copies_only: {
+          type: "boolean",
+          description: "Positive integer IDs only. Refuse any missing ID or master.",
+        },
+        expected_master_id: {
+          type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+          description: "Each copy must match. Needs virtual_copies_only.",
+        },
       },
       required: ["photo_ids", "confirm"],
     },

@@ -95,6 +95,116 @@ local function failure(fn, text)
     assert.truthy(tostring(err):find(text, 1, true), tostring(err))
 end
 
+describe("virtual-copy-only removal", function()
+    local function setupCopies()
+        local handler, calls, photos, alive, catalog = setup()
+        photos[1]:setRawMetadata("virtualCopies", { photos[2], photos[3] })
+        for i = 2, 3 do
+            photos[i]:setRawMetadata("isVirtualCopy", true)
+            photos[i]:setRawMetadata("masterPhoto", photos[1])
+        end
+        return handler, calls, photos, alive, catalog
+    end
+
+    it("removes only the requested copies and reports the checked master", function()
+        local handler, calls, photos, alive, catalog = setupCopies()
+        local result = handler.removePhotos({ checked = {
+            photo_ids = { 2, 3, 2 }, confirm = true, virtual_copies_only = true, expected_master_id = 1,
+        } })
+        assert.are.same({ success = true, removed = 2, missing = {},
+            virtual_copies_only = true, expected_master_id = 1 }, result)
+        assert.are.same({ photos[2], photos[3] }, calls.removed)
+        assert.is_true(alive[photos[1]])
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+    end)
+
+    it("allows copies of different masters only when no master is specified", function()
+        local handler, calls, photos = setupCopies()
+        photos[3]:setRawMetadata("masterPhoto", photos[4])
+        local request = { photo_ids = { 2, 3 }, confirm = true, virtual_copies_only = true, expected_master_id = 1 }
+        failure(function() handler.removePhotos(request) end, "expected_master_id")
+        assert.are.equal(0, calls.removes)
+        assert.are.same({}, calls.sources)
+        request.expected_master_id = nil
+        local result = handler.removePhotos(request)
+        assert.is_true(result.virtual_copies_only)
+        assert.is_nil(result.expected_master_id)
+        assert.are.equal(2, result.removed)
+    end)
+
+    it("rejects invalid guards and IDs before changing the view", function()
+        local handler, calls = setupCopies()
+        local request = { photo_ids = { 2 }, confirm = true }
+        failure(function() handler.removePhotos({ checked = request }) end, "virtual_copies_only")
+        request.expected_master_id = 1
+        failure(function() handler.removePhotos(request) end, "virtual_copies_only")
+        request.virtual_copies_only = "true"
+        failure(function() handler.removePhotos(request) end, "virtual_copies_only")
+        request.virtual_copies_only = true
+        request.confirm = false
+        failure(function() handler.removePhotos({ checked = request }) end, "confirm")
+        request.confirm = true
+        for _, id in ipairs({ "2", "/2.jpg", -1, 0, 1.5, 9007199254740992 }) do
+            request.expected_master_id = id
+            failure(function() handler.removePhotos(request) end, "expected_master_id")
+            request.expected_master_id, request.photo_ids = nil, { 2, id }
+            failure(function() handler.removePhotos(request) end, "photo_ids")
+        end
+        assert.are.equal(0, calls.removes)
+        assert.are.same({}, calls.sources)
+    end)
+
+    it("rejects a missing photo or a master even with all its copies included", function()
+        local handler, calls = setupCopies()
+        for _, id in ipairs({ 999, 1 }) do
+            failure(function()
+                handler.removePhotos({ photo_ids = { 2, 3, id }, confirm = true, virtual_copies_only = true })
+            end, "nothing was removed")
+        end
+        assert.are.equal(0, calls.removes)
+        assert.are.same({}, calls.sources)
+    end)
+
+    it("rechecks identity after selecting and restores the view on a mismatch", function()
+        for _, change in ipairs({ "uuid", "masterPhoto", "isVirtualCopy", "missing", "catalog" }) do
+            local handler, calls, photos, alive, catalog = setupCopies()
+            local select = catalog.setSelectedPhotos
+            catalog.setSelectedPhotos = function(...)
+                select(...)
+                if change == "missing" then alive[photos[3]] = nil
+                elseif change == "catalog" then catalog.getPath = function() return "/other.lrcat" end
+                elseif change == "uuid" then photos[3]:setRawMetadata(change, "replacement")
+                elseif change == "masterPhoto" then photos[3]:setRawMetadata(change, photos[4])
+                else photos[3]:setRawMetadata(change, false) end
+            end
+            failure(function()
+                handler.removePhotos({ photo_ids = { 2, 3 }, confirm = true, virtual_copies_only = true })
+            end, "nothing was removed")
+            assert.are.equal(0, calls.removes)
+            local selected, _, module, sources = calls.state()
+            assert.are.same({ photos[4], photos[1] }, selected)
+            assert.are.equal("develop", module)
+            assert.are.same({ "original source" }, sources)
+        end
+    end)
+
+    it("checks selection again after the final metadata read", function()
+        local handler, calls, photos, _, catalog = setupCopies()
+        local batch = catalog.batchGetRawMetadata
+        catalog.batchGetRawMetadata = function(...)
+            local raw = batch(...)
+            if #calls.selections == 1 and raw[photos[2]] and raw[photos[2]].isVirtualCopy then
+                catalog:setSelectedPhotos(photos[2], { photos[2], photos[1] })
+            end
+            return raw
+        end
+        failure(function()
+            handler.removePhotos({ photo_ids = { 2 }, confirm = true, virtual_copies_only = true })
+        end, "selection changed")
+        assert.are.equal(0, calls.removes)
+    end)
+end)
+
 describe("HandlerRemoveFromCatalog.removePhotos", function()
     it("requires literal confirm true before touching selection or removal", function()
         local handler, calls = setup()
