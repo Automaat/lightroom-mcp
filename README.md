@@ -245,6 +245,8 @@ To save a selection, pass `include_revision: true` to `get_selected_photos`, `se
 
 The Develop toolset includes presets, settings, snapshots, virtual copies, style summaries, Lens Blur, Denoise and Remove spots. The masks toolset includes all local mask tools. The table below lists every tool, including opt-in tools.
 
+For one photo, `get_photo_metadata` with `photo_id` and `sections: ["rawDevelopSettings"]` returns the full saved SDK table in `rawDevelopSettings` without writing a file. It can include large mask arrays and fields that cannot be written individually. Non-finite numbers use the same strings as `export_develop_settings`. Use that file export for batches.
+
 Use `get_photo_metadata` with `sections: ["availability"]` to check offline access. Each photo's `availability.original` checks the original path. `lightroomHint` reports Lightroom's own estimate. Both return `online`, `offline` or `unknown`. Lightroom can still report online when only a Smart Preview remains. Neither check guarantees an export. `smartPreview` is `present`, `absent`, `unsupported_video` or `unknown`. When present, `smartPreviewInfo` gives `smartPreviewPath` and, when available, `smartPreviewSize` in bytes.
 
 With `workflow` enabled, use `list_metadata_presets` before applying a saved copyright or IPTC preset. For example, call `apply_metadata_preset` with `{"preset_name":"Studio rights","photo_ids":[42,43]}`. Lightroom applies the preset once per distinct photo. The plug-in never opens a preset file. The result reports the preset, the number of applications (`applied`), missing photo selectors and `cancelled` if stopped between batches of 50. Completed batches stay committed. Check field values with `get_photo_metadata`.

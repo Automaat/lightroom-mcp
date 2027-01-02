@@ -1265,6 +1265,12 @@ describe('validation error summary', () => {
 describe('batch and filter arguments', () => {
   const guides = [{ start: { x: 0.1, y: 0.1 }, end: { x: 0.1, y: 0.9 } }, { start: { x: 0.9, y: 0.1 }, end: { x: 0.9, y: 0.9 } }];
 
+  it('limits complete SDK reads to a single photo_id', () => {
+    const sections = ['rawDevelopSettings'];
+    expect(validateToolArgs('get_photo_metadata', { photo_id: 1, sections })).toBeNull();
+    expect(validateToolArgs('get_photo_metadata', { photo_ids: [1], sections })).toContain('requires photo_id');
+  });
+
   it('takes set_upright_guides as photo_id and guides, or as items, never both', () => {
     expect(validateToolArgs('set_upright_guides', { photo_id: 1, guides })).toBeNull();
     expect(validateToolArgs('set_upright_guides', { items: [{ photo_id: 1, guides }, { photo_id: '/a.arw', guides }] })).toBeNull();

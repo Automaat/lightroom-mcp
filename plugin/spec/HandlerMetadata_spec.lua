@@ -119,6 +119,27 @@ describe("HandlerMetadata.getPhotoMetadata", function()
             "Unknown develop_groups entry: nope")
     end)
 
+    it("reads the complete SDK table once on request for a single photo", function()
+        local photo = helper.fakePhoto({ id = 1 })
+        local reads = 0
+        photo.getDevelopSettings = function()
+            reads = reads + 1
+            return { Exposure2012 = 0, ProcessVersion = "15.4", Look = { Amount = math.huge } }
+        end
+        local _, Handler = setup({ photo })
+        assert.is_nil(Handler.getPhotoMetadata({ photo_id = 1 }).rawDevelopSettings)
+        assert.has_error(function()
+            Handler.getPhotoMetadata({ photo_ids = { 1 }, sections = { "rawDevelopSettings" } })
+        end, "rawDevelopSettings requires photo_id")
+        assert.are.equal(0, reads)
+        local row = Handler.getPhotoMetadata({ photo_id = 1,
+            sections = { "rawDevelopSettings" }, develop_groups = { "basic" } })
+        assert.are.same({ exposure = 0 }, row.developSettings)
+        assert.are.same({ Exposure2012 = 0, ProcessVersion = "15.4", Look = { Amount = "Infinity" } },
+            row.rawDevelopSettings)
+        assert.are.equal(1, reads)
+    end)
+
     it("returns empty photos for an all-missing batch and empty missing for found photos", function()
         local _, Handler = setup({ helper.fakePhoto({ id = 1 }) })
         assert.are.same({ photos = {}, missing = { "missing" } },

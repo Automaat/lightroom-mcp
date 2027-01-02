@@ -932,8 +932,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         sections: {
           type: "array",
-          items: { type: "string", enum: ["developSettings", "masks", "availability"] },
-          description: "availability gives original (path) and lightroomHint online/offline/unknown, smartPreview and optional smartPreviewInfo. No export guarantee. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
+          items: { type: "string", enum: ["developSettings", "rawDevelopSettings", "masks", "availability"] },
+          description: "rawDevelopSettings returns the complete SDK settings for photo_id only. availability gives original (path) and lightroomHint online/offline/unknown, smartPreview and optional smartPreviewInfo. No export guarantee. developSettings.lensProfile is read only except LensProfileSetup and AutoLateralCA. \"masks\" reads saved masks without opening Develop: count, state, masks [{id, name, state, components}]. Component: id (list_masks tool id), type, mode add/subtract (inverted subtract = intersect), inverted, nested brush strokes (mode erase); AI adds kind, part, subtype, state computed/pending/failed/unknown. Photo state: worst, or none. pending persists when nothing was found, so bound polling. Duplicates are accepted.",
         },
         develop_groups: {
           type: "array",
