@@ -65,6 +65,13 @@ function AiMaskParts.nameForCategory(category)
     return NAME_BY_CATEGORY[category]
 end
 
+local PEOPLE_CATEGORY = {}
+for _, spec in ipairs(PEOPLE_PARTS) do PEOPLE_CATEGORY[spec.category] = true end
+
+function AiMaskParts.isPeopleCategory(category)
+    return PEOPLE_CATEGORY[category] == true
+end
+
 local function requireNames(value, field, byName, names)
     if type(value) ~= "table" or #value == 0 then
         error(field .. " must be a non-empty list of: " .. table.concat(names, ", "))

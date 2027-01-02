@@ -346,12 +346,16 @@ describe("GuardedMaskWrite.apply", function()
             local water = { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 50007 }
             local depth = { What = "Mask/RangeMask", MaskActive = true,
                 CorrectionRangeMask = { Type = -1, DepthRange = "0 0 1 1" } }
-            for _, component in ipairs({
-                person, water, { What = "Mask/Image" }, { What = "Mask/Image", MaskSubType = 1 },
-                Store.brushComponent({}, { person }), depth,
+            for _, components in ipairs({
+                { water }, { { What = "Mask/Image" } }, { { What = "Mask/Image", MaskSubType = 1, MaskSubCategoryID = 22 } },
+                { { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 10 } },
+                { { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 50001 } },
+                { { What = "Mask/Image", MaskSubType = 5 } },
+                { { What = "Mask/Image", MaskSubType = 2, MaskSubCategoryID = 50006 } },
+                { Store.brushComponent({}, { person }) }, { person, linearComponent() }, { depth },
             }) do
                 local Guard, catalog, photo, state = setup({
-                    version = version, entries = { correction("Existing", { component }) },
+                    version = version, entries = { correction("Existing", components) },
                 })
                 assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "batch_sky") end))
                 local message = errorOf(function()
@@ -375,6 +379,234 @@ describe("GuardedMaskWrite.apply", function()
                     version = host, entries = { correction("Existing", { person }) },
                 })
                 assert.are.equal(1, #Guard.preflight(catalog, photo, "gradient"))
+            end
+        end)
+
+        local function ai(subtype, category, digest)
+            return { What = "Mask/Image", MaskSubType = subtype, MaskSubCategoryID = category,
+                MaskDigest = digest, InputDigest = digest .. "-in", LocalInputDigest = digest .. "-local" }
+        end
+
+        it("keeps Subject, Background, People and combined skin corrections beside a new mask", function()
+            local existing = {
+                correction("Subject", { ai(1, nil, "subject") }),
+                correction("Background", { ai(0, 22, "background") }),
+                correction("Person", { ai(3, 13, "person") }),
+                correction("Skin", { ai(3, 2, "face"), ai(3, 4, "body"), ai(3, 6, "lips"), ai(3, 9, "brows") }),
+                correction("Named skin", { ai(0, 2, "face0"), ai(0, 4, "body0") }),
+                correction("Sky", { ai(2, nil, "sky") }),
+                correction("Landscape sky", { ai(0, 50006, "landscape") }),
+            }
+            for _, operation in ipairs({ "gradient", "brush", "people" }) do
+                local Guard, catalog, photo, state = setup({ version = version, entries = existing })
+                local component = operation == "brush" and Store.brushComponent() or linearComponent()
+                applyAppend(Guard, catalog, photo, component, { operation = operation })
+                assert.are.equal(#existing + 1, #state.entries)
+                assert.are.equal("lips", state.entries[4].CorrectionMasks[3].MaskDigest)
+                assert.are.equal("background-in", state.entries[2].CorrectionMasks[1].InputDigest)
+                assert.are.equal(1, #state.writes)
+            end
+        end)
+
+        it("rolls back when a carried AI mask loses or changes a digest", function()
+            for _, change in ipairs({
+                function(component) component.MaskDigest = nil end,
+                function(component) component.InputDigest = "recomputed" end,
+                function(component) component.LocalInputDigest = "recomputed" end,
+                function(component) component.MaskSubCategoryID = 50007 end,
+            }) do
+                local Guard, catalog, photo, state = setup({
+                    version = version,
+                    entries = { correction("Background", { ai(0, 22, "background") }) },
+                    transformWrite = function(stored, writeNumber)
+                        if writeNumber == 1 then change(stored[1].CorrectionMasks[1]) end
+                        return stored
+                    end,
+                })
+                local message = errorOf(function()
+                    applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+                end)
+                assert.matches("changed after the write", message)
+                assert.matches("previous masks were restored", message)
+                assert.are.equal(1, #state.entries)
+                assert.are.equal("background", state.entries[1].CorrectionMasks[1].MaskDigest)
+                assert.are.equal("background-in", state.entries[1].CorrectionMasks[1].InputDigest)
+            end
+        end)
+
+        it("rolls back when a carried Subject comes back with a category", function()
+            local Guard, catalog, photo, state = setup({
+                version = version,
+                entries = { correction("Subject", { ai(1, nil, "subject") }) },
+                transformWrite = function(stored, writeNumber)
+                    if writeNumber == 1 then stored[1].CorrectionMasks[1].MaskSubCategoryID = 22 end
+                    return stored
+                end,
+            })
+            assert.matches("MaskSubCategoryID: changed after the write", errorOf(function()
+                applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            end))
+            assert.are.equal(1, #state.entries)
+            assert.is_nil(state.entries[1].CorrectionMasks[1].MaskSubCategoryID)
+        end)
+
+        it("refuses subtracted, inverted and mixed-kind AI corrections", function()
+            local subtracted = ai(1, nil, "subject")
+            subtracted.MaskBlendMode = 1
+            local inverted = ai(2, nil, "sky")
+            inverted.MaskInverted = true
+            for _, components in ipairs({
+                { subtracted }, { inverted },
+                { ai(1, nil, "subject"), ai(2, nil, "sky") },
+                { ai(2, nil, "sky"), ai(0, 50006, "landscape") },
+                { ai(3, 2, "face"), ai(1, nil, "subject") },
+            }) do
+                local Guard, catalog, photo, state = setup({
+                    version = version, entries = { correction("Existing", components) },
+                })
+                assert.matches("not verified", errorOf(function()
+                    applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+                end))
+                assert.are.equal(0, #state.writes)
+            end
+        end)
+
+        it("refuses unverified AI kinds standing alone in their own correction", function()
+            for _, component in ipairs({
+                { What = "Mask/Image", MaskSubType = 1, MaskSubCategoryID = 22 },
+                { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 50007 },
+                { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 10 },
+                { What = "Mask/Image", MaskSubType = 0, MaskSubCategoryID = 14 },
+            }) do
+                local Guard, catalog, photo = setup({ version = version, entries = { correction("AI", { component }) } })
+                assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, "gradient") end))
+            end
+        end)
+
+        it("admits only a standalone Sky beside a Landscape Sky or Sky batch", function()
+            for _, operation in ipairs({ "batch_sky", "landscape_sky" }) do
+                local Guard, catalog, photo = setup({
+                    version = version, entries = { correction("Subject", { ai(1, nil, "subject") }) },
+                })
+                assert.are.equal(1, #Guard.preflight(catalog, photo, "gradient"))
+                assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, operation) end))
+                for _, sky in ipairs({ ai(2, nil, "sky"), ai(0, 50006, "landscape") }) do
+                    Guard, catalog, photo = setup({ version = version, entries = { correction("Sky", { sky }) } })
+                    assert.are.equal(1, #Guard.preflight(catalog, photo, operation))
+                end
+                Guard, catalog, photo = setup({
+                    version = version, entries = { correction("Sky", { ai(2, nil, "sky"), ai(2, nil, "sky2") }) },
+                })
+                assert.matches("not verified", errorOf(function() Guard.preflight(catalog, photo, operation) end))
+            end
+        end)
+
+        it("refuses to rewrite a carried AI mask that has not been computed", function()
+            local function pendingPeople()
+                return correction("People", { { What = "Mask/Image", MaskSubType = 3, MaskSubCategoryID = 13,
+                    MaskID = "pending-person" } })
+            end
+            local Guard, catalog, photo, state = setup({ version = version, entries = { pendingPeople() } })
+            assert.matches("not been computed", errorOf(function()
+                applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            end))
+            assert.are.equal(0, #state.writes)
+
+            -- A pending mask that Lightroom has not given an id yet is refused too.
+            local unnamed = pendingPeople()
+            unnamed.CorrectionMasks[1].MaskID = nil
+            unnamed.CorrectionMasks[1].ErrorReason = 0
+            Guard, catalog, photo, state = setup({ version = version, entries = { unnamed } })
+            assert.matches("not been computed", errorOf(function()
+                applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            end))
+            assert.are.equal(0, #state.writes)
+
+            -- A cleanup that drops the pending mask still runs.
+            Guard, catalog, photo, state = setup({ version = version, entries = { pendingPeople() } })
+            Guard.apply(catalog, photo, { operation = "people", build = function() return {} end })
+            assert.are.equal(1, #state.writes)
+
+            -- A mask Lightroom failed to compute is not pending.
+            local failed = pendingPeople()
+            failed.CorrectionMasks[1].ErrorReason = 3
+            Guard, catalog, photo, state = setup({ version = version, entries = { failed } })
+            applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            assert.are.equal(2, #state.entries)
+
+            -- 15.6 and 16.0 keep their rules.
+            Guard, catalog, photo, state = setup({ version = { major = 16, minor = 0 }, entries = { pendingPeople() } })
+            applyAppend(Guard, catalog, photo, linearComponent())
+            assert.are.equal(2, #state.entries)
+        end)
+
+        it("checks carried digests when it restores after Lightroom rejects the write", function()
+            local Guard, catalog, photo = setup({
+                version = version,
+                entries = { correction("Background", { ai(0, 22, "background") }) },
+                rejectWrite = function(attempt) return attempt == 1 end,
+                transformWrite = function(stored, writeNumber)
+                    if writeNumber == 1 then stored[1].CorrectionMasks[1].MaskDigest = nil end
+                    return stored
+                end,
+            })
+            local message = errorOf(function()
+                applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            end)
+            assert.matches("could not be confirmed restored", message)
+        end)
+
+        local function appendPeople(entries)
+            entries[#entries + 1] = correction("People", { { What = "Mask/Image", MaskSubType = 3,
+                MaskSubCategoryID = 13 } })
+            return entries
+        end
+
+        it("checks only the kind of a new component written without digests", function()
+            local Guard, catalog, photo, state = setup({ version = version })
+            Guard.apply(catalog, photo, { operation = "people", build = appendPeople })
+            assert.are.equal(1, #state.writes)
+
+            Guard, catalog, photo, state = setup({
+                version = version,
+                transformWrite = function(stored, writeNumber)
+                    if writeNumber == 1 then stored[1].CorrectionMasks[1].MaskSubType = 0 end
+                    return stored
+                end,
+            })
+            assert.matches("MaskSubType: changed after the write",
+                errorOf(function() Guard.apply(catalog, photo, { operation = "people", build = appendPeople }) end))
+            assert.are.equal(0, #state.entries)
+        end)
+
+        it("checks carried digests when it confirms the restore", function()
+            local Guard, catalog, photo = setup({
+                version = version,
+                entries = { correction("Background", { ai(0, 22, "background") }) },
+                transformWrite = function(stored, writeNumber)
+                    if writeNumber == 1 then stored[1].CorrectionMasks[1].MaskDigest = nil end
+                    if writeNumber == 2 then stored[1].CorrectionMasks[1].InputDigest = "recomputed" end
+                    return stored
+                end,
+            })
+            local message = errorOf(function()
+                applyAppend(Guard, catalog, photo, linearComponent(), { operation = "gradient" })
+            end)
+            assert.matches("could not be confirmed restored", message)
+        end)
+
+        it("leaves the digest check off on 15.6 and 16.0", function()
+            for _, host in ipairs({ { major = 15, minor = 6 }, { major = 16, minor = 0 } }) do
+                local Guard, catalog, photo, state = setup({
+                    version = host,
+                    entries = { correction("Subject", { ai(1, nil, "subject") }) },
+                    transformWrite = function(stored)
+                        stored[1].CorrectionMasks[1].MaskDigest = "other"
+                        return stored
+                    end,
+                })
+                applyAppend(Guard, catalog, photo, linearComponent())
+                assert.are.equal(2, #state.entries)
             end
         end)
 
@@ -402,7 +634,7 @@ describe("GuardedMaskWrite.apply", function()
             local api = { available = true }
             local cap = Guard.capability(version, api)
             assert.is_true(cap.available)
-            assert.are.same({ "batch_sky", "brush", "color", "gradient", "landscape_sky", "luminance" },
+            assert.are.same({ "batch_sky", "brush", "color", "gradient", "landscape_sky", "luminance", "people" },
                 cap.verified_operations)
             for _, operation in ipairs(cap.verified_operations) do
                 assert.are.same({}, Guard.preflight(catalog, photo, operation))

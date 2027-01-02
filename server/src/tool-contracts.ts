@@ -3210,7 +3210,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     luaHandler: "HandlerMaskCreate.createMask",
     description:
-      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (shared guarded-write rules, only Landscape Sky on the verified 16.1 Mac build). Returns mask_id and mask, or masks for the requested parts or categories. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
+      "Create Subject, Sky or Background (Lightroom Classic 11+), or People/Landscape masks (shared guarded-write rules, only People and Landscape Sky on the verified 16.1 Mac build). Returns mask_id and mask, or masks for the requested parts or categories. Existing masks stay unchanged; a missing part removes all new masks. Detection can leave a \"No sky detected\" modal alert blocking Develop until OK is clicked. People/Landscape computation takes up to 120 s without opening Develop; an \"AI process is running\" alert can need OK.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
