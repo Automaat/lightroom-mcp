@@ -354,6 +354,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
 | `delete_spot` | Delete one Remove spot by index with `confirm: true` |
+| `remove_dust` | Run Lightroom's automatic dust removal (Remove > Dust) on up to 100 photos, detected per photo. Keeps Denoise, updates the photo's other AI edits and restores the filters on failure. Review the result: detection can heal small real details. Writes an undocumented setting, so it runs only on macOS with Lightroom Classic 16.1.0 build 202612111216. |
 | `list_masks` | List a photo's masks with their ids, names, hidden state and component tools, and the stored range of each range mask tool, including the color sample's l, a and b (LrC 11+); briefly opens the photo in Develop. |
 | `create_gradient_mask` | Place a linear or radial gradient mask from normalized image coordinates, as a new mask or a component of one; optional `adjustments` sets a new mask's sliders in the same call (cannot combine with `mask_id`); guarded write; briefly opens the photo in Develop. |
 | `update_gradient_mask` | Move or reshape an existing linear or radial gradient by tool id; same guarded write. |
@@ -703,7 +704,7 @@ can disappear at preview resolution.
 - **Pink rings** mark up to 12 isolated dark spots on smooth backgrounds.
   Confidence measures contrast against surrounding tiles. Compare the same
   sensor location across frames by eye. A bird or a distant object can look
-  like dust. Inspect at full resolution and use Remove manually. The tool
+  like dust. Inspect at full resolution, then use `remove_dust` or Remove. This tool
   cannot create healing spots.
 - **Gold** marks a long near-horizontal edge. Positive
   `counterclockwise_degrees` means turn the displayed picture counterclockwise
@@ -1176,7 +1177,8 @@ The SDK is Adobe's interface for plug-ins. Its [reference](https://lrc.mcor.dev/
 - Running Super Resolution or Raw Details through a documented call.
 - Stack create or unstack operations on photos already in the catalog, or auto-stacking. The SDK's import operation can add a new photo to a stack.
 - Folder create, move or delete operations in the catalog, or catalog open or close operations. Importing photos and managing collections are separate operations.
-- Spot creation with the healing tools; Assisted Culling; Dust Removal; or Render to DNG.
+- Spot creation with the healing tools; Assisted Culling; or Render to DNG.
+- Dust removal. `remove_dust` writes Lightroom's undocumented filter setting instead, on the one build where it was checked.
 - Running an HTTP server inside the plug-in. The connection uses the SDK's sockets instead; see [How it works](#how-it-works).
 
 Pixel-based AI edits have another limit: copying a table of develop settings does not copy their generated image data. Since Lightroom Classic 15.0, Lightroom stores heavy edits, including AI edits, in [`.acr` sidecars when saving metadata to files](https://helpx.adobe.com/lightroom-classic/help/create-xmp-acr-files.html). Copying develop-settings tables alone does not transfer those sidecar contents.

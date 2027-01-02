@@ -49,6 +49,19 @@ function RuntimeSupport.spots(version, controller)
     })
 end
 
+-- Dust has no SDK call: remove_dust writes FilterList, so each build needs a
+-- live check before it is listed here.
+RuntimeSupport.DUST_TESTED_BUILD = "16.1.0 build 202612111216"
+
+function RuntimeSupport.dust(version)
+    local tested = MAC_ENV == true and not WIN_ENV and version.major == 16 and version.minor == 1
+        and version.revision == 0 and version.build == 202612111216
+    local support = tested and { available = true } or { available = false, reason = "untested_version" }
+    support.tested_versions = { RuntimeSupport.DUST_TESTED_BUILD }
+    support.photo_requirements = { process_versions = { "15.4" } }
+    return support
+end
+
 function RuntimeSupport.globalPointColor(version, controller)
     local support = check(version, MaskPointColors.MINIMUM_MAJOR, MaskPointColors.MINIMUM_MINOR, controller, globalCalls)
     support.photo_requirements = { minimum_process_version_label = "Version 3" }
@@ -80,6 +93,7 @@ function RuntimeSupport.features(version, controller, catalog, selection)
         delete_empty_masks = check(version, 14, 0, catalog, { "deleteAllEmptyMasks" }),
         remove_photos_from_catalog = check(version, 14, 3, selection, { "removeFromCatalog" }),
         spots = RuntimeSupport.spots(version, controller),
+        remove_dust = RuntimeSupport.dust(version),
         lens_blur = lensBlur,
         apply_denoise = denoise,
         set_process_version = callsAvailable(controller, RuntimeSupport.processVersion),

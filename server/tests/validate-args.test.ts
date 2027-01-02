@@ -361,6 +361,13 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_process_version', { ...args, photo_ids: Array.from({ length: 101 }, () => '1') })).toContain('photo_ids');
   });
 
+  it('bounds remove_dust to a photo list', () => {
+    expect(validateToolArgs('remove_dust', { photo_ids: [914, '/a.dng'] })).toBeNull();
+    expect(validateToolArgs('remove_dust', { photo_ids: [] })).toContain('photo_ids');
+    expect(validateToolArgs('remove_dust', { photo_ids: Array(101).fill(914) })).toContain('photo_ids');
+    expect(validateToolArgs('remove_dust', { photo_ids: [914], amount: 1 })).toContain('amount');
+  });
+
   it('bounds apply_denoise amount and batch size', () => {
     expect(validateToolArgs('apply_denoise', { photo_ids: [914], amount: 45 })).toBeNull();
     expect(validateToolArgs('apply_denoise', { photo_ids: [914], amount: 0 })).toContain('amount');

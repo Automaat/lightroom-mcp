@@ -23,6 +23,7 @@ export interface ToolContract {
 const MAX_BULK_PHOTO_IDS = 1000;
 const MAX_METADATA_PHOTO_IDS = 100;
 const MAX_DENOISE_PHOTO_IDS = 100;
+const MAX_DUST_PHOTO_IDS = 100;
 const MAX_KEYWORDS = 1000;
 const MAX_MASK_DELETE_IDS = 100;
 const MAX_MASK_BATCH_PHOTO_IDS = 200;
@@ -2825,6 +2826,23 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       properties: { photo_id: photoIdSchema("Photo ID or file path"),
         index: { type: "integer", minimum: 1 }, confirm: { type: "boolean", const: true } },
       required: ["photo_id", "index", "confirm"],
+    },
+  },
+  {
+    name: "remove_dust",
+    toolset: "develop",
+    title: "Remove dust",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    luaHandler: "HandlerDust.remove",
+    description:
+      "Auto-remove dust (verified Mac build only). Can heal real detail: review. Updates other AI edits. Retry only remaining_ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths. About 10 s each, more with Denoise or AI masks; stops near 200 s"), maxItems: MAX_DUST_PHOTO_IDS },
+      },
+      required: ["photo_ids"],
     },
   },
   {
