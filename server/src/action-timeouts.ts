@@ -36,6 +36,7 @@ export function actionTimeoutsMs(requestTimeoutMs: number, pingTimeoutMs: number
     preview_batch: bulkWrite,
     approve_batch: longRunning,
     apply_denoise: longRunning,
+    apply_raw_details: longRunning,
     reset_develop_adjustments: longRunning,
     compare_edits: longRunning,
     create_virtual_copies: longRunning,

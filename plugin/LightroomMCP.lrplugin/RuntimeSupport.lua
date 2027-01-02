@@ -5,6 +5,7 @@ local RuntimeSupport = {}
 
 RuntimeSupport.masks = { "getAllMasks", "selectMask", "selectMaskTool" }
 RuntimeSupport.denoise = { "getEnhancePanelState", "setEnhance", "changeDenoiseAmount" }
+RuntimeSupport.rawDetails = { "getEnhancePanelState", "setEnhance" }
 RuntimeSupport.processVersion = { "getProcessVersion", "setProcessVersion" }
 RuntimeSupport.curves = { "getSelectedMask", "setValue", "getValue" }
 local swatchCalls = {

@@ -6,15 +6,16 @@ import { TOOLSET_NAMES, type Toolset } from '../src/toolsets.js';
 // reviewing intentional size changes; lower these when tool definitions shrink.
 // #618 adds 947 characters for preview and 1,256 for approval, including separators.
 // #603 adds 1,586 characters only to writable Develop listings.
+// apply_raw_details adds 588 characters to develop listings.
 const TOOLS_LIST_SIZE_BUDGETS = [
   { toolsets: [], write: 12, readOnly: 12 },
   { toolsets: ['core'], write: 42_037, readOnly: 18_057 },
-  { toolsets: ['develop'], write: 40_663, readOnly: 7_875 },
-  { toolsets: ['core', 'develop'], write: 82_140, readOnly: 25_586 },
+  { toolsets: ['develop'], write: 41_251, readOnly: 7_875 },
+  { toolsets: ['core', 'develop'], write: 82_728, readOnly: 25_586 },
   { toolsets: ['masks'], write: 38_680, readOnly: 4_000 },
   { toolsets: ['core', 'masks'], write: 79_717, readOnly: 20_057 },
-  { toolsets: ['develop', 'masks'], write: 77_443, readOnly: 10_675 },
-  { toolsets: ['core', 'develop', 'masks'], write: 119_146, readOnly: 27_332 },
+  { toolsets: ['develop', 'masks'], write: 78_031, readOnly: 10_675 },
+  { toolsets: ['core', 'develop', 'masks'], write: 119_734, readOnly: 27_332 },
 ] satisfies Array<{ toolsets: Toolset[]; write: number; readOnly: number }>;
 
 const configurations = TOOLS_LIST_SIZE_BUDGETS.flatMap(({ toolsets, write, readOnly }) =>

@@ -1970,6 +1970,12 @@ local function denoiseSetup(opts)
             calls.enhance[#calls.enhance + 1] = { id = active.localIdentifier, name = name, on = on, amount = amount }
             if opts.onEnhance then opts.onEnhance(Handler, clock) end
             if opts.enhanceIgnored then return end
+            if name == "rawDetails" then
+                if opts.rawDetailsDropped and #calls.enhance <= opts.rawDetailsDropped then return end
+                settingsOf[active].FilterList = { Filters = { { Name = "Enhance", Title = "Raw Details",
+                    CompressedSettings = "r" } } }
+                return
+            end
             panels[active].denoiseState, panels[active].denoiseAmount = on, amount
             saveDenoise(active, amount)
         end,
@@ -2197,6 +2203,58 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
         assert.are.same({ "1" }, result.remaining_ids)
         assert.is_nil(calls.resets)
         assert.are.equal(0, calls.switched)
+    end)
+end)
+
+describe("HandlerDevelop.applyRawDetails", function()
+    it("stops at its own time budget and returns the ids it did not reach", function()
+        local Handler = denoiseSetup({
+            photos = { { id = "1" }, { id = "2" }, { id = "3" } },
+            onEnhance = function(_, clock) clock.now = clock.now + 50 end,
+        })
+
+        local r = Handler.applyRawDetails({ photo_ids = { "1", "2", "3" } })
+
+        assert.are.equal(2, r.applied)
+        assert.is_false(r.complete)
+        assert.is_false(r.success)
+        assert.are.same({ "3" }, r.remaining_ids)
+    end)
+
+    it("turns it on per photo, leaves enhanced photos alone and skips non-raw", function()
+        local Handler, calls = denoiseSetup({ photos = {
+            { id = "1" }, { id = "2", denoise = 40 }, { id = "3", enabled = false },
+        } })
+        local r = Handler.applyRawDetails({ photo_ids = { "1", "2", "3", "404" } })
+        assert.is_true(r.success)
+        assert.are.same({ 1, 1, 2, 0 }, { r.applied, r.unchanged, r.skipped, r.failed })
+        assert.are.same({ { id = "1", name = "rawDetails", on = true } }, calls.enhance)
+        assert.are.same({ "develop", "library" }, calls.modules)
+        assert.are.equal(1, Handler.applyRawDetails({ photo_ids = { "1" } }).unchanged)
+    end)
+
+    it("retries a dropped request once and then reports failure", function()
+        local Handler, calls = denoiseSetup({ photos = { { id = "1" } }, rawDetailsDropped = 1 })
+        assert.are.equal(1, Handler.applyRawDetails({ photo_ids = { "1" } }).applied)
+        assert.are.equal(2, #calls.enhance)
+        Handler, calls = denoiseSetup({ photos = { { id = "1" } }, rawDetailsDropped = 9 })
+        local r = Handler.applyRawDetails({ photo_ids = { "1" } })
+        assert.is_false(r.success)
+        assert.are.equal("Lightroom did not save Raw Details for this photo", r.results[1].reason)
+        assert.are.equal(2, #calls.enhance)
+    end)
+
+    it("stops on cancel and returns the rest", function()
+        local Handler, calls = denoiseSetup({ photos = { { id = "1" }, { id = "2" } } })
+        local r = Handler.applyRawDetails({ photo_ids = { "1", "2" } },
+            { isCanceled = function() return #calls.enhance >= 1 end, report = function() end })
+        assert.is_false(r.complete)
+        assert.are.same({ "2" }, r.remaining_ids)
+    end)
+
+    it("names the minimum version", function()
+        local Handler = denoiseSetup({ photos = { { id = "1" } }, beforeLrC15 = true })
+        assert.matches("15.3 or later", errorOf(function() Handler.applyRawDetails({ photo_ids = { "1" } }) end))
     end)
 end)
 

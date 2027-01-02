@@ -350,6 +350,7 @@ Enable `workflow` for the two Smart Preview writes. Both take 1–100 explicit `
 | `apply_auto_adjustments` | Apply Lightroom Auto Tone, Auto White Balance, or both, restoring the Develop view afterwards. |
 | `reset_develop_adjustments` | Reset all develop adjustments on up to 100 photos; requires `confirm: true`. Checks that crop, Upright, masks, grayscale and the basic tone sliders were cleared, resetting once more if not; a photo that keeps them is reported `unchanged` with the kept settings and the call fails. Recover edits through Lightroom History. |
 | `apply_denoise` | Turn on AI Denoise at an amount (LrC 15+); drives the Develop module photo by photo. |
+| `apply_raw_details` | Turn on Enhance > Raw Details (LrC 15.3+) photo by photo. Leaves photos with Raw Details or Denoise unchanged. Stops after about 90 s, roughly 20 photos, and returns the rest in `remaining_ids`. Lightroom moves a photo with an older process version to the current one. |
 | `update_ai_settings` | Update AI edits by `photo_id` or `photo_ids` (1–100 numeric catalog IDs, LrC 13.3+). Wait for Denoise to finish first. `dry_run` checks API support and counts AI mask components without writing. |
 | `list_spots` | List Remove spots with their indices and complete SDK parameters (LrC 14.1+) |
 | `update_spot` | Change a Heal spot's uppercase `params.Opacity` from 0 to 1 |
@@ -1173,7 +1174,7 @@ The SDK is Adobe's interface for plug-ins. Its [reference](https://lrc.mcor.dev/
 
 - Reading raw sensor histograms, individual pixel data or detected face regions. `get_photo_stats` measures the rendered JPEG preview; `get_photo_preview` returns that image for visual inspection.
 - Running an HDR or panorama merge; producing a print or book; creating or editing a slideshow. The SDK does support [slideshow playback](https://lrc.mcor.dev/modules/LrSlideshow.html), but this server has no playback tool.
-- Running Super Resolution or Raw Details through a documented call.
+- Running Super Resolution. `apply_raw_details` turns on Raw Details through the Develop panel's own Enhance call.
 - Stack create or unstack operations on photos already in the catalog, or auto-stacking. The SDK's import operation can add a new photo to a stack.
 - Folder create, move or delete operations in the catalog, or catalog open or close operations. Importing photos and managing collections are separate operations.
 - Spot creation with the healing tools; Assisted Culling; Dust Removal; or Render to DNG.
